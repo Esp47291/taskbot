@@ -6,6 +6,14 @@
 
 ## Запуск на своём сервере
 
+**Быстрый способ** (Ubuntu/Debian): одна команда ставит Docker, скачивает код, спрашивает токен бота и ваш Telegram ID и запускает бота. Повторный запуск обновляет код.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Esp47291/taskbot/main/deploy.sh -o /tmp/deploy.sh && sudo bash /tmp/deploy.sh
+```
+
+Ниже то же самое по шагам вручную.
+
 Подойдёт любой VPS с Ubuntu 22.04/24.04 (или Debian 12), 1 vCPU, 1 ГБ RAM.
 
 **1. Подготовка в Telegram**
