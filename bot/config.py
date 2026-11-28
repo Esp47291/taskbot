@@ -1,0 +1,28 @@
+from __future__ import annotations
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    BOT_TOKEN: str
+    # Telegram ID администраторов через запятую: 111,222
+    ADMIN_IDS: str = ""
+    DATABASE_URL: str = "postgresql+asyncpg://taskbot:taskbot@db:5432/taskbot"
+    # Чат/группа для уведомлений персонала (отчёты, заявки, обращения). Пусто = в личку админам.
+    STAFF_CHAT_ID: int | None = None
+    TZ: str = "Europe/Moscow"
+
+    @field_validator("STAFF_CHAT_ID", mode="before")
+    @classmethod
+    def _empty_to_none(cls, v):
+        return None if v in ("", None) else v
+
+    @property
+    def admin_ids(self) -> set[int]:
+        return {int(x) for x in self.ADMIN_IDS.replace(" ", "").split(",") if x}
+
+
+settings = Settings()  # type: ignore[call-arg]

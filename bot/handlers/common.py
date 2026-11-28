@@ -1,0 +1,109 @@
+"""/start, меню, подписка, помощь и обращения. Работает без проверки подписки."""
+from __future__ import annotations
+
+from aiogram import Bot, F, Router
+from aiogram.filters import Command, CommandStart
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+
+from .. import keyboards as kb
+from .. import services as S
+from .. import texts as T
+from ..middlewares import is_subscribed, subscribe_link
+from ..filters import free_text
+from ..states import UserForm
+from ..utils import h, notify_staff, user_label
+
+router = Router(name="common")
+router.message.filter(F.chat.type == "private")
+
+
+async def show_menu(message: Message, is_staff: bool, text: str = T.MENU) -> None:
+    await message.answer(text, reply_markup=kb.main_menu(is_staff))
+
+
+@router.message(CommandStart())
+async def cmd_start(message: Message, bot: Bot, session, user, is_new_user: bool, is_staff: bool, state: FSMContext):
+    await state.clear()
+    if is_new_user:
+        await S.log_event(session, user.id, "start")
+    welcome = await S.get_setting(session, "welcome_text")
+    if not await is_subscribed(bot, session, user.id):
+        await message.answer(welcome, reply_markup=kb.main_menu(is_staff))
+        await message.answer(T.SUBSCRIBE, reply_markup=kb.subscribe(await subscribe_link(session)))
+        return
+    if is_new_user:
+        await S.log_event(session, user.id, "subscribed")
+    await show_menu(message, is_staff, welcome)
+
+
+@router.message(Command("menu"))
+async def cmd_menu(message: Message, is_staff: bool, state: FSMContext):
+    await state.clear()
+    await show_menu(message, is_staff)
+
+
+@router.callback_query(F.data == "menu")
+async def cb_menu(call: CallbackQuery, is_staff: bool, state: FSMContext):
+    await state.clear()
+    await call.answer()
+    await show_menu(call.message, is_staff)
+
+
+@router.callback_query(F.data == "cancel")
+async def cb_cancel(call: CallbackQuery, is_staff: bool, state: FSMContext):
+    await state.clear()
+    await call.answer(T.CANCELLED)
+    await call.message.edit_reply_markup(reply_markup=None)
+    await show_menu(call.message, is_staff)
+
+
+@router.callback_query(F.data == "check_sub")
+async def cb_check_sub(call: CallbackQuery, bot: Bot, session, user, is_staff: bool):
+    if await is_subscribed(bot, session, user.id):
+        await S.log_event(session, user.id, "subscribed")
+        await call.answer("✅ Готово!")
+        await call.message.delete()
+        await show_menu(call.message, is_staff)
+    else:
+        await call.answer(T.NOT_SUBSCRIBED, show_alert=True)
+
+
+# ------------------------------------------------------------------ помощь
+
+
+async def help_text(session) -> str:
+    text = await S.get_setting(session, "help_text")
+    contact = (await S.get_setting(session, "support_contact")).strip()
+    if contact:
+        text += T.SUPPORT_CONTACT.format(contact=h(contact))
+    return text
+
+
+@router.message(Command("help"))
+@router.message(F.text == T.BTN_HELP)
+async def cmd_help(message: Message, session, state: FSMContext):
+    await state.clear()
+    await message.answer(await help_text(session), reply_markup=kb.help_kb(), disable_web_page_preview=True)
+
+
+@router.callback_query(F.data == "ticket")
+async def cb_ticket(call: CallbackQuery, state: FSMContext):
+    await state.set_state(UserForm.ticket)
+    await call.answer()
+    await call.message.answer(T.TICKET_ASK, reply_markup=kb.cancel())
+
+
+@router.message(UserForm.ticket, free_text)
+async def ticket_text(message: Message, bot: Bot, session, user, is_staff: bool, state: FSMContext):
+    await state.clear()
+    ticket = await S.open_ticket(session, user.id, message.text)
+    await session.commit()
+    await notify_staff(
+        bot,
+        session,
+        f"🆘 <b>Обращение #{ticket.id}</b> от {user_label(user)}\n\n{h(ticket.text)}",
+        kb.ikb([kb.ib("💬 Ответить", f"a:tans:{ticket.id}")], [kb.ib("👤 Профиль", f"a:u:{user.id}")]),
+        admins_only=True,
+    )
+    await show_menu(message, is_staff, T.TICKET_SENT.format(id=ticket.id))
