@@ -27,10 +27,16 @@ command -v git >/dev/null || pkg_install git
 command -v curl >/dev/null || pkg_install curl
 if ! command -v docker >/dev/null; then
   echo "    Docker не найден, ставлю с get.docker.com (1-3 минуты)..."
-  curl -fsSL https://get.docker.com | sh
+  if ! curl -fsSL https://get.docker.com | sh; then
+    echo "    Официальный установщик не подошёл для этой версии ОС, ставлю Docker из репозитория дистрибутива"
+    pkg_install docker.io
+  fi
 fi
 systemctl enable --now docker >/dev/null 2>&1 || true
-docker compose version >/dev/null 2>&1 || pkg_install docker-compose-plugin
+if ! docker compose version >/dev/null 2>&1; then
+  pkg_install docker-compose-plugin 2>/dev/null || pkg_install docker-compose-v2
+fi
+docker compose version
 
 echo "==> 2/4 Код бота"
 if [ -d "$DIR/.git" ]; then
