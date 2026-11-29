@@ -104,6 +104,7 @@ async def test_manager_multistep_flow(env):
     # админ видит все
     st, r = await call(ADMIN, "GET", "/api/staff/tasks")
     assert [t["id"] for t in r["tasks"]] == [tid]
+    assert r["fee"] == {"percent": 12.0, "min": 15.0}  # мастер показывает менеджеру итог с комиссией
 
     # исполнитель видит карточку: цена, этапы, менеджер
     st, r = await call(WORKER, "GET", "/api/tasks")
@@ -214,6 +215,7 @@ async def test_chat_sides_support_templates_admin(env):
     # шаблоны: встроенные + свой
     st, r = await call(MANAGER, "GET", "/api/staff/templates")
     assert any(t["builtin"] and t["name"] == "Оценка одежды" for t in r["templates"])
+    assert all(t["hint"] and t["data"]["description"] for t in r["templates"] if t["builtin"])
     st, r = await call(MANAGER, "POST", "/api/staff/templates", json={"name": "Мой опрос", "data": {"title": "Опрос", "price": "50", "steps": [{"title": "А", "proof": "text"}]}})
     assert st == 200
     st, r = await call(MANAGER, "GET", "/api/staff/templates")

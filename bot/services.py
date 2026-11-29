@@ -840,18 +840,18 @@ TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", 
                    "repeat_hours", "min_seconds", "per_user_limit", "gender", "steps")
 
 BUILTIN_TEMPLATES = [
-    {"name": "Оценка дизайна", "data": {"title": "Выбрать лучший вариант дизайна", "category": "Дизайн", "price": "100",
+    {"name": "Оценка дизайна", "hint": "Сравнить варианты логотипа, баннера или экрана", "data": {"description": "Покажи 2–4 варианта и узнай, какой нравится людям и почему.", "title": "Выбрать лучший вариант дизайна", "category": "Дизайн", "price": "100",
      "duration_min": 10, "steps": [
         {"title": "Посмотреть варианты", "instruction": "Открой ссылку и посмотри все варианты", "proof": "none"},
         {"title": "Выбрать и объяснить", "instruction": "Напиши, какой вариант лучше и почему (2–3 предложения)", "proof": "text"},
         {"title": "Скриншот ответа", "instruction": "Пришли скриншот формы с ответом", "proof": "photo"}]}},
-    {"name": "UX-тест", "data": {"title": "Пройти сценарий и найти неудобное", "category": "UX-тесты", "price": "130",
+    {"name": "UX-тест", "hint": "Человек проходит сценарий в приложении или на сайте", "data": {"description": "Пройди сценарий в продукте и расскажи, где было непонятно.", "title": "Пройти сценарий и найти неудобное", "category": "UX-тесты", "price": "130",
      "duration_min": 15, "steps": [
         {"title": "Пройти сценарий", "instruction": "Выполни сценарий по ссылке до конца", "proof": "photo"},
         {"title": "Что мешало", "instruction": "Опиши, где было непонятно или неудобно", "proof": "text"}]}},
-    {"name": "Опрос", "data": {"title": "Пройти опрос", "category": "Опросы", "price": "40", "duration_min": 5,
+    {"name": "Опрос", "hint": "Анкета в Google Forms, Яндекс Формах и т. п.", "data": {"description": "Короткий опрос, ответы помогут улучшить продукт.", "title": "Пройти опрос", "category": "Опросы", "price": "40", "duration_min": 5,
      "steps": [{"title": "Пройти опрос", "instruction": "Открой форму и ответь на все вопросы", "proof": "photo"}]}},
-    {"name": "Оценка одежды", "data": {"title": "Оценить коллекцию одежды", "category": "Мода", "price": "130",
+    {"name": "Оценка одежды", "hint": "Мнение о коллекции, только для женщин", "data": {"description": "Посмотри коллекцию и выбери вещи, которые купила бы сама.", "title": "Оценить коллекцию одежды", "category": "Мода", "price": "130",
      "duration_min": 15, "gender": "female", "steps": [
         {"title": "Посмотреть коллекцию", "instruction": "Открой каталог по ссылке", "proof": "none"},
         {"title": "Выбрать 3 вещи", "instruction": "Какие 3 вещи купила бы и почему", "proof": "text"},
@@ -862,7 +862,8 @@ BUILTIN_TEMPLATES = [
 async def list_templates(session: AsyncSession, user: User, admin_ids: set[int]) -> list[dict]:
     q = select(TaskTemplate).where((TaskTemplate.owner_id == user.id) | (TaskTemplate.owner_id.is_(None)))
     rows = (await session.execute(q.order_by(TaskTemplate.id.desc()))).scalars().all()
-    out = [{"id": None, "name": b["name"], "data": b["data"], "builtin": True, "mine": False} for b in BUILTIN_TEMPLATES]
+    out = [{"id": None, "name": b["name"], "hint": b.get("hint", ""), "data": b["data"], "builtin": True, "mine": False}
+           for b in BUILTIN_TEMPLATES]
     for r in rows:
         try:
             data = json.loads(r.data)

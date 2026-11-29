@@ -83,7 +83,7 @@ label.f{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:60
 .amount input{border:0;min-width:0;width:100%;background:transparent;font-size:30px;font-weight:800;letter-spacing:-.8px;padding:6px 0}
 .list>*{border-bottom:1px solid #F5EEE4;padding:12px 0}.list>*:last-child{border-bottom:0}
 .seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:#F1EBE2;border-radius:14px;padding:4px}
-.seg.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.seg.three{grid-template-columns:repeat(3,minmax(0,1fr))}.seg.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .seg button{min-width:0;height:40px;border:0;border-radius:10px;background:transparent;color:var(--mute);font-weight:500;cursor:pointer;font-size:14px;padding:0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .seg button.on{background:#fff;color:var(--ink);font-weight:700;box-shadow:0 1px 2px rgba(20,20,20,.08)}
 nav.tabbar{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);border-radius:30px;padding:6px;display:flex;gap:2px;z-index:20;box-shadow:0 8px 24px rgba(20,20,20,.18)}
@@ -104,6 +104,36 @@ nav.tabbar a .lbl{display:none}nav.tabbar a.on .lbl{display:inline}
 .photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .photos img{width:100%;border-radius:14px;background:#F1EBE2;min-height:120px;object-fit:cover;cursor:zoom-in}
 .stepedit{border:1px solid var(--line);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:8px;background:#FFFCF8}
+.wiz{padding:16px;display:flex;flex-direction:column;gap:14px}
+body.has-wizbar .wiz{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+.wizbar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:rgba(251,247,241,.97);border-top:1px solid var(--line)}
+.wizbar[hidden]{display:none}
+.wprog{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.wprog button{height:20px;border:0;padding:7px 0;background:none;cursor:pointer}.wprog button:disabled{cursor:default}
+.wprog button::before{content:'';display:block;height:6px;border-radius:3px;background:var(--line2)}
+.wprog button.done::before{background:var(--h3)}.wprog button.cur::before{background:var(--accent)}
+.pick{display:flex;gap:12px;align-items:center;width:100%;padding:14px;border-radius:22px;border:1px solid var(--line);background:#fff;text-align:left;cursor:pointer}
+.pick:active{background:var(--bg)}
+.f{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
+.hint{font-size:12px;font-weight:400;color:var(--mute);line-height:1.35}
+.err{font-size:12.5px;font-weight:600;color:var(--warn)}.err:empty{display:none}
+input[aria-invalid],textarea[aria-invalid]{border-color:var(--warn)}
+.chips.wrap{flex-wrap:wrap;margin:0;padding:0;overflow:visible}
+.chip.sm{height:36px;padding:0 14px;font-size:13.5px}
+.tip{background:#FFF8EF;border:1px solid var(--line2);border-radius:18px;padding:12px 14px;font-size:13.5px;line-height:1.45;color:var(--ink2)}
+.tip.ok{background:var(--greenbg);border-color:#D3E8C5;color:#1F5A1C;font-weight:600}
+.fee{display:flex;flex-direction:column;gap:8px;background:var(--bg);border-radius:16px;padding:12px 14px;font-size:13.5px}
+.fee .row span{min-width:0}.fee b{white-space:nowrap}
+.qrow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.qrow .chip{padding:0;min-width:0}
+.wizbar .btn{white-space:nowrap;padding:0 12px}
+.proofs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.proofs button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:0;padding:10px 12px;border-radius:14px;border:1px solid var(--line2);background:#fff;cursor:pointer;text-align:left;font-size:14px}
+.proofs button span{font-size:12px;color:var(--mute);font-weight:400}
+.proofs button.on{border:2px solid var(--ink);padding:9px 11px}
+details.adv summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:12px;cursor:pointer}
+details.adv summary::-webkit-details-marker{display:none}
+details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.adv[open] .chev{transform:rotate(180deg)}
+@media (prefers-reduced-motion:reduce){details.adv .chev{transition:none}}
 .icon-btn{width:36px;height:36px;border-radius:18px;border:1px solid var(--line2);background:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .kpi{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .kpi .card{padding:14px}.kpi b{display:block;font-size:22px;font-weight:800;letter-spacing:-.5px;margin-top:4px}
@@ -191,6 +221,7 @@ const ICON = {
   photo: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#141414" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>',
   up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>',
   down: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+  next: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6B5B4D" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink:0"><path d="M9 6l6 6-6 6"/></svg>',
   x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
@@ -637,75 +668,248 @@ async function loadPhoto(img) {
   try { const res = await api('/api/staff/photo/' + img.dataset.photo, { raw: true }); if (!res.ok) return; const url = URL.createObjectURL(await res.blob()); state.blobs.push(url); img.src = url; } catch (e) {}
 }
 
-// ---------------------------------------------------------------- редактор задания
-async function viewTaskEditor(id, tplData) {
+// ---------------------------------------------------------------- мастер задания
+// Новое задание: 0 «С чего начнём» → 1 О задании → 2 Этапы → 3 Оплата и доступ → 4 Проверка.
+// Редактирование: те же разделы, переход по вкладкам, «Сохранить» доступно всегда.
+const WIZ = ['Начало', 'О задании', 'Этапы', 'Оплата и доступ', 'Проверка'];
+const PROOF_OPTS = [['photo', 'Скриншот', 'фото экрана'], ['text', 'Текст', 'ответ словами'], ['any', 'Любое', 'скрин или текст'], ['none', 'Без отчёта', 'только прочитать']];
+const BASE_CATS = ['Дизайн', 'UX-тесты', 'Опросы', 'Разметка', 'Видео'];
+const DRAFT_KEY = 'taskbot:task-draft';
+const draftLoad = () => { try { const d = JSON.parse(localStorage.getItem(DRAFT_KEY) || 'null'); return d && Date.now() - (d._at || 0) < 14 * 864e5 ? d : null; } catch (e) { return null; } };
+const draftDrop = () => { try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} };
+let draftTimer = null;
+function draftWrite() {
+  clearTimeout(draftTimer); draftTimer = null;
+  if (!state.edit || !state.edit.isNew || !document.getElementById('f_title')) return;
+  const d = collectTask();
+  if (!d.title.trim() && !d.description.trim() && !d.steps.some((s) => String(s.instruction).trim())) return;
+  try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, _at: Date.now() })); } catch (e) {}
+}
+function draftSave() { clearTimeout(draftTimer); draftTimer = setTimeout(draftWrite, 400); }
+const draftFlush = () => { if (draftTimer) draftWrite(); };
+window.addEventListener('pagehide', draftFlush);
+document.addEventListener('visibilitychange', () => { if (document.hidden) draftFlush(); });
+const feeFor = (price) => { const f = state.fee || { percent: 0, min: 0 }; return price > 0 ? Math.round(Math.max(price * f.percent / 100, f.min) * 100) / 100 : 0; };
+
+async function viewTaskEditor(id, tplData, startStep) {
   render(skeleton(), null, true);
+  const isNew = id === 'new';
   const [list, tpls] = await Promise.all([api('/api/staff/tasks'), api('/api/staff/templates')]);
   const blank = { title: '', category: '', description: '', price: '', duration_min: 10, daily_limit: 0, total_limit: 0, repeat_hours: 0, min_seconds: 60, per_user_limit: 1, gender: 'any', status: 'draft',
     steps: [{ title: 'Выполнить задание', instruction: '', proof: 'photo' }] };
-  const t = id === 'new' ? { ...blank, ...(tplData || {}) } : (await api('/api/staff/tasks/' + id)).task;
+  const t = isNew ? { ...blank, ...(tplData || {}) } : (await api('/api/staff/tasks/' + id)).task;
   state.templates = tpls.templates;
-  state.edit = { id, steps: t.steps.map((s) => ({ ...s })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1 };
-  const num = (k, label, hint) => `<label class="f">${label}<input type="number" inputmode="numeric" id="f_${k}" value="${esc(t[k])}" min="0"><span class="tiny muted" style="font-weight:400">${hint}</span></label>`;
-  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px">
-    <h1>${id === 'new' ? 'Новое задание' : 'Редактирование'}</h1>
-    ${t.stats ? `<div class="card row wrap small" style="gap:14px"><span>Взяли <b>${t.stats.taken}</b></span><span>Ждут <b>${t.stats.pending}</b></span><span>Принято <b>${t.stats.approved}</b></span><span>Выполнение <b>${t.stats.completion}%</b></span></div>` : ''}
-    ${id === 'new' ? `<div class="card col" style="gap:10px"><div class="row between"><h2>Начать с шаблона</h2><span class="small muted">или с нуля</span></div>
-      <div class="chips">${tpls.templates.map((x, i) => `<button class="tplcard" data-action="use-tpl" data-i="${i}"><b class="small">${esc(x.name)}</b><span class="tiny" style="opacity:.75">${(x.data.steps || []).length} ${plural((x.data.steps || []).length, 'этап', 'этапа', 'этапов')}${x.data.price ? ' · ' + esc(x.data.price) + ' ₽' : ''}${x.builtin ? '' : x.shared ? ' · общий' : ' · мой'}</span></button>`).join('')}</div>
-      <span class="tiny muted">Подставит название, этапы, инструкции и оплату. Всё можно поменять.</span></div>` : ''}
-    <div class="card col" style="gap:12px">
-      <label class="f">Название<input type="text" id="f_title" maxlength="128" value="${esc(t.title)}" placeholder="Например: оценить логотип кофейни"></label>
-      <label class="f">Категория<input type="text" id="f_category" maxlength="64" list="cats" value="${esc(t.category)}" placeholder="Дизайн, UX-тест, опрос…"><datalist id="cats">${list.categories.map((c) => `<option value="${esc(c)}">`).join('')}</datalist></label>
-      <label class="f">Описание для карточки<textarea id="f_description" rows="3" maxlength="1500" placeholder="Что за задание и зачем оно заказчику">${esc(t.description)}</textarea></label>
-      <div class="kpi"><label class="f">Оплата, ₽<input type="number" inputmode="decimal" id="f_price" value="${esc(t.price)}" min="1" step="0.01"></label>${num('duration_min', 'Минут', 'видно в карточке')}</div>
+  state.fee = list.fee;
+  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1,
+    step: isNew ? (startStep ?? 0) : 1 };
+  const draft = isNew && startStep == null ? draftLoad() : null;
+  const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
+  const advOpen = t.repeat_hours > 0 || t.daily_limit > 0 || t.total_limit > 0 || (t.min_seconds ?? 60) !== 60;
+  const num = (k, label, hint) => `<label class="f">${label}<input type="number" inputmode="numeric" id="f_${k}" value="${esc(t[k])}" min="0"><span class="hint">${hint}</span></label>`;
+  const tplRow = (x, i) => {
+    const [g, bg, fg] = glyphFor(x.data.category || x.name); const n = (x.data.steps || []).length;
+    return `<button class="pick" data-action="use-tpl" data-i="${i}"><div class="glyph" style="background:${bg};color:${fg}">${esc(g)}</div>
+      <div class="col" style="flex:1;min-width:0;gap:2px"><b>${esc(x.name)}${x.builtin ? '' : ` <span class="tag" style="vertical-align:2px">${x.shared ? 'общий' : 'мой'}</span>`}</b>
+      ${x.hint ? `<span class="small muted">${esc(x.hint)}</span>` : ''}
+      <span class="tiny muted">${n} ${plural(n, 'этап', 'этапа', 'этапов')}${x.data.price ? ' · ' + rub(x.data.price) : ''}${x.data.duration_min ? ' · ~' + x.data.duration_min + ' мин' : ''}</span></div>${ICON.next}</button>`;
+  };
+  render(`<div class="wiz">
+    <div class="col" style="gap:10px">
+      <div class="row between"><h1>${isNew ? 'Новое задание' : 'Редактирование'}</h1>${isNew ? '' : `<span class="tag ${t.status === 'active' ? 'ok' : ''}">${{ active: 'активно', draft: 'черновик', archived: 'в архиве' }[t.status]}</span>`}</div>
+      <div id="wizNav"></div>
     </div>
-    <div class="row between"><h2>Этапы</h2><span class="small muted" id="stepsCount">${state.edit.steps.length}</span></div>
-    <div class="col" id="steps" style="gap:10px"></div>
-    <button class="btn ghost" data-action="add-step">+ Добавить этап</button>
-    <div class="card col" style="gap:14px"><h2>Кто видит и сколько раз</h2>
-      <span class="small" style="font-weight:600">Пол исполнителя</span>
-      <div class="seg three" id="genderSeg">${Object.entries(GENDER).map(([k, l]) => `<button class="${state.edit.gender === k ? 'on' : ''}" data-action="egender" data-g="${k}">${l}</button>`).join('')}</div>
-      <div class="row between" style="gap:12px"><div class="col" style="gap:2px"><span class="small" style="font-weight:600">Раз на одного человека</span><span class="tiny muted" id="perHint"></span></div>
-        <div class="stepper"><button data-action="per" data-d="-1" aria-label="Меньше">−</button><b id="perVal"></b><button data-action="per" data-d="1" aria-label="Больше">+</button></div></div>
-      <div class="kpi">${num('repeat_hours', 'Пауза, ч', 'между повторами')}${num('min_seconds', 'Мин. время, с', 'раньше не примем')}${num('daily_limit', 'В день', '0 = без лимита')}${num('total_limit', 'Всего', '0 = без лимита')}</div></div>
-    <div class="card col" style="gap:8px"><h2>Статус</h2><div class="seg three">${[['draft', 'Черновик'], ['active', 'Активно'], ['archived', 'Архив']].map(([k, l]) => `<button class="${t.status === k ? 'on' : ''}" data-action="status" data-s="${k}">${l}</button>`).join('')}</div></div>
-    <div class="kpi"><button class="btn ghost" data-action="save-tpl">В шаблоны</button><button class="btn" data-action="save-task">${id === 'new' ? 'Создать' : 'Сохранить'}</button></div>
-  </div>`, null, true);
-  drawSteps(); drawPer();
+
+    ${isNew ? `<section data-ws="0" class="col" style="gap:12px">
+      ${draft ? `<div class="banner"><div class="col" style="gap:2px"><b>Есть незаконченное задание</b><span class="small" style="color:var(--ink2)">«${esc(draft.title || 'Без названия')}», ${when(new Date(draft._at).toISOString())}</span></div>
+        <div class="kpi"><button class="btn ghost" data-action="draft-drop">Удалить</button><button class="btn" data-action="draft-go">Продолжить</button></div></div>` : ''}
+      ${!list.tasks.length ? `<div class="card col" style="gap:12px"><h2>Как это работает</h2><div class="steps">
+        <div class="step"><span class="n">01</span><div class="col" style="gap:2px"><b class="small">Опиши задание и цену</b><span class="small muted">Исполнители увидят его в общей ленте.</span></div></div>
+        <div class="step"><span class="n">02</span><div class="col" style="gap:2px"><b class="small">Разбей на этапы</b><span class="small muted">После каждого этапа человек присылает скриншот или текст.</span></div></div>
+        <div class="step"><span class="n">03</span><div class="col" style="gap:2px"><b class="small">Проверь отчёт</b><span class="small muted">Нажми «Принять», и деньги сами придут исполнителю.</span></div></div></div></div>` : ''}
+      <h2 style="padding:0 2px">С чего начнём?</h2>
+      <button class="pick" data-action="wiz-blank"><div class="glyph" style="background:var(--ink);color:#fff;font-size:22px">+</div>
+        <div class="col" style="flex:1;min-width:0;gap:2px"><b>С чистого листа</b><span class="small muted">Сам опишешь задание и этапы</span></div>${ICON.next}</button>
+      <span class="tiny muted" style="padding:6px 2px 0;letter-spacing:.4px">ГОТОВЫЕ ШАБЛОНЫ · ВСЁ МОЖНО ПОМЕНЯТЬ</span>
+      ${tpls.templates.map(tplRow).join('')}
+    </section>` : ''}
+
+    <section data-ws="1" class="col" style="gap:12px" hidden>
+      <div class="card col" style="gap:16px">
+        <label class="f">Название<input type="text" id="f_title" maxlength="128" value="${esc(t.title)}" placeholder="Например: оценить логотип" aria-describedby="e_title">
+          <span class="err" id="e_title" data-err="title"></span><span class="hint">Коротко: что нужно сделать. Это первое, что видит исполнитель</span></label>
+        <div class="f"><span>Категория</span>
+          <div class="chips wrap" id="catChips">${cats.map((c) => `<button class="chip sm ${c === t.category ? 'on' : ''}" data-action="wcat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+          <input type="text" id="f_category" maxlength="64" value="${esc(t.category)}" placeholder="Или впиши свою" aria-label="Категория" aria-describedby="e_category">
+          <span class="err" id="e_category" data-err="category"></span></div>
+        <label class="f"><span>Описание <span class="muted" style="font-weight:400">· можно пропустить</span></span><textarea id="f_description" rows="3" maxlength="1500" placeholder="Зачем это нужно и что получится в итоге">${esc(t.description)}</textarea>
+          <span class="hint">Показывается в карточке задания до того, как человек его возьмёт</span></label>
+      </div>
+    </section>
+
+    <section data-ws="2" class="col" style="gap:12px" hidden>
+      <div class="tip">Исполнитель проходит этапы по очереди: следующий откроется, когда он пришлёт подтверждение по текущему. Для простого задания хватит одного этапа.</div>
+      <div class="col" id="steps" style="gap:10px"></div>
+      <button class="btn ghost" data-action="add-step">+ Добавить этап</button>
+    </section>
+
+    <section data-ws="3" class="col" style="gap:12px" hidden>
+      <div class="card col" style="gap:12px">
+        <h2>Сколько получит исполнитель</h2>
+        <div class="amount"><input type="number" inputmode="decimal" id="f_price" value="${esc(t.price)}" min="1" step="0.01" placeholder="0" aria-label="Оплата исполнителю в рублях" aria-describedby="e_price"><b style="font-size:24px">₽</b></div>
+        <div class="qrow">${[40, 80, 130, 200, 300].map((v) => `<button class="chip sm" data-action="wprice" data-v="${v}">${v}</button>`).join('')}</div>
+        <span class="err" id="e_price" data-err="price"></span>
+        <div id="feeBox" class="fee"></div>
+      </div>
+      <div class="card col" style="gap:10px">
+        <h2>Сколько минут займёт</h2>
+        <div class="qrow" style="grid-template-columns:repeat(4,minmax(0,1fr)) 76px">${[5, 10, 15, 30].map((v) => `<button class="chip sm" data-action="wdur" data-v="${v}">${v}</button>`).join('')}
+          <input type="number" inputmode="numeric" id="f_duration_min" value="${esc(t.duration_min)}" min="1" style="padding:0 10px;height:36px;text-align:center" aria-label="Минут на задание, своё значение"></div>
+        <span class="hint">В минутах. Видно в карточке, честная оценка — меньше отказов</span>
+      </div>
+      <div class="card col" style="gap:14px"><h2>Кто увидит</h2>
+        <div class="seg three" id="genderSeg">${Object.entries(GENDER).map(([k, l]) => `<button class="${state.edit.gender === k ? 'on' : ''}" data-action="egender" data-g="${k}">${l}</button>`).join('')}</div>
+        <div class="row between" style="gap:12px;border-top:1px solid var(--line);padding-top:14px"><div class="col" style="gap:2px"><span class="small" style="font-weight:600">Сколько раз один человек</span><span class="tiny muted" id="perHint"></span></div>
+          <div class="stepper"><button data-action="per" data-d="-1" aria-label="Меньше">−</button><b id="perVal"></b><button data-action="per" data-d="1" aria-label="Больше">+</button></div></div>
+      </div>
+      <details class="card adv" ${advOpen ? 'open' : ''}><summary><div class="col" style="gap:2px"><b>Дополнительно</b><span class="small muted">Лимиты, пауза, защита от спешки</span></div><span class="chev">${ICON.down}</span></summary>
+        <div class="col" style="gap:14px;padding-top:14px">
+          ${num('total_limit', 'Выполнений всего', '0 — без лимита. Помогает не выйти за бюджет')}
+          <span class="small" id="budgetBox" style="margin-top:-6px"></span>
+          ${num('daily_limit', 'Выполнений в день', '0 — без лимита')}
+          ${num('min_seconds', 'Не раньше чем через, сек', 'Отчёт, присланный быстрее, не примем. 60 подходит для простых заданий')}
+          ${num('repeat_hours', 'Пауза между повторами, ч', 'Нужна, только если один человек выполняет задание несколько раз')}
+        </div></details>
+    </section>
+
+    <section data-ws="4" class="col" style="gap:12px" hidden>
+      <span class="small muted" style="padding:0 2px">Так задание увидят исполнители</span>
+      <div id="preview" class="col" style="gap:10px"></div>
+      <div id="warns"></div>
+      ${t.stats ? `<div class="card row wrap small" style="gap:14px"><span>Взяли <b>${t.stats.taken}</b></span><span>Ждут <b>${t.stats.pending}</b></span><span>Принято <b>${t.stats.approved}</b></span><span>Выполнение <b>${t.stats.completion}%</b></span></div>` : ''}
+      ${isNew ? '' : `<div class="card col" style="gap:8px"><h2>Статус</h2><div class="seg three">${[['draft', 'Черновик'], ['active', 'Активно'], ['archived', 'Архив']].map(([k, l]) => `<button class="${t.status === k ? 'on' : ''}" data-action="status" data-s="${k}">${l}</button>`).join('')}</div>
+        <span class="hint">Черновик и архив исполнители не видят</span></div>`}
+      <button class="btn link" data-action="save-tpl">Сохранить как шаблон</button>
+    </section>
+  </div>
+  <div class="wizbar" id="wizBar"></div>`, null, true);
+  drawSteps(); drawPer(); drawFee(); drawWiz();
+}
+function drawWiz() {
+  const e = state.edit, n = e.step;
+  document.querySelectorAll('[data-ws]').forEach((s) => { s.hidden = +s.dataset.ws !== n; });
+  const nav = document.getElementById('wizNav'), bar = document.getElementById('wizBar');
+  if (e.isNew) {
+    nav.innerHTML = n === 0 ? '' : `<div class="wprog">${[1, 2, 3, 4].map((i) => `<button data-action="wgo" data-s="${i}" class="${i < n ? 'done' : i === n ? 'cur' : ''}" aria-label="${WIZ[i]}" ${i > n ? 'disabled' : ''}></button>`).join('')}</div>
+      <span class="small muted">Шаг ${n} из 4 · <b style="color:var(--ink)">${WIZ[n]}</b></span>`;
+    bar.hidden = n === 0;
+    bar.innerHTML = n < 4 ? `<button class="btn ghost" data-action="wgo" data-s="${n - 1}">Назад</button><button class="btn" data-action="wnext">Далее</button>`
+      : `<button class="btn ghost" data-action="save-task" data-st="draft">Черновик</button><button class="btn" data-action="save-task" data-st="active">Опубликовать</button>`;
+  } else {
+    nav.innerHTML = `<div class="seg four">${['', 'Общее', 'Этапы', 'Оплата', 'Итог'].slice(1).map((l, k) => `<button class="${k + 1 === n ? 'on' : ''}" data-action="wgo" data-s="${k + 1}" aria-label="${WIZ[k + 1]}">${l}</button>`).join('')}</div>`;
+    bar.hidden = false;
+    bar.innerHTML = n < 4 ? `<button class="btn ghost" data-action="wnext">Далее</button><button class="btn" data-action="save-task">Сохранить</button>` : `<button class="btn" style="grid-column:1/-1" data-action="save-task">Сохранить</button>`;
+  }
+  document.body.classList.toggle('has-wizbar', !bar.hidden);
+  if (n === 4) drawPreview();
+  window.scrollTo(0, 0);
+}
+function wizCheck(n) {
+  const v = (k) => document.getElementById('f_' + k).value.trim();
+  const errs = [];
+  if (n === 1) {
+    if (!v('title')) errs.push(['title', 'Придумай название']);
+    if (!v('category')) errs.push(['category', 'Выбери категорию или впиши свою']);
+  } else if (n === 2) {
+    syncSteps(); state.edit.steps.forEach((s, i) => { if (!String(s.title).trim()) errs.push(['step' + i, 'Назови этап, например «Пройти опрос»']); });
+  } else if (n === 3) {
+    if (!(parseFloat(v('price').replace(',', '.')) > 0)) errs.push(['price', 'Укажи сумму для исполнителя']);
+  }
+  errs.forEach(([k, m]) => setErr(k, m));
+  return errs.length ? errs[0][0] : null;
+}
+function setErr(k, msg) {
+  const el = document.querySelector(`[data-err="${k}"]`); if (el) el.textContent = msg;
+  const inp = k.startsWith('step') ? document.querySelector(`[data-step="${k.slice(4)}"][data-k="title"]`) : document.getElementById('f_' + k);
+  if (inp) inp.toggleAttribute('aria-invalid', !!msg);
+}
+function wizGo(n) {
+  const e = state.edit;
+  if (e.isNew && n > e.step) for (let s = Math.max(1, e.step); s < n; s++) { const bad = wizCheck(s); if (bad) { e.step = s; drawWiz(); focusErr(bad); haptic('err'); return; } }
+  if (e.step === 2) syncSteps();
+  e.step = Math.max(e.isNew ? 0 : 1, Math.min(4, n)); haptic(); drawWiz(); draftSave();
+}
+function focusErr(k) {
+  const inp = k.startsWith('step') ? document.querySelector(`[data-step="${k.slice(4)}"][data-k="title"]`) : document.getElementById('f_' + k);
+  if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus({ preventScroll: true }); }
 }
 function drawPer() {
   const v = state.edit.per;
   document.getElementById('perVal').textContent = v === 0 ? '∞' : v;
-  document.getElementById('perHint').textContent = v === 0 ? 'без ограничений' : v === 1 ? 'только один раз' : `не больше ${v} раз`;
+  document.getElementById('perHint').textContent = v === 0 ? 'без ограничений' : v === 1 ? 'только один раз' : `не больше ${v} ${plural(v, 'раза', 'раз', 'раз')}`;
+}
+function drawFee() {
+  const box = document.getElementById('feeBox'); if (!box) return;
+  const price = parseFloat(String(document.getElementById('f_price').value).replace(',', '.')) || 0, fee = feeFor(price), f = state.fee || { percent: 0, min: 0 };
+  document.querySelectorAll('[data-action="wprice"]').forEach((b) => b.classList.toggle('on', +b.dataset.v === price));
+  box.innerHTML = price > 0 ? `<div class="row between"><span>Исполнитель получит</span><b>${rub(price)}</b></div>
+    <div class="row between"><span class="col" style="gap:0">Комиссия платформы<span class="tiny muted">${f.percent}% от оплаты, но не меньше ${rub(f.min)}</span></span><b>${rub(fee)}</b></div>
+    <div class="row between" style="border-top:1px solid var(--line2);padding-top:8px"><span>С тебя за одно выполнение</span><b>${rub(price + fee)}</b></div>`
+    : '<span class="muted">Впиши сумму: посчитаем комиссию и итог</span>';
+  const tl = +document.getElementById('f_total_limit').value || 0, bb = document.getElementById('budgetBox');
+  bb.innerHTML = tl > 0 && price > 0 ? `Бюджет: до <b>${rub(Math.round(tl * (price + fee) * 100) / 100)}</b> с комиссией` : '';
+  const dur = +document.getElementById('f_duration_min').value;
+  document.querySelectorAll('[data-action="wdur"]').forEach((b) => b.classList.toggle('on', +b.dataset.v === dur));
+}
+function drawPreview() {
+  const d = collectTask(), [g, bg, fg] = glyphFor(d.category), n = d.steps.length;
+  document.getElementById('preview').innerHTML = `<div class="card task" style="cursor:default">
+      <div class="glyph" style="background:${bg};color:${fg}">${esc(g)}</div>
+      <div class="col" style="flex:1;min-width:0;gap:3px"><span class="t-title">${esc(d.title || 'Без названия')}</span>
+        <span class="small muted">${esc(d.category)} · ${n} ${plural(n, 'этап', 'этапа', 'этапов')} · ~${d.duration_min} мин${d.gender !== 'any' ? ' · ' + (d.gender === 'female' ? 'для женщин' : 'для мужчин') : ''}</span></div>
+      <span class="price">+${rub(d.price)}</span></div>
+    ${d.description.trim() ? `<div class="card pre small">${esc(d.description)}</div>` : ''}
+    <div class="card col" style="gap:12px"><div class="steps">${d.steps.map((s, i) => `<div class="step"><span class="n">${String(i + 1).padStart(2, '0')}</span>
+      <div class="col" style="gap:3px;min-width:0"><b class="small">${esc(s.title)}</b>${s.instruction.trim() ? `<span class="small muted pre">${linkify(s.instruction)}</span>` : ''}
+      <span class="tiny" style="color:#B4501F">Подтверждение: ${PROOF[s.proof]}</span></div></div>`).join('')}</div></div>`;
+  const w = [];
+  d.steps.forEach((s, i) => { if (!s.instruction.trim()) w.push(`У этапа ${String(i + 1).padStart(2, '0')} нет инструкции. Исполнитель может не понять, что делать`); });
+  if (d.steps.every((s) => s.proof === 'none')) w.push('Ни один этап не просит отчёт, проверить выполнение не получится');
+  if (!d.description.trim()) w.push('Нет описания: в карточке будет только название');
+  if (d.min_seconds > d.duration_min * 60) w.push(`Минимальное время (${d.min_seconds} с) больше длительности задания (${d.duration_min} мин)`);
+  if (d.per_user_limit !== 1 && !d.repeat_hours) w.push('Один человек сможет повторять задание сразу же. Если нужно, поставь паузу в разделе «Дополнительно»');
+  document.getElementById('warns').innerHTML = w.length
+    ? `<div class="banner"><b>Стоит проверить</b>${w.map((x) => `<span class="small" style="color:var(--ink2)">• ${esc(x)}</span>`).join('')}<span class="tiny muted">Это подсказки. ${state.edit.isNew ? 'Опубликовать' : 'Сохранить'} можно и так</span></div>`
+    : `<div class="tip ok">Всё на месте, можно публиковать</div>`;
 }
 function collectTask() {
   syncSteps();
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, gender: state.edit.gender, status: state.edit.status, steps: state.edit.steps };
+    per_user_limit: state.edit.per, gender: state.edit.gender, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
-  const cnt = document.getElementById('stepsCount'); if (cnt) cnt.textContent = s.length;
   document.getElementById('steps').innerHTML = s.map((st, i) => `<div class="stepedit">
-    <div class="row between"><span class="mono small" style="color:#B4501F">Этап ${String(i + 1).padStart(2, '0')}</span>
-      <div class="row" style="gap:4px"><button class="icon-btn" data-action="step-up" data-i="${i}" aria-label="Выше" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button><button class="icon-btn" data-action="step-down" data-i="${i}" aria-label="Ниже" ${i === s.length - 1 ? 'disabled' : ''}>${ICON.down}</button><button class="icon-btn" data-action="step-del" data-i="${i}" aria-label="Удалить" ${s.length === 1 ? 'disabled' : ''}>${ICON.x}</button></div></div>
-    <input type="text" data-step="${i}" data-k="title" value="${esc(st.title)}" maxlength="128" placeholder="Название этапа" aria-label="Название этапа ${i + 1}">
-    <textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Что сделать на этом этапе. Ссылки станут кликабельными." aria-label="Инструкция этапа ${i + 1}">${esc(st.instruction)}</textarea>
-    <select data-step="${i}" data-k="proof" aria-label="Подтверждение этапа ${i + 1}">${Object.entries(PROOF).map(([k, l]) => `<option value="${k}" ${st.proof === k ? 'selected' : ''}>Подтверждение: ${l}</option>`).join('')}</select></div>`).join('');
+    <div class="row between"><span class="mono small" style="color:#B4501F">Этап ${String(i + 1).padStart(2, '0')}${s.length > 1 ? ` из ${String(s.length).padStart(2, '0')}` : ''}</span>
+      <div class="row" style="gap:4px">${s.length > 1 ? `<button class="icon-btn" data-action="step-up" data-i="${i}" aria-label="Поднять этап ${i + 1}" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button><button class="icon-btn" data-action="step-down" data-i="${i}" aria-label="Опустить этап ${i + 1}" ${i === s.length - 1 ? 'disabled' : ''}>${ICON.down}</button><button class="icon-btn" data-action="step-del" data-i="${i}" aria-label="Удалить этап ${i + 1}">${ICON.x}</button>` : ''}</div></div>
+    <label class="f">Название этапа<input type="text" data-step="${i}" data-k="title" value="${esc(st.title)}" maxlength="128" placeholder="Например: пройти опрос"><span class="err" data-err="step${i}"></span></label>
+    <label class="f">Что сделать<textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Открой ссылку https://… и ответь на все вопросы">${esc(st.instruction)}</textarea><span class="hint">Пиши по шагам. Ссылки станут кликабельными</span></label>
+    <div class="f"><span>Что пришлёт исполнитель</span><div class="proofs">${PROOF_OPTS.map(([k, l, h]) => `<button class="${st.proof === k ? 'on' : ''}" data-action="proof" data-i="${i}" data-p="${k}" aria-pressed="${st.proof === k}"><b>${l}</b><span>${h}</span></button>`).join('')}</div></div></div>`).join('');
 }
 function syncSteps() { document.querySelectorAll('[data-step]').forEach((el) => { state.edit.steps[+el.dataset.step][el.dataset.k] = el.value; }); }
 async function saveTask(btn) {
+  const e = state.edit;
+  if (btn.dataset.st) e.status = btn.dataset.st;
+  for (const s of [1, 2, 3]) { const bad = wizCheck(s); if (bad) { e.step = s; drawWiz(); focusErr(bad); haptic('err'); return; } }
   const payload = collectTask();
-  if (!payload.title.trim() || !payload.category.trim() || !(+payload.price > 0)) { toast('Заполни название, категорию и оплату'); return; }
-  if (payload.steps.some((s) => !String(s.title).trim())) { toast('У каждого этапа нужно название'); return; }
   btn.disabled = true;
   try {
-    const id = state.edit.id;
-    await api(id === 'new' ? '/api/staff/tasks' : '/api/staff/tasks/' + id, { method: 'POST', body: payload });
-    haptic('ok'); toast('Сохранено'); state.staffTab = 'tasks'; location.hash = '#/staff';
-  } catch (e) { btn.disabled = false; }
+    await api(e.isNew ? '/api/staff/tasks' : '/api/staff/tasks/' + e.id, { method: 'POST', body: payload });
+    if (e.isNew) draftDrop();
+    haptic('ok'); toast(e.isNew ? (e.status === 'active' ? 'Опубликовано. Задание уже в ленте' : 'Сохранено в черновики') : 'Сохранено');
+    state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff';
+  } catch (err) { btn.disabled = false; if (err.data && err.data.field) { const k = err.data.field, s = k === 'price' ? 3 : ['title', 'category'].includes(k) ? 1 : e.step; e.step = s; drawWiz(); } }
 }
 
 // ---------------------------------------------------------------- события
@@ -742,9 +946,9 @@ document.addEventListener('click', async (e) => {
     }
     else if (act === 'zoom') { const lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = `<img src="${el.src}" alt="">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb); }
     else if (act === 'set-role') { const user = el.dataset.user || document.getElementById('roleUser').value.trim(); if (!user) return; await api('/api/staff/role', { body: { user, role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Назначен менеджером' : 'Роль снята'); clearTimers(); viewStaff(); }
-    else if (act === 'add-step') { syncSteps(); state.edit.steps.push({ title: `Этап ${state.edit.steps.length + 1}`, instruction: '', proof: 'photo' }); drawSteps(); }
-    else if (act === 'step-del') { syncSteps(); state.edit.steps.splice(+el.dataset.i, 1); drawSteps(); }
-    else if (act === 'step-up' || act === 'step-down') { syncSteps(); const i = +el.dataset.i, j = act === 'step-up' ? i - 1 : i + 1; const s = state.edit.steps; [s[i], s[j]] = [s[j], s[i]]; drawSteps(); }
+    else if (act === 'add-step') { syncSteps(); state.edit.steps.push({ title: '', instruction: '', proof: 'photo' }); drawSteps(); const last = document.querySelector(`[data-step="${state.edit.steps.length - 1}"][data-k="title"]`); last.scrollIntoView({ block: 'center' }); last.focus({ preventScroll: true }); draftSave(); }
+    else if (act === 'step-del') { syncSteps(); const i = +el.dataset.i, st = state.edit.steps[i]; if ((String(st.instruction).trim() || String(st.title).trim()) && !(await confirmTg(`Удалить этап ${String(i + 1).padStart(2, '0')}${st.title ? ' «' + st.title + '»' : ''}?`))) return; state.edit.steps.splice(i, 1); drawSteps(); draftSave(); }
+    else if (act === 'step-up' || act === 'step-down') { syncSteps(); const i = +el.dataset.i, j = act === 'step-up' ? i - 1 : i + 1; const s = state.edit.steps; [s[i], s[j]] = [s[j], s[i]]; drawSteps(); draftSave(); }
     else if (act === 'status') { state.edit.status = el.dataset.s; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); }
     else if (act === 'save-task') await saveTask(el);
     else if (act === 'gender') { await api('/api/profile', { body: { gender: el.dataset.g || null } }); haptic('ok'); toast('Сохранено'); state.me = null; route(); }
@@ -758,10 +962,19 @@ document.addEventListener('click', async (e) => {
       try { await api('/api/support', { body: { category: state.support.cat, text, task_id: sel ? sel.value : '', target_user_id: state.support.target } }); haptic('ok'); toast('Отправлено, ответим в течение 24 часов'); viewSupport(); } finally { el.disabled = false; }
     }
     else if (act === 'ticket-more') { const i = document.getElementById('tr' + el.dataset.id); if (!i.value.trim()) return; await api('/api/support/' + el.dataset.id, { body: { text: i.value.trim() } }); toast('Отправлено'); viewSupport(); }
-    else if (act === 'use-tpl') { const x = state.templates[+el.dataset.i]; viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo' })) }); }
+    else if (act === 'use-tpl') { const x = state.templates[+el.dataset.i]; haptic(); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo' })) }, 1); }
+    else if (act === 'wiz-blank') { haptic(); viewTaskEditor('new', null, 1); }
+    else if (act === 'draft-go') { const d = draftLoad(); viewTaskEditor('new', d, d ? 1 : 0); }
+    else if (act === 'draft-drop') { draftDrop(); el.closest('.banner').remove(); toast('Черновик удалён'); }
+    else if (act === 'wgo') wizGo(+el.dataset.s);
+    else if (act === 'wnext') wizGo(state.edit.step + 1);
+    else if (act === 'wcat') { const i = document.getElementById('f_category'); i.value = el.dataset.v; setErr('category', ''); el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
+    else if (act === 'wprice') { document.getElementById('f_price').value = el.dataset.v; setErr('price', ''); drawFee(); haptic(); draftSave(); }
+    else if (act === 'wdur') { document.getElementById('f_duration_min').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
+    else if (act === 'proof') { const st = state.edit.steps[+el.dataset.i]; st.proof = el.dataset.p; el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); }); haptic(); draftSave(); }
     else if (act === 'save-tpl') { const name = await promptInput('Название шаблона', 'Например: оценка одежды'); if (!name) return; await api('/api/staff/templates', { body: { name, data: collectTask(), shared: false } }); haptic('ok'); toast('Шаблон сохранён'); }
-    else if (act === 'egender') { state.edit.gender = el.dataset.g; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); }
-    else if (act === 'per') { state.edit.per = Math.max(0, state.edit.per + +el.dataset.d); drawPer(); }
+    else if (act === 'egender') { state.edit.gender = el.dataset.g; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
+    else if (act === 'per') { state.edit.per = Math.max(0, state.edit.per + +el.dataset.d); drawPer(); haptic(); draftSave(); }
     else if (act === 'user-search') { state.userQuery = document.getElementById('uq').value.trim(); viewStaff(); }
     else if (act === 'urole') { await api(`/api/staff/users/${el.dataset.id}/role`, { body: { role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Теперь менеджер' : 'Теперь исполнитель'); viewStaff(); }
     else if (act === 'uban') { await api(`/api/staff/users/${el.dataset.id}/ban`, { body: { banned: !!el.dataset.ban } }); toast(el.dataset.ban ? 'Заблокирован' : 'Разблокирован'); viewStaff(); }
@@ -776,6 +989,14 @@ document.addEventListener('click', async (e) => {
   } catch (err) { /* ошибка уже показана тостом */ }
 });
 document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (state.edit && t.closest('.wiz')) {
+    if (t.id && t.id.startsWith('f_')) setErr(t.id.slice(2), '');
+    if (t.dataset.step != null && t.dataset.k === 'title') setErr('step' + t.dataset.step, '');
+    if (t.id === 'f_category') document.querySelectorAll('#catChips .chip').forEach((b) => b.classList.toggle('on', b.dataset.v === t.value.trim()));
+    if (['f_price', 'f_total_limit', 'f_duration_min'].includes(t.id)) drawFee();
+    draftSave(); return;
+  }
   if (e.target.id !== 'amount') return;
   const i = e.target, n = parseFloat(i.value.replace(',', '.')), min = +i.dataset.min, max = +i.dataset.max;
   const hint = document.getElementById('amountHint'), btn = document.getElementById('wbtn');
@@ -819,7 +1040,9 @@ function promptReason() {
 
 // ---------------------------------------------------------------- роутер
 async function route() {
+  draftFlush();
   clearTimers();
+  document.body.classList.remove('has-wizbar');
   const h = location.hash.replace(/^#\/?/, '');
   const p = h.split('/');
   try {
@@ -842,7 +1065,7 @@ window.addEventListener('hashchange', route);
 if (tg) {
   tg.ready(); tg.expand();
   try { tg.setHeaderColor('#FFF8EF'); tg.setBackgroundColor('#FBF7F1'); } catch (e) {}
-  tg.BackButton.onClick(() => (history.length > 1 ? history.back() : (location.hash = '#/')));
+  tg.BackButton.onClick(() => { const e = state.edit; if (e && e.isNew && e.step > 0 && location.hash.startsWith('#/staff/task/')) { wizGo(e.step - 1); return; } history.length > 1 ? history.back() : (location.hash = '#/'); });
   const sp = tg.initDataUnsafe && tg.initDataUnsafe.start_param;
   if (sp && /^task_\d+$/.test(sp) && !location.hash) location.hash = '#/task/' + sp.slice(5);
 }

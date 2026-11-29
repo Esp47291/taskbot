@@ -536,7 +536,9 @@ async def staff_tasks(request: web.Request) -> web.Response:
         q = q.where(Task.created_by == int(request.query["owner"]))
     tasks = (await session.execute(q)).scalars().all()
     return web.json_response({"tasks": [await staff_task_json(session, t) for t in tasks],
-                              "categories": await S.active_categories(session)})
+                              "categories": await S.active_categories(session),
+                              "fee": {"percent": float(await S.get_num(session, "fee_percent")),
+                                      "min": float(await S.get_num(session, "fee_min"))}})
 
 
 def _validate_task(data: dict, partial: bool) -> dict:
