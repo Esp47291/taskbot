@@ -384,4 +384,18 @@ async def worker_detail(session: AsyncSession, user_id: int) -> dict | None:
         .where(Submission.user_id == user_id, Submission.status == "approved")
         .group_by(Task.category).order_by(func.count(Submission.id).desc()).limit(5))).all()
     w["categories"] = [{"name": c, "count": n} for c, n in cats]
+    from . import antifraud as AF
+    w["flag"] = await AF.referral_flag(session, user_id)
     return w
+
+
+async def suspicious_list(session: AsyncSession, limit: int = 10) -> list[dict]:
+    """Кто приводит подозрительные пачки приглашений — для карточки в «Аналитике»."""
+    from . import antifraud as AF
+    sus = await AF.suspicious_referrers(session)
+    if not sus:
+        return []
+    users = {u.id: u for u in (await session.execute(select(User).where(User.id.in_(sus)))).scalars()}
+    rows = sorted(sus.items(), key=lambda kv: -kv[1]["invited"])[:limit]
+    return [{"id": rid, "name": users[rid].full_name if rid in users else str(rid),
+             "username": users[rid].username if rid in users else None, **info} for rid, info in rows]

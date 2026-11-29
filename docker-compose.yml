@@ -34,6 +34,47 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  # Ежедневная копия базы в ./backups (7 последних). Ночью, с низким приоритетом, памяти почти не ест.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    environment:
+      PGHOST: db
+      PGUSER: taskbot
+      PGDATABASE: taskbot
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      KEEP: "7"
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      db:
+        condition: service_healthy
+    mem_limit: 128m
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+
+  # Мониторинг: раз в 10 минут проверяет бота и Mini App, пишет админам, если что-то упало
+  watchdog:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      HEALTH_URL: http://bot:8088/health
+    command: ["python", "-m", "bot.watchdog"]
+    depends_on:
+      - bot
+    mem_limit: 96m
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+
   # HTTPS для Mini App, если на сервере нет своего nginx (включается COMPOSE_PROFILES=caddy в .env)
   caddy:
     image: caddy:2-alpine

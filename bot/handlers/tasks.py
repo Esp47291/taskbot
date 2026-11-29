@@ -11,6 +11,7 @@ from .. import texts as T
 from ..db import Submission, Task
 from ..filters import free_text
 from ..states import UserForm
+from .. import antifraud as AF
 from .. import notify
 from ..config import settings
 from ..utils import h
@@ -114,11 +115,14 @@ async def step_message(session, sub: Submission, task: Task) -> tuple[str, objec
     idx = min(sub.step_index, len(steps) - 1)
     st = steps[idx]
     timeout = int(await S.get_num(session, "task_timeout_min")) or 60
-    left = max(1, timeout - int((S.utcnow() - sub.started_at).total_seconds() // 60))
+    since = max(sub.started_at, sub.revision_at or sub.started_at)
+    left = max(1, timeout - int((S.utcnow() - since).total_seconds() // 60))
     text = T.STEP.format(
         title=h(task.title), n=idx + 1, total=len(steps), step=h(st.title),
         instruction=h(st.instruction) or "—", proof=T.PROOF_ASK[st.proof_type], left=left,
     )
+    if sub.revision_step is not None:
+        text = T.REVISION_NOTE.format(note=h(sub.revision_note or "")) + "\n\n" + text
     return text, kb.in_progress(sub.id, task.id, user_id=sub.user_id, confirm_only=st.proof_type == "none")
 
 
@@ -179,7 +183,14 @@ async def handle_proof(message: Message, bot: Bot, session, user, state: FSMCont
     task = await session.get(Task, sub.task_id)
     file_id = None if empty or not message.photo else message.photo[-1].file_id
     text = None if empty else (message.text or message.caption)
-    err, finished = await S.submit_step(session, sub, task, file_id, text)
+    phash = None
+    if file_id:  # отпечаток для поиска повторов: берём самый маленький вариант фото, это быстро
+        try:
+            buf = await bot.download(message.photo[0].file_id)
+            phash = AF.image_hash(buf.getvalue()) if buf else None
+        except Exception:  # noqa: BLE001 — без отпечатка отчёт всё равно принимаем
+            phash = None
+    err, finished = await S.submit_step(session, sub, task, file_id, text, phash)
     if err == "wrong_type":
         steps = await S.get_steps(session, task)
         st = steps[min(sub.step_index, len(steps) - 1)]

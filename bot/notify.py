@@ -7,6 +7,7 @@ from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from . import antifraud as AF
 from . import keyboards as kb
 from . import services as S
 from . import texts as T
@@ -66,11 +67,13 @@ async def new_report(bot: Bot, session, sub: Submission, task: Task, user: User)
 
 
 async def new_withdrawal(bot: Bot, session, user: User, w: Withdrawal) -> None:
+    flags = (await AF.withdrawal_flags(session, [w])).get(w.id, [])
+    warn = ("\n\n⚠️ <b>Стоит присмотреться:</b>\n" + "\n".join(f"• {h(x)}" for x in flags)) if flags else ""
     await notify_staff(
         bot,
         session,
         f"💸 <b>Заявка на вывод #{w.id}</b>\n{user_label(user)}\n"
-        f"Сумма: <b>{S.fmt_money(w.amount)}</b>\nРеквизиты: <code>{h(w.details)}</code>",
+        f"Сумма: <b>{S.fmt_money(w.amount)}</b>\nРеквизиты: <code>{h(w.details)}</code>{warn}",
         kb.ikb([kb.ib("✅ Выплачено", f"a:wdpay:{w.id}"), kb.ib("❌ Отклонить", f"a:wdrej:{w.id}")]),
         admins_only=True,
     )
@@ -99,6 +102,18 @@ async def review_result(bot: Bot, session, sessionmaker: async_sessionmaker, res
             if p.kind in ("ref_l1", "ref_l2"):
                 level = 1 if p.kind == "ref_l1" else 2
                 await send_safe(bot, p.user_id, T.REF_PAYOUT.format(amount=S.fmt_money(p.amount), level=level), sessionmaker=sessionmaker)
+
+
+async def revision(bot: Bot, session, sessionmaker: async_sessionmaker, sub: Submission) -> None:
+    """Исполнителю: этап вернули на доработку."""
+    task = await session.get(Task, sub.task_id)
+    steps = await S.get_steps(session, task)
+    step = steps[sub.revision_step] if sub.revision_step is not None and sub.revision_step < len(steps) else None
+    minutes = int(await S.get_num(session, "task_timeout_min")) or 60
+    text = T.REVISION.format(title=h(task.title), n=(sub.revision_step or 0) + 1, step=h(step.title if step else ""),
+                             note=h(sub.revision_note or ""), minutes=minutes)
+    btn = webapp_button("✏️ Переделать этап", "work")
+    await send_safe(bot, sub.user_id, text, reply_markup=_kb([btn]) if btn else None, sessionmaker=sessionmaker)
 
 
 async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg: Message, task: Task, sender: User) -> None:

@@ -20,6 +20,8 @@ from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from . import analytics as A
+from . import antifraud as F
+from . import geo as G
 from . import notify
 from . import services as S
 from . import texts as T
@@ -143,6 +145,8 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
         "description": t.description if full else t.description[:160],
         "gender": t.gender,
         "city": t.city,
+        "city_radius": t.city_radius or 0,
+        "min_level": t.min_level or 0,
         "per_user_limit": t.per_user_limit,
     }
     if full:
@@ -157,13 +161,15 @@ async def current_json(session, user_id: int) -> dict | None:
     task = await session.get(Task, sub.task_id)
     timeout = int(await S.get_num(session, "task_timeout_min")) or 60
     elapsed = (S.utcnow() - sub.started_at).total_seconds()
+    since = (S.utcnow() - max(sub.started_at, sub.revision_at or sub.started_at)).total_seconds()
     return {
         "id": sub.id,
         "task": await task_json(session, task, full=True),
         "step_index": sub.step_index,
         "reward": money(sub.reward),
-        "seconds_left": max(0, int(timeout * 60 - elapsed)),
-        "min_seconds_left": max(0, int(task.min_seconds - elapsed)),
+        "seconds_left": max(0, int(timeout * 60 - since)),
+        "min_seconds_left": 0 if sub.revision_step is not None else max(0, int(task.min_seconds - elapsed)),
+        "revision": {"step": sub.revision_step, "note": sub.revision_note} if sub.revision_step is not None else None,
     }
 
 
@@ -210,6 +216,7 @@ async def me(request: web.Request) -> web.Response:
         "current": await current_json(session, user.id),
         "gender": user.gender,
         "city": user.city,
+        "level": {**await S.user_level(session, user.id), "price_gate": float(await S.get_num(session, "level_price"))},
         "city_hidden": await S.city_hidden_count(session, user),
         "cities": S.POPULAR_CITIES,
         "gender_hidden": await S.gender_hidden_count(session, user),
@@ -249,12 +256,21 @@ async def tasks_list(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
     await S.log_event(session, user.id, "open_categories")
     cache: dict = {}
-    cats = []
-    for cat in await S.active_categories(session):
-        tasks = await S.tasks_for_user(session, user.id, cat)
-        if tasks:
-            cats.append({"name": cat, "tasks": [await task_json(session, t, owner_cache=cache) for t in tasks]})
-    return web.json_response({"categories": cats})
+    level = (await S.user_level(session, user.id))["index"]
+    open_by_cat: dict[str, list] = {}
+    locked = []
+    rows = (await session.execute(
+        select(Task).where(Task.status == "active").order_by(Task.price.desc(), Task.id))).scalars().all()
+    for t in rows:
+        code, why = await S.task_status(session, t, user.id, level)
+        if code == "hidden":
+            continue
+        if code is None:
+            open_by_cat.setdefault(t.category, []).append(await task_json(session, t, owner_cache=cache))
+        elif len(locked) < 40:
+            locked.append({**await task_json(session, t, owner_cache=cache), "reason": code, "reason_text": why})
+    cats = [{"name": c, "tasks": open_by_cat[c]} for c in sorted(open_by_cat)]
+    return web.json_response({"categories": cats, "locked": locked})
 
 
 async def task_detail(request: web.Request) -> web.Response:
@@ -329,7 +345,8 @@ async def current_step(request: web.Request) -> web.Response:
             log.exception("send_photo failed")
             raise ApiError("bad_image", 400)
         file_id = msg.photo[-1].file_id
-    err, finished = await S.submit_step(session, sub, task, file_id, text or None)
+    phash = F.image_hash(file_bytes) if file_bytes else None
+    err, finished = await S.submit_step(session, sub, task, file_id, text or None, phash)
     if err:
         raise ApiError(err.split(":")[0], 400)
     await session.commit()
@@ -502,7 +519,8 @@ async def staff_task_json(session, t: Task) -> dict:
         "id": t.id, "title": t.title, "category": t.category, "description": t.description,
         "price": money(t.price), "duration_min": t.duration_min, "daily_limit": t.daily_limit,
         "total_limit": t.total_limit, "repeat_hours": t.repeat_hours, "min_seconds": t.min_seconds,
-        "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city,
+        "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0,
+        "funnel": await S.step_funnel(session, t),
         "status": t.status, "owner": {"id": owner.id, "name": owner.full_name} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
     }
@@ -581,6 +599,22 @@ def _validate_task(data: dict, partial: bool) -> dict:
         out["gender"] = data["gender"]
     if "city" in data:
         out["city"] = S.normalize_city(data["city"]) or None
+    if "city_radius" in data:
+        try:
+            radius = int(data["city_radius"])
+        except (TypeError, ValueError):
+            raise ApiError("bad_field", 400, field="city_radius")
+        if radius not in G.RADII:
+            raise ApiError("bad_field", 400, field="city_radius")
+        out["city_radius"] = radius
+    if "min_level" in data:
+        try:
+            lvl = int(data["min_level"])
+        except (TypeError, ValueError):
+            raise ApiError("bad_field", 400, field="min_level")
+        if lvl not in (0, 1, 2):
+            raise ApiError("bad_field", 400, field="min_level")
+        out["min_level"] = lvl
     if "status" in data:
         if data["status"] not in ("draft", "active", "archived"):
             raise ApiError("bad_field", 400, field="status")
@@ -636,15 +670,19 @@ async def review_json(session, sub: Submission) -> dict:
     worker = await session.get(User, sub.user_id)
     steps = await S.submission_steps(session, sub.id)
     wst = await S.user_stats(session, worker.id)
+    dups = await F.duplicates_for(session, steps, worker.id) if sub.status == "submitted" else {}
+    flag = await F.referral_flag(session, worker.id) if sub.status == "submitted" else None
     return {
         "id": sub.id, "status": sub.status, "reward": money(sub.reward),
         "task": {"id": task.id, "title": task.title},
         "worker": {"id": worker.id, "name": worker.full_name, "username": worker.username,
-                   "approved": wst["approved"], "rejected": wst["rejected"]},
+                   "approved": wst["approved"], "rejected": wst["rejected"],
+                   "level": S.LEVELS[(await S.user_level(session, worker.id))["index"]], "flag": flag},
+        "revisions": sub.revisions, "revision_limit": S.REVISION_LIMIT,
         "started_at": iso(sub.started_at), "submitted_at": iso(sub.submitted_at), "reviewed_at": iso(sub.reviewed_at),
         "reason": sub.reject_reason or "", "rating": sub.worker_rating,
         "steps": [{"id": s.id, "position": s.position, "title": s.title, "text": s.proof_text or "",
-                   "has_photo": bool(s.proof_file_id)} for s in steps],
+                   "has_photo": bool(s.proof_file_id), "dups": dups.get(s.id, [])} for s in steps],
     }
 
 
@@ -682,6 +720,23 @@ async def staff_review_action(request: web.Request) -> web.Response:
         raise ApiError("already_reviewed", 409)
     await session.commit()
     await notify.review_result(bot, session, request.app[SM], result, approved=action == "approve")
+    return web.json_response({"ok": True})
+
+
+async def staff_review_revise(request: web.Request) -> web.Response:
+    """Вернуть один этап на доработку с комментарием."""
+    session, user, bot = request["session"], request["user"], request.app[BOT]
+    sub = await _own_submission(request)
+    data = await body(request)
+    try:
+        step = int(data.get("step"))
+    except (TypeError, ValueError):
+        raise ApiError("bad_field", 400, field="step")
+    sub, err = await S.return_for_revision(session, sub.id, user.id, step, str(data.get("note", "")))
+    if err:
+        raise ApiError(err, 409 if err == "already_reviewed" else 400)
+    await session.commit()
+    await notify.revision(bot, session, request.app[SM], sub)
     return web.json_response({"ok": True})
 
 
@@ -946,11 +1001,12 @@ async def staff_withdrawals(request: web.Request) -> web.Response:
     rows = (await session.execute(
         select(Withdrawal).where(Withdrawal.status == status).order_by(Withdrawal.id.desc()).limit(50))).scalars().all()
     out = []
+    flags = await F.withdrawal_flags(session, list(rows)) if status == "pending" else {}
     for w in rows:
         u = await session.get(User, w.user_id)
         out.append({"id": w.id, "amount": money(w.amount), "details": w.details, "method": w.method,
                     "method_name": S.PAYOUT_METHODS.get(w.method, w.method), "status": w.status, "date": iso(w.created_at),
-                    "user": {"id": u.id, **person(u, "")} if u else None})
+                    "user": {"id": u.id, **person(u, "")} if u else None, "flags": flags.get(w.id, [])})
     return web.json_response({"withdrawals": out})
 
 
@@ -978,7 +1034,10 @@ async def staff_settings(request: web.Request) -> web.Response:
             value = str(value).strip()
             if key in S.NUMERIC_SETTINGS:
                 num = S.parse_money(value)
-                if num is None or num < 0 or (key.endswith("percent") and num > 100):
+                if num is None and key == "digest_hour" and value.strip() == "-1":
+                    num = S.Decimal(-1)
+                if num is None or (num < 0 and key != "digest_hour") or (key.endswith("percent") and num > 100) \
+                        or (key == "digest_hour" and not -1 <= num <= 23):
                     raise ApiError("bad_field", 400, field=key)
                 value = format(num.normalize(), "f")
             await S.set_setting(session, key, value)
@@ -1015,6 +1074,7 @@ async def staff_analytics(request: web.Request) -> web.Response:
         "overview": await A.overview(session, days),
         "sources": await A.sources_report(session, me_bot.username),
         "cities": await A.cities_report(session),
+        "suspicious": await A.suspicious_list(session),
         "fee": {"percent": float(await S.get_num(session, "fee_percent")), "min": float(await S.get_num(session, "fee_min"))},
     })
 
@@ -1120,6 +1180,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post(r"/api/staff/tasks/{task_id:\d+}", staff_task_update)
     r.add_get("/api/staff/reviews", staff_reviews)
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/{action:approve|reject}", staff_review_action)
+    r.add_post(r"/api/staff/reviews/{sub_id:\d+}/revise", staff_review_revise)
     r.add_get(r"/api/staff/photo/{step_id:\d+}", staff_step_photo)
     r.add_get("/api/staff/managers", staff_managers)
     r.add_post("/api/staff/role", staff_set_role)

@@ -130,6 +130,16 @@ body.has-wizbar .wiz{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .wprog button.done::before{background:var(--grad)}.wprog button.cur::before{background:#F0A585}
 .pick{display:flex;gap:12px;align-items:center;width:100%;padding:14px;border-radius:22px;border:1px solid #fff;background:rgba(255,255,255,.8);text-align:left;cursor:pointer;box-shadow:var(--shadow)}
 .pick:active{background:var(--bg)}
+.ttable{padding:4px 0;overflow:hidden}
+.trow{display:flex;gap:12px;align-items:center;padding:12px 14px;text-decoration:none;color:inherit;border-top:1px solid rgba(196,74,110,.08)}
+.trow:first-child{border-top:0}.trow .glyph{width:42px;height:42px;border-radius:14px}.trow .t-title{font-size:14.5px;font-weight:700}
+a.trow:active{background:rgba(196,74,110,.05)}
+.trow .price{height:28px;padding:0 9px 0 7px;font-size:12.5px;gap:5px;flex-shrink:0}.trow .price::before{width:12px;height:12px}
+@media (max-width:360px){.trow{gap:10px;padding:11px 12px}.trow .glyph{width:38px;height:38px;border-radius:12px}.trow .t-title{font-size:14px}}
+.trow.off{opacity:.5}.trow.off .price{filter:grayscale(1)}
+.lvl{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 9px;border-radius:12px;font-size:11.5px;font-weight:800;letter-spacing:.3px;border:0;cursor:pointer;white-space:nowrap}
+.lvl.l0{background:linear-gradient(100deg,#F4ECEA,#EFE2E0);color:#5E4950}.lvl.l1{background:linear-gradient(100deg,#F6C3D2,#F8D7C3);color:#8E2F52}.lvl.l2{background:linear-gradient(100deg,#F9E1A0,#E8AE45);color:#5C3A00}
+.flag{display:flex;flex-direction:column;gap:4px;background:#FDECEC;border:1px solid #F8D4D4;border-radius:14px;padding:10px 12px;font-size:12.5px;color:#7A1F1F;line-height:1.4}
 .f{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
 .hint{font-size:12px;font-weight:400;color:var(--mute);line-height:1.35}
 .err{font-size:12.5px;font-weight:600;color:var(--warn)}.err:empty{display:none}
@@ -196,7 +206,7 @@ const PROOF = { photo: 'скриншот', text: 'текст', any: 'скрин�
 const STATUS = { in_progress: ['в работе', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['отменён', ''], expired: ['просрочен', ''] };
 const ERR = { busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
   has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
-  too_big_file: 'Файл больше 10 МБ', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
+  too_big_file: 'Файл больше 10 МБ', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
   short_text: 'Опиши подробнее', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
 // Мягкие градиенты одной тёплой гаммы и иконка по смыслу категории
@@ -294,7 +304,7 @@ async function viewHome() {
   const me = await loadMe();
   if (!me.subscribed) return renderSubscribe(me.channel_link);
   const data = await api('/api/tasks');
-  state.tasks = data.categories;
+  state.tasks = data.categories; state.locked = data.locked || [];
   const hour = new Date().getHours();
   const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
   const first = (me.user.name || '').split(' ')[0];
@@ -302,7 +312,7 @@ async function viewHome() {
   const avail = Math.max(0, me.balance - (me.locked_bonus || 0)), goal = me.min_withdraw, pct = Math.min(100, Math.round((avail / goal) * 100));
   render(`
   <div class="hero"><div class="content">
-    <div class="row between"><div class="col" style="gap:2px"><span class="small muted">${hello}</span><h1>${first ? esc(first) : 'Привет!'}</h1></div>
+    <div class="row between"><div class="col" style="gap:4px"><span class="small muted">${hello}</span><div class="row" style="gap:8px"><h1>${first ? esc(first) : 'Привет!'}</h1>${levelBadge(me)}</div></div>
       <div class="row"><a class="avatar" href="#/support" aria-label="Поддержка" style="background:rgba(255,255,255,.7);border:1px solid #fff;color:var(--ink)">${ICON.q}</a><a class="avatar" href="#/wallet" aria-label="Кошелёк и профиль">${esc((first || 'Я')[0])}</a></div></div>
     <a class="dark col" href="#/wallet" style="gap:14px;text-decoration:none;padding:16px 18px">
       <div class="col" style="gap:6px"><div class="row between"><span class="small muted">Мой баланс</span>${me.stats.pending ? `<span class="tag wait">${rub(me.stats.pending_sum)} на проверке</span>` : ''}</div>
@@ -313,32 +323,71 @@ async function viewHome() {
   </div></div>
   <div class="sheet">
     ${cur ? `<a class="dark row between" href="#/work" style="text-decoration:none;padding:16px 18px;border-radius:22px">
-      <div class="col" style="gap:2px"><span class="small" style="color:var(--mute)">Задание в работе · этап ${cur.step_index + 1} из ${cur.task.steps_count}</span><b>${esc(cur.task.title)}</b></div>
+      <div class="col" style="gap:2px"><span class="small" style="color:${cur.revision ? 'var(--accent)' : 'var(--mute)'}">${cur.revision ? `Вернули на доработку · этап ${cur.revision.step + 1}` : `Задание в работе · этап ${cur.step_index + 1} из ${cur.task.steps_count}`}</span><b>${esc(cur.task.title)}</b></div>
       <span class="btn" style="height:40px">Продолжить</span></a>` : ''}
     ${!me.gender ? `<div class="banner"><b>Укажи пол в профиле</b><span class="small" style="color:var(--ink2)">${me.gender_hidden ? `Ещё ${me.gender_hidden} ${plural(me.gender_hidden, 'задание доступно', 'задания доступны', 'заданий доступны')} только по полу, например оценка одежды.` : 'Некоторые задания будут только для женщин или только для мужчин.'}</span>
       <div class="kpi"><button class="btn ghost" data-action="gender" data-g="female">Женщина</button><button class="btn ghost" data-action="gender" data-g="male">Мужчина</button></div></div>` : ''}
     ${!me.city && me.city_hidden ? `<div class="banner"><b>Есть задания для отдельных городов</b><span class="small" style="color:var(--ink2)">Ещё ${me.city_hidden} ${plural(me.city_hidden, 'задание доступно', 'задания доступны', 'заданий доступны')} только жителям определённых городов. Укажи свой, если хочешь их видеть.</span>${cityForm(me, 'Готово')}</div>` : ''}
     <div class="row between"><h2 style="font-size:20px">Задания</h2><span class="muted small" id="count"></span></div>
     <div class="chips" id="chips"></div>
-    <div class="col" style="gap:10px" id="list"></div>
+    <div id="list"></div>
+    <button class="btn ghost wide" data-action="my-tasks">Мои задания</button>
   </div>`, 'tasks');
   drawTaskList();
 }
+const LEVEL_SHORT = ['', 'от Профи', 'Мастер'];
+const cityTag = (t) => t.city ? esc(t.city) + (t.city_radius ? ` +${t.city_radius} км` : '') : '';
+const LOCK_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 function drawTaskList() {
-  const cats = state.tasks || [];
-  const names = ['Все', ...cats.map((c) => c.name)];
+  const cats = state.tasks || [], locked = state.locked || [];
+  const names = ['Все', ...new Set([...cats.map((c) => c.name), ...locked.map((t) => t.category)])];
   if (!names.includes(state.cat)) state.cat = 'Все';
   document.getElementById('chips').innerHTML = names.map((n) => `<button class="chip ${n === state.cat ? 'on' : ''}" data-action="cat" data-cat="${esc(n)}">${esc(n)}</button>`).join('');
-  const tasks = cats.filter((c) => state.cat === 'Все' || c.name === state.cat).flatMap((c) => c.tasks);
-  document.getElementById('count').textContent = tasks.length ? `${tasks.length} ${plural(tasks.length, 'доступно', 'доступно', 'доступно')}` : '';
-  document.getElementById('list').innerHTML = tasks.length ? tasks.map((t) => {
-    const [g, bg, fg] = glyphFor(t.category);
-    return `<a class="card task" href="#/task/${t.id}" style="align-items:flex-start">
+  const pick = (t) => state.cat === 'Все' || t.category === state.cat;
+  const open = cats.flatMap((c) => c.tasks).filter(pick), off = locked.filter(pick);
+  document.getElementById('count').textContent = open.length ? `${open.length} ${plural(open.length, 'доступно', 'доступно', 'доступно')}` : '';
+  const meta = (t) => `${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')} · ~${t.duration} мин${t.min_level ? ' · ' + LEVEL_SHORT[t.min_level] : ''}${t.city ? ' · ' + cityTag(t) : ''}`;
+  const row = (t, isOff) => { const [g, bg, fg] = glyphFor(t.category);
+    return `<${isOff ? 'div' : 'a'} class="trow${isOff ? ' off' : ''}"${isOff ? '' : ` href="#/task/${t.id}"`}>
       <div class="glyph" style="background:${bg};color:${fg}">${g}</div>
-      <div class="col" style="flex:1;min-width:0;gap:4px"><span class="t-title">${esc(t.title)}</span>
-        <span class="small muted">${esc(t.category)} · ${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')} · ~${t.duration} мин${t.gender !== 'any' ? ' · ' + (t.gender === 'female' ? 'для женщин' : 'для мужчин') : ''}${t.city ? ' · ' + esc(t.city) : ''}</span>
-        <div class="row between" style="margin-top:2px"><span class="tiny muted" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.owner.name)} · <span class="stars">${starsTxt(t.owner)}</span></span><span class="price">+${rub(t.price)}</span></div></div></a>`;
-  }).join('') : `<div class="card empty">Сейчас заданий нет. Загляни позже: бот напомнит, когда появятся новые.</div>`;
+      <div class="col" style="flex:1;min-width:0;gap:2px"><span class="t-title">${esc(t.title)}</span>
+        <span class="tiny muted">${isOff ? `<span style="display:inline-block;vertical-align:-2px;margin-right:3px">${LOCK_ICON}</span>${esc(t.reason_text)}` : esc(t.category) + ' · ' + meta(t)}</span></div>
+      <span class="price">+${rub(t.price)}</span></${isOff ? 'div' : 'a'}>`; };
+  document.getElementById('list').innerHTML = (open.length || off.length)
+    ? `<div class="card ttable">${open.map((t) => row(t, false)).join('')}${off.map((t) => row(t, true)).join('')}</div>`
+    : `<div class="card empty">Сейчас заданий нет. Загляни позже: бот напомнит, когда появятся новые.</div>`;
+}
+
+// ---------------------------------------------------------------- первое знакомство (кнопка из приветствия бота)
+async function viewWelcome() {
+  render(skeleton(), 'tasks');
+  const me = await loadMe();
+  if (!me.subscribed) return renderSubscribe(me.channel_link);
+  const data = await api('/api/tasks');
+  const all = data.categories.flatMap((c) => c.tasks);
+  const first = all.slice().sort((a, b) => (a.steps_count - b.steps_count) || (a.duration - b.duration) || (b.price - a.price))[0];
+  const name = (me.user.name || '').split(' ')[0];
+  const step = (n, t, d) => `<div class="row" style="gap:12px;align-items:flex-start"><span class="tile" style="width:36px;height:36px;border-radius:12px;font-weight:800;font-family:'JetBrains Mono',monospace">${n}</span><div class="col" style="gap:2px"><b class="small">${t}</b><span class="small muted" style="line-height:1.45">${d}</span></div></div>`;
+  let pick = '';
+  if (first) { const [g, bg, fg] = glyphFor(first.category);
+    pick = `<div class="card col" style="gap:12px"><div class="row between"><h2>Начни с этого</h2><span class="tag ok">проще всего</span></div>
+      <a class="row" href="#/task/${first.id}" style="gap:12px;text-decoration:none;color:inherit;align-items:flex-start"><div class="glyph" style="background:${bg};color:${fg}">${g}</div>
+        <div class="col" style="flex:1;min-width:0;gap:6px"><b style="line-height:1.3">${esc(first.title)}</b><div class="row between"><span class="tiny muted">${first.steps_count} ${plural(first.steps_count, 'этап', 'этапа', 'этапов')} · ~${first.duration} мин</span><span class="price">+${rub(first.price)}</span></div></div></a>
+      <a class="btn wide" href="#/task/${first.id}">Попробовать задание</a></div>`; }
+  render(`<div class="hero"><div class="content" style="gap:14px">
+    <span class="small muted">Добро пожаловать${name ? ', ' + esc(name) : ''}</span>
+    <h1 style="font-size:28px;line-height:1.15">Первые деньги — за пару минут</h1>
+    ${me.balance > 0 ? `<div class="dark row between" style="padding:16px 18px"><div class="col" style="gap:4px"><span class="small muted">Уже на балансе</span><span class="big" style="font-size:32px">${rub(me.balance)}</span>
+      <span class="tiny muted" style="max-width:220px;line-height:1.4">${me.locked_bonus ? 'Бонус за знакомство. Выведешь вместе с оплатой за первое задание' : 'Можно копить и выводить'}</span></div><span class="coin coin-lg"></span></div>` : ''}
+  </div></div>
+  <div class="sheet">
+    ${pick || `<div class="card empty">Сейчас заданий нет. Бот напишет, как только появятся.</div>`}
+    <div class="card col" style="gap:14px"><h2>Как это работает</h2>
+      ${step(1, 'Выбери задание', 'Оценить дизайн, пройти опрос или UX-тест. Цена и время видны сразу.')}
+      ${step(2, 'Сделай по шагам', 'На каждом этапе — понятная инструкция. Пришли скриншот или короткий ответ.')}
+      ${step(3, 'Получи деньги', `Менеджер проверит до ${me.review_days} дн., деньги придут на баланс. Вывод от ${rub(me.min_withdraw)}.`)}</div>
+    <a class="btn ghost wide" href="#/">Все задания</a>
+  </div>`, 'tasks');
 }
 
 // ---------------------------------------------------------------- задание
@@ -354,7 +403,7 @@ async function viewTask(id) {
       <div class="row between" style="background:linear-gradient(120deg,#FFF5E0,#FDE9D8);border-radius:18px;padding:12px 14px">
         <div class="col" style="gap:2px"><span class="tiny" style="color:#6E4300">Получишь после проверки</span><span class="mono" style="font-size:26px;font-weight:700">+${rub(t.price)}</span></div><span class="coin coin-lg" style="width:44px;height:44px"></span></div>
       <div class="row wrap" style="gap:6px"><span class="tag">${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')}</span><span class="tag">~${t.duration} мин</span>
-        ${t.per_user_limit ? `<span class="tag">${t.per_user_limit === 1 ? 'один раз' : 'до ' + t.per_user_limit + ' раз'}</span>` : ''}${t.gender !== 'any' ? `<span class="tag">${t.gender === 'female' ? 'для женщин' : 'для мужчин'}</span>` : ''}${t.city ? `<span class="tag">${esc(t.city)}</span>` : ''}</div>
+        ${t.per_user_limit ? `<span class="tag">${t.per_user_limit === 1 ? 'один раз' : 'до ' + t.per_user_limit + ' раз'}</span>` : ''}${t.gender !== 'any' ? `<span class="tag">${t.gender === 'female' ? 'для женщин' : 'для мужчин'}</span>` : ''}${t.city ? `<span class="tag">${cityTag(t)}</span>` : ''}${t.min_level ? `<span class="tag">${LEVEL_SHORT[t.min_level]}</span>` : ''}</div>
     </div>
   </div></div>
   <div class="sheet">
@@ -391,13 +440,14 @@ async function viewWork() {
         <span class="small" style="color:var(--mute)">этап ${idx + 1} из ${t.steps.length}</span></div>
       <div class="progress" style="position:relative">${t.steps.map((_, i) => `<i class="${i < idx ? 'done' : i === idx ? 'cur' : ''}"></i>`).join('')}</div>
     </div>
+    ${cur.revision ? `<div class="banner"><b>Этап ${cur.revision.step + 1} вернули на доработку</b><span class="small" style="color:var(--ink2);line-height:1.45">Комментарий менеджера: ${esc(cur.revision.note)}</span><span class="tiny muted">Переделай только этот этап, остальные сохранены. После него отчёт сразу уйдёт на проверку.</span></div>` : ''}
     <div class="card col" style="gap:10px"><span class="tag" style="align-self:flex-start">Этап ${idx + 1}</span><h2>${esc(st.title)}</h2>
       ${st.instruction ? `<div class="pre" style="color:var(--ink2)">${linkify(st.instruction)}</div>` : ''}</div>
     ${needPhoto ? `<label class="drop" id="drop">${ICON.photo}<b id="dropTitle">Прикрепить скриншот</b><span class="small muted" id="dropSub">${st.proof === 'any' ? 'или напиши ответ ниже' : 'PNG или JPG из галереи'}</span>
       <input type="file" accept="image/*" id="file" hidden></label>` : ''}
     ${needText ? `<label class="f">${st.proof === 'text' ? 'Ответ' : 'Комментарий'}<textarea id="text" rows="4" placeholder="Напиши здесь"></textarea></label>` : ''}
     ${st.proof === 'none' ? `<div class="card small muted">На этом этапе отчёт не нужен. Выполни инструкцию и нажми «Готово».</div>` : ''}
-    <button class="btn wide" id="send" data-action="send-step">${idx === t.steps.length - 1 ? 'Отправить на проверку' : st.proof === 'none' ? 'Готово, дальше' : 'Подтвердить этап'}</button>
+    <button class="btn wide" id="send" data-action="send-step">${idx === t.steps.length - 1 || cur.revision ? 'Отправить на проверку' : st.proof === 'none' ? 'Готово, дальше' : 'Подтвердить этап'}</button>
     <div class="row" style="justify-content:center"><a class="btn link" href="#/chat/${t.id}/${me.user.id}">Написать менеджеру</a><button class="btn link" data-action="giveup">Отказаться</button></div>
   </div>`, null, true);
   let left = cur.seconds_left;
@@ -452,6 +502,7 @@ async function viewWallet() {
       <div class="seg"><button class="${state.histKind === 'ops' ? 'on' : ''}" data-action="hist" data-kind="ops">Операции</button><button class="${state.histKind === 'tasks' ? 'on' : ''}" data-action="hist" data-kind="tasks">Задания</button></div>
       <div class="list">${hist.items.length ? hist.items.map(histRow).join('') : '<div class="empty">Пока пусто</div>'}</div>
     </div>
+    ${levelCard(me)}
     ${profileCard(me)}
   </div>`, 'wallet');
 }
@@ -472,6 +523,15 @@ function withdrawForm(me) {
     ${me.locked_bonus ? `<span class="small" style="color:#7A4700">Приветственный бонус ${rub(me.locked_bonus)} откроется после первого принятого задания</span>` : ''}
     <div class="row between" style="border-top:1px solid var(--line);padding-top:10px"><span class="small muted" style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(me.details)}</span><button class="btn link" style="color:var(--accent);height:40px" data-action="edit-details">Изменить</button></div>
     <button class="btn wide" id="wbtn" data-action="withdraw" disabled>Вывести</button></div>`;
+}
+const LEVEL_ICON = ['', '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 11H5z"/></svg>', '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z"/></svg>'];
+const levelBadge = (me) => me.level ? `<button class="lvl l${me.level.index}" data-action="info" data-k="levels" aria-label="Уровень ${esc(me.level.name)}, что это">${LEVEL_ICON[me.level.index]}${esc(me.level.name.toUpperCase())}</button>` : '';
+function levelCard(me) {
+  const l = me.level; if (!l) return '';
+  const pct = l.next_at ? Math.min(100, Math.round((l.approved / l.next_at) * 100)) : 100;
+  return `<div class="card col" style="gap:10px"><div class="row between"><div class="row" style="gap:8px"><h2>Уровень</h2>${levelBadge(me)}</div><button class="qbtn" data-action="info" data-k="levels" aria-label="Что дают уровни">${ICON.q}</button></div>
+    ${l.next_at ? `<div class="row between small"><span class="muted">До «${esc(l.next_name)}»</span><b class="mono">${l.approved} / ${l.next_at}</b></div><div class="bar"><i style="width:${pct}%"></i></div>
+      <span class="tiny muted">Засчитываются принятые задания. Ещё ${l.next_at - l.approved} — и откроются новые задания</span>` : '<span class="small muted">Максимальный уровень: тебе открыты все задания</span>'}</div>`;
 }
 const cityForm = (me, btn = 'Сохранить') => `<div class="row"><input type="text" id="cityInp" list="cityList" maxlength="64" autocomplete="off" value="${esc(me.city || '')}" placeholder="Твой город" aria-label="Город"><button class="btn" style="height:46px;flex-shrink:0" data-action="save-city">${btn}</button></div>
   <datalist id="cityList">${(me.cities || []).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
@@ -614,7 +674,8 @@ async function staffPayouts() {
   return `<div class="seg three">${[['pending', 'Ждут'], ['paid', 'Выплачено'], ['rejected', 'Отклонено']].map(([v, l]) => `<button class="${k === v ? 'on' : ''}" data-action="pkind" data-k="${v}">${l}</button>`).join('')}</div>` +
     (withdrawals.length ? withdrawals.map((w) => `<div class="card col" style="gap:8px"><div class="row between"><b>${rub(w.amount)}</b><span class="tag">${esc(w.method_name)}</span></div>
       <span class="small">${w.user ? esc(w.user.name) + (w.user.username ? ' · @' + esc(w.user.username) : '') : ''} · ${when(w.date)}</span>
-      <div class="mono small" style="background:var(--bg);border-radius:12px;padding:10px;overflow-wrap:anywhere">${esc(w.details)}</div>
+      <div class="mono small" style="background:rgba(196,74,110,.05);border-radius:12px;padding:10px;overflow-wrap:anywhere">${esc(w.details)}</div>
+      ${flagHtml(w.flags, 'Стоит присмотреться')}
       ${w.status === 'pending' ? `<div class="kpi"><button class="btn soft" data-action="wpay" data-id="${w.id}">Выплачено</button><button class="btn danger" data-action="wrej" data-id="${w.id}">Отклонить</button></div>` : ''}</div>`).join('') : '<div class="card empty">Пусто</div>');
 }
 async function staffSupport() {
@@ -659,33 +720,115 @@ async function staffOverview(me) {
   <a class="btn wide" href="#/staff/task/new">Создать задание</a>
   ${me.is_admin ? '<span class="small muted center" style="display:block">Рассылки и напоминалки пока в боте: команда /admin.</span>' : ''}`;
 }
+function funnelDrop(f) {
+  if (!f || f.length < 2 || f[0].reached < 5) return '';
+  let worst = null;
+  for (let i = 1; i < f.length; i++) { const prev = f[i - 1].reached, lost = prev - f[i].reached; if (prev && lost / prev >= 0.3 && (!worst || lost / prev > worst.share)) worst = { i, share: lost / prev, prev, now: f[i].reached }; }
+  if (!worst) return '';
+  const where = worst.i === f.length - 1 ? `на последнем этапе «${esc(f[worst.i - 1].title)}»` : `перед этапом ${worst.i + 1} «${esc(f[worst.i].title)}»`;
+  return `<span class="tiny" style="color:var(--warn)">Бросают ${where}: ${worst.now} из ${worst.prev}</span>`;
+}
+function funnelHtml(f) {
+  if (!f || !f[0].reached) return '';
+  const top = f[0].reached;
+  return `<div class="card col" style="gap:10px"><h2>Где бросают</h2><span class="tiny muted" style="margin-top:-4px">Сколько человек дошли до каждого этапа. Резкий спад — повод переписать инструкцию</span>
+    ${f.map((x, i) => { const p = Math.round((x.reached / top) * 100); return `<div class="col" style="gap:4px"><div class="row between small"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${i < f.length - 1 ? `<span class="mono" style="color:var(--accent)">${String(i + 1).padStart(2, '0')}</span> ` : ''}${esc(x.title)}</span><span><b>${x.reached}</b> <span class="muted">${p}%</span></span></div><div class="meter"><i style="width:${p}%"></i></div></div>`; }).join('')}
+    ${funnelDrop(f)}</div>`;
+}
 async function staffTasks(me) {
   const { tasks } = await api('/api/staff/tasks');
   const ic = { active: ['опубликовано', 'ok'], draft: ['черновик', 'wait'], archived: ['архив', ''] };
   return `<a class="btn wide" href="#/staff/task/new">Создать задание</a>` + (tasks.length ? tasks.map((t) => `<a class="card col" style="gap:8px;text-decoration:none" href="#/staff/task/${t.id}">
     <div class="row between"><b style="min-width:0">${esc(t.title)}</b><span class="tag ${ic[t.status][1]}">${ic[t.status][0]}</span></div>
     <span class="small muted">${esc(t.category)} · ${rub(t.price)} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
-    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Ждут ${t.stats.pending}</span><span>Принято ${t.stats.approved}</span><span>Выполнение ${t.stats.completion}%</span></div></a>`).join('')
+    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Ждут ${t.stats.pending}</span><span>Принято ${t.stats.approved}</span><span>Выполнение ${t.stats.completion}%</span></div>${funnelDrop(t.funnel)}</a>`).join('')
     : '<div class="card empty">Заданий пока нет</div>');
 }
+const REJECT_REASONS = ['Скриншот не тот', 'Не видно нужного на скриншоте', 'Ответ слишком короткий', 'Задание выполнено не полностью', 'Такой же скриншот уже присылали'];
+const REVISE_REASONS = ['Пришли другой скриншот', 'Сделай скриншот целиком, не обрезая', 'Ответь подробнее, 2–3 предложения', 'Не та страница, проверь ссылку'];
+const flagHtml = (lines, title) => lines && lines.length ? `<div class="flag"><b>⚠ ${esc(title)}</b>${lines.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : '';
+const dupHtml = (s) => s.dups && s.dups.length ? flagHtml(s.dups.map((d) => `${d.user}${d.username ? ' @' + d.username : ''} — «${d.task}», ${when(d.date)}`), 'Такой же скриншот уже присылали') : '';
+const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · ${esc(r.worker.level || '')} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
+  ${r.worker.flag ? flagHtml(r.worker.flag.reasons, r.worker.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}`;
+const stepsHtml = (r, big) => r.steps.map((s) => `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><span class="small"><span class="mono" style="color:var(--accent)">${String(s.position + 1).padStart(2, '0')}</span> <b>${esc(s.title)}</b></span>
+  ${s.has_photo ? `<img data-photo="${s.id}" alt="Скриншот этапа ${s.position + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:${big ? 220 : 140}px;background:rgba(196,74,110,.06);object-fit:${big ? 'contain' : 'cover'}">` : ''}
+  ${s.text ? `<div class="pre small" style="background:rgba(196,74,110,.05);border-radius:12px;padding:10px">${linkify(s.text)}</div>` : ''}
+  ${!s.has_photo && !s.text ? '<span class="tiny muted">без отчёта</span>' : ''}${dupHtml(s)}</div>`).join('');
 async function staffReviews() {
   const { reviews } = await api('/api/staff/reviews?status=' + state.reviewsKind);
   const seg = `<div class="seg"><button class="${state.reviewsKind === 'submitted' ? 'on' : ''}" data-action="rkind" data-k="submitted">Ждут проверки</button><button class="${state.reviewsKind !== 'submitted' ? 'on' : ''}" data-action="rkind" data-k="done">Проверенные</button></div>`;
   if (!reviews.length) return seg + `<div class="card empty">${state.reviewsKind === 'submitted' ? 'Все отчёты проверены' : 'Пока пусто'}</div>`;
-  return seg + reviews.map((r) => {
+  const quick = state.reviewsKind === 'submitted' ? `<a class="btn wide" href="#/staff/review">Проверять по одному · ${reviews.length}</a>` : '';
+  return seg + quick + reviews.map((r) => {
     const [lbl, cls] = STATUS[r.status] || [r.status, ''];
-    const photos = r.steps.filter((s) => s.has_photo);
     return `<div class="card col" style="gap:10px">
       <div class="row between"><b>${esc(r.task.title)}</b><span class="price">${rub(r.reward)}</span></div>
-      <span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · принято ${r.worker.approved}, отклонено ${r.worker.rejected} · ${when(r.submitted_at)}</span>
-      ${r.steps.map((s) => `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:8px"><span class="small"><span class="mono" style="color:var(--accent)">${String(s.position + 1).padStart(2, '0')}</span> <b>${esc(s.title)}</b></span>
-        ${s.has_photo ? `<img data-photo="${s.id}" alt="Скриншот этапа ${s.position + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:140px;background:#F1EBE2;object-fit:cover">` : ''}
-        ${s.text ? `<div class="pre small" style="background:var(--bg);border-radius:12px;padding:10px">${linkify(s.text)}</div>` : ''}
-        ${!s.has_photo && !s.text ? '<span class="tiny muted">без отчёта</span>' : ''}</div>`).join('')}
-      ${r.status === 'submitted' ? `<div class="kpi"><button class="btn soft" data-action="approve" data-id="${r.id}">Принять</button><button class="btn danger" data-action="reject" data-id="${r.id}">Отклонить</button></div>`
+      ${workerLine(r)}
+      ${stepsHtml(r, false)}
+      ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}">Вернуть</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>`
         : `<div class="row between small"><span class="tag ${cls}">${lbl}</span>${r.rating ? `<span class="stars">${'★'.repeat(r.rating)}</span>` : ''}</div>${r.reason ? `<span class="small" style="color:var(--warn)">${esc(r.reason)}</span>` : ''}`}
       <div class="row" style="justify-content:center;flex-wrap:wrap"><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><a class="btn link" href="#/support/worker/${r.task.id}/${r.worker.id}">Пожаловаться</a></div></div>`;
   }).join('');
+}
+// Решение по отчёту: причина отказа или что переделать. Возвращает {step?, note} или null
+function decisionSheet(kind, r) {
+  return new Promise((resolve) => {
+    const revise = kind === 'revise', reasons = revise ? REVISE_REASONS : REJECT_REASONS;
+    const withProof = r.steps.filter((x) => x.has_photo || x.text);
+    let step = revise ? (withProof.length ? withProof[withProof.length - 1].position : 0) : null;
+    const el = document.createElement('div'); el.className = 'isheet';
+    el.innerHTML = `<div role="dialog" aria-modal="true" aria-label="${revise ? 'Вернуть на доработку' : 'Отклонить отчёт'}"><span class="grip" aria-hidden="true"></span>
+      <h2 style="font-size:20px">${revise ? 'Что переделать?' : 'Почему отклоняешь?'}</h2>
+      ${revise ? `<span class="small muted" style="line-height:1.45">Исполнитель переделает только выбранный этап, остальные сохранятся. ${r.revisions ? `Уже возвращали ${r.revisions} из ${r.revision_limit}.` : ''}</span>
+        <div class="col" style="gap:6px" id="dsSteps">${r.steps.map((x) => `<button class="method${x.position === step ? ' on' : ''}" data-step="${x.position}" style="padding:10px 12px"><span class="mono small" style="color:var(--accent)">${String(x.position + 1).padStart(2, '0')}</span><b class="small" style="flex:1">${esc(x.title)}</b></button>`).join('')}</div>` : ''}
+      <div class="chips wrap">${reasons.map((x) => `<button class="chip sm" data-reason="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <textarea id="dsNote" rows="3" maxlength="1000" placeholder="${revise ? 'Что именно поправить' : 'Причина увидит исполнитель'}" aria-label="Комментарий"></textarea>
+      <div class="kpi"><button class="btn ghost" data-x="cancel">Отмена</button><button class="btn${revise ? '' : ' danger'}" data-x="ok">${revise ? 'Вернуть' : 'Отклонить'}</button></div></div>`;
+    const done = (v) => { el.remove(); resolve(v); };
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (ev.target === el) return done(null);
+      const st = ev.target.closest('[data-step]'); if (st) { step = +st.dataset.step; el.querySelectorAll('[data-step]').forEach((b) => b.classList.toggle('on', b === st)); haptic(); return; }
+      const rs = ev.target.closest('[data-reason]'); if (rs) { const ta = el.querySelector('#dsNote'); ta.value = rs.dataset.reason; el.querySelectorAll('[data-reason]').forEach((b) => b.classList.toggle('on', b === rs)); haptic(); return; }
+      const x = ev.target.closest('[data-x]'); if (!x) return;
+      if (x.dataset.x === 'cancel') return done(null);
+      const note = el.querySelector('#dsNote').value.trim();
+      if (revise && note.length < 3) { toast('Напиши, что поправить'); return; }
+      done({ step, note });
+    });
+    document.body.appendChild(el); haptic();
+  });
+}
+async function reviewDecide(kind, r) {
+  if (kind === 'approve') { await api(`/api/staff/reviews/${r.id}/approve`, { method: 'POST' }); haptic('ok'); toast('Принято, деньги начислены'); return true; }
+  const v = await decisionSheet(kind, r); if (!v) return false;
+  if (kind === 'reject') { await api(`/api/staff/reviews/${r.id}/reject`, { body: { reason: v.note } }); toast('Отклонено, исполнитель уведомлён'); }
+  else { await api(`/api/staff/reviews/${r.id}/revise`, { body: { step: v.step, note: v.note } }); haptic('ok'); toast('Вернули на доработку'); }
+  return true;
+}
+// Быстрая проверка: по одному отчёту на экран, кнопки внизу, дальше сразу следующий
+async function viewQuickReview() {
+  render(skeleton(), null, true);
+  if (!state.qr) { const { reviews } = await api('/api/staff/reviews?status=submitted'); state.qr = { list: reviews, i: 0, done: 0 }; }
+  const q = state.qr, r = q.list[q.i];
+  if (!r) {
+    state.qr = null;
+    render(`<div class="hero" style="min-height:80vh"><div class="content center" style="padding-top:90px;gap:16px">
+      <div style="width:88px;height:88px;border-radius:44px;background:linear-gradient(135deg,#43B864 0%,#23874A 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 14px 34px rgba(35,135,74,.3)">${ICON.check}</div>
+      <h1>Всё проверено</h1><p class="muted" style="margin:0">Обработано отчётов: ${q.done}</p><a class="btn wide" href="#/staff">В панель</a></div></div>`, null, true);
+    return;
+  }
+  state.qrCur = r;
+  render(`<div class="wiz">
+    <div class="row between"><span class="small muted">Отчёт ${q.i + 1} из ${q.list.length}</span><a class="btn link" style="height:36px" href="#/staff" data-action="qr-exit">Выйти</a></div>
+    <div class="wprog" style="grid-template-columns:repeat(${Math.min(q.list.length, 12)},minmax(0,1fr))">${q.list.slice(0, 12).map((_, k) => `<button disabled class="${k < q.i ? 'done' : k === q.i ? 'cur' : ''}" aria-hidden="true"></button>`).join('')}</div>
+    <div class="dark col" style="gap:8px"><div class="row between" style="align-items:flex-start;gap:10px"><h2 style="font-size:19px;line-height:1.25">${esc(r.task.title)}</h2><span class="price">${rub(r.reward)}</span></div>${workerLine(r)}</div>
+    <div class="card col" style="gap:10px">${r.steps.length ? stepsHtml(r, true) : '<span class="small muted">Отчёт без вложений: исполнитель прошёл этапы без скриншотов и текста</span>'}</div>
+    <div class="row" style="justify-content:center"><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><button class="btn link" data-action="qr-skip">Пропустить</button></div>
+  </div>
+  <div class="wizbar" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" data-action="qr" data-k="revise">Вернуть</button><button class="btn danger" data-action="qr" data-k="reject">Отклонить</button><button class="btn soft" data-action="qr" data-k="approve">Принять</button></div>`, null, true);
+  document.body.classList.add('has-wizbar');
+  document.querySelectorAll('img[data-photo]').forEach(loadPhoto);
 }
 async function staffManagers() {
   const { managers } = await api('/api/staff/managers');
@@ -750,6 +893,8 @@ function anOverview(d, period) {
   <div class="card col" style="gap:10px"><h2>Возвращаются</h2>
     <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${o.retention.map((r) => stat(r.day === 1 ? 'На след. день' : r.day === 7 ? 'Через неделю' : 'Через месяц', pct(r.pct), r.base ? `${r.back} из ${r.base}` : 'пока рано')).join('')}</div>
     <span class="tiny muted">Из пришедших ${label}: сколько зашли снова спустя 1, 7 и 30 дней</span></div>
+  ${d.suspicious && d.suspicious.length ? `<div class="card col" style="gap:10px"><h2>Подозрительные приглашения</h2><span class="tiny muted" style="margin-top:-4px">Ничего не блокируется само: посмотри карточку и реши сам</span>
+    ${d.suspicious.map((x) => `<a class="col" href="#/staff/worker/${x.id}" style="gap:4px;text-decoration:none;color:inherit;border-top:1px solid var(--line);padding-top:8px"><b class="small">${esc(x.name)}${x.username ? ' @' + esc(x.username) : ''} · пригласил ${x.invited}</b>${x.reasons.map((r) => `<span class="tiny" style="color:var(--warn)">${esc(r)}</span>`).join('')}</a>`).join('')}</div>` : ''}
   ${anCities(d.cities)}
   <div class="card col" style="gap:10px"><h2>Деньги ${label}</h2>
     <div class="list small">
@@ -817,6 +962,7 @@ async function viewWorker(id) {
   render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px">
     <div class="row" style="gap:12px"><div class="avatar" style="background:${glyphFor(w.name)[1]};color:var(--ink)">${esc(w.name[0] || '?')}</div>
       <div class="col" style="gap:2px;min-width:0"><h1 style="font-size:22px;overflow-wrap:anywhere">${esc(w.name)}</h1><span class="tiny muted">${w.username ? '@' + esc(w.username) + ' · ' : ''}ID ${w.id}${w.banned ? ' · заблокирован' : ''}</span></div></div>
+    ${w.flag ? flagHtml(w.flag.reasons, w.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}
     <div class="card col" style="gap:10px"><h2>Откуда</h2><div class="list small">
       <div class="row between"><span>Источник</span><b style="text-align:right">${esc(w.source_name)}</b></div>
       ${w.referrer ? `<div class="row between"><span>Пригласил</span><a href="#/staff/worker/${w.referrer.id}" style="color:var(--accent);font-weight:600">${esc(w.referrer.name)}</a></div>` : ''}
@@ -873,7 +1019,7 @@ async function viewTaskEditor(id, tplData, startStep) {
   const t = isNew ? { ...blank, ...(tplData || {}) } : (await api('/api/staff/tasks/' + id)).task;
   state.templates = tpls.templates;
   state.fee = list.fee;
-  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1,
+  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0,
     step: isNew ? (startStep ?? 0) : 1 };
   const draft = isNew && startStep == null ? draftLoad() : null;
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
@@ -942,8 +1088,14 @@ async function viewTaskEditor(id, tplData, startStep) {
       <div class="card col" style="gap:14px"><h2>Кто увидит</h2>
         <div class="seg three" id="genderSeg">${Object.entries(GENDER).map(([k, l]) => `<button class="${state.edit.gender === k ? 'on' : ''}" data-action="egender" data-g="${k}">${l}</button>`).join('')}</div>
         <label class="f" style="border-top:1px solid var(--line);padding-top:14px">Город<input type="text" id="f_city" list="wizCities" maxlength="64" autocomplete="off" value="${esc(t.city || '')}" placeholder="Любой город">
-          <span class="hint">Оставь пустым, чтобы видели все. С городом задание увидят только те, кто указал его в профиле</span></label>
+          <span class="hint">Оставь пустым, чтобы видели все</span></label>
+        <div class="col" id="radiusBox" style="gap:6px"${t.city ? '' : ' hidden'}><span class="small" style="font-weight:600">И соседние города</span>
+          <div class="seg four">${[[0, 'Нет'], [100, '100 км'], [200, '200 км'], [300, '300 км']].map(([k, l]) => `<button class="${state.edit.radius === k ? 'on' : ''}" data-action="eradius" data-r="${k}">${l}</button>`).join('')}</div>
+          <span class="hint">Задание увидят жители города и тех, кто живёт в радиусе от него, по прямой</span></div>
         <datalist id="wizCities">${((state.me && state.me.cities) || []).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
+        <div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:14px"><div class="row between"><span class="small" style="font-weight:600">Кто может взять</span><button class="qbtn" data-action="info" data-k="levels" aria-label="Что такое уровни">${ICON.q}</button></div>
+          <div class="seg three">${[[0, 'Все'], [1, 'от Профи'], [2, 'Мастер']].map(([k, l]) => `<button class="${state.edit.minLevel === k ? 'on' : ''}" data-action="elevel" data-l="${k}">${l}</button>`).join('')}</div>
+          <span class="hint">«Проверенные» — у кого уже есть принятые задания. Новички такое задание увидят, но взять не смогут</span></div>
         <div class="row between" style="gap:12px;border-top:1px solid var(--line);padding-top:14px"><div class="col" style="gap:2px"><span class="small" style="font-weight:600">Сколько раз один человек</span><span class="tiny muted" id="perHint"></span></div>
           <div class="stepper"><button data-action="per" data-d="-1" aria-label="Меньше">−</button><b id="perVal"></b><button data-action="per" data-d="1" aria-label="Больше">+</button></div></div>
       </div>
@@ -961,6 +1113,7 @@ async function viewTaskEditor(id, tplData, startStep) {
       <span class="small muted" style="padding:0 2px">Так задание увидят исполнители</span>
       <div id="preview" class="col" style="gap:10px"></div>
       <div id="warns"></div>
+      ${isNew ? '' : funnelHtml(t.funnel)}
       ${t.stats ? `<div class="card row wrap small" style="gap:14px"><span>Взяли <b>${t.stats.taken}</b></span><span>Ждут <b>${t.stats.pending}</b></span><span>Принято <b>${t.stats.approved}</b></span><span>Выполнение <b>${t.stats.completion}%</b></span></div>` : ''}
       ${isNew ? '' : `<div class="card col" style="gap:8px"><h2>Статус</h2><div class="seg three">${[['draft', 'Черновик'], ['active', 'Активно'], ['archived', 'Архив']].map(([k, l]) => `<button class="${t.status === k ? 'on' : ''}" data-action="status" data-s="${k}">${l}</button>`).join('')}</div>
         <span class="hint">Черновик и архив исполнители не видят</span></div>`}
@@ -1051,7 +1204,8 @@ function drawPreview() {
   d.steps.forEach((s, i) => { if (!s.instruction.trim()) w.push(`У этапа ${String(i + 1).padStart(2, '0')} нет инструкции. Исполнитель может не понять, что делать`); });
   if (d.steps.every((s) => s.proof === 'none')) w.push('Ни один этап не просит отчёт, проверить выполнение не получится');
   if (!d.description.trim()) w.push('Нет описания: в карточке будет только название');
-  if (d.city) w.push(`Задание увидят только те, кто указал город «${d.city}» в профиле. Если людей мало, оставь поле пустым`);
+  if (d.city) w.push(`Задание увидят только те, кто указал город «${d.city}»${d.city_radius ? ` или живёт до ${d.city_radius} км от него` : ''}. Если людей мало, увеличь радиус или оставь город пустым`);
+  if (d.min_level) w.push(`Новички увидят задание, но взять его смогут только с уровня «${d.min_level === 1 ? 'Профи' : 'Мастер'}»`);
   if (d.min_seconds > d.duration_min * 60) w.push(`Минимальное время (${d.min_seconds} с) больше длительности задания (${d.duration_min} мин)`);
   if (d.per_user_limit !== 1 && !d.repeat_hours) w.push('Один человек сможет повторять задание сразу же. Если нужно, поставь паузу в разделе «Дополнительно»');
   document.getElementById('warns').innerHTML = w.length
@@ -1063,7 +1217,7 @@ function collectTask() {
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, gender: state.edit.gender, city: v('city').trim(), status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
+    per_user_limit: state.edit.per, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
@@ -1115,12 +1269,12 @@ document.addEventListener('click', async (e) => {
     else if (act === 'open-tg') { tg && tg.openTelegramLink ? tg.openTelegramLink(el.dataset.url) : window.open(el.dataset.url); }
     else if (act === 'check-sub') { const r = await api('/api/check-sub', { method: 'POST' }); if (r.subscribed) { haptic('ok'); viewHome(); } else toast('Подписка пока не видна'); }
     else if (act === 'stab') { state.staffTab = el.dataset.tab; clearTimers(); viewStaff(); }
+    else if (act === 'revise') { const r = (await api('/api/staff/reviews?status=submitted')).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('revise', r)) { clearTimers(); viewStaff(); } }
+    else if (act === 'qr') { el.disabled = true; try { if (await reviewDecide(el.dataset.k, state.qrCur)) { state.qr.i += 1; state.qr.done += 1; viewQuickReview(); } else el.disabled = false; } catch (err) { el.disabled = false; if (err.message === 'already_reviewed') { state.qr.i += 1; viewQuickReview(); } } }
+    else if (act === 'qr-skip') { state.qr.i += 1; viewQuickReview(); }
     else if (act === 'rkind') { state.reviewsKind = el.dataset.k; clearTimers(); viewStaff(); }
     else if (act === 'approve') { el.disabled = true; await api(`/api/staff/reviews/${el.dataset.id}/approve`, { method: 'POST' }); haptic('ok'); toast('Принято, деньги начислены'); clearTimers(); viewStaff(); }
-    else if (act === 'reject') {
-      const reason = await promptReason(); if (reason === null) return;
-      await api(`/api/staff/reviews/${el.dataset.id}/reject`, { body: { reason } }); toast('Отклонено, исполнитель уведомлён'); clearTimers(); viewStaff();
-    }
+    else if (act === 'reject') { const r = (await api('/api/staff/reviews?status=submitted')).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('reject', r)) { clearTimers(); viewStaff(); } }
     else if (act === 'zoom') { const lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = `<img src="${el.src}" alt="">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb); }
     else if (act === 'set-role') { const user = el.dataset.user || document.getElementById('roleUser').value.trim(); if (!user) return; await api('/api/staff/role', { body: { user, role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Назначен менеджером' : 'Роль снята'); clearTimers(); viewStaff(); }
     else if (act === 'add-step') { syncSteps(); state.edit.steps.push({ title: '', instruction: '', proof: 'photo' }); drawSteps(); const last = document.querySelector(`[data-step="${state.edit.steps.length - 1}"][data-k="title"]`); last.scrollIntoView({ block: 'center' }); last.focus({ preventScroll: true }); draftSave(); }
@@ -1141,6 +1295,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'ticket-more') { const i = document.getElementById('tr' + el.dataset.id); if (!i.value.trim()) return; await api('/api/support/' + el.dataset.id, { body: { text: i.value.trim() } }); toast('Отправлено'); viewSupport(); }
     else if (act === 'use-tpl') { const x = state.templates[+el.dataset.i]; haptic(); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo' })) }, 1); }
     else if (act === 'info') infoSheet(el.dataset.k);
+    else if (act === 'my-tasks') { state.histKind = 'tasks'; location.hash = '#/wallet'; }
     else if (act === 'save-city') { const v = document.getElementById('cityInp').value.trim(); el.disabled = true; try { const r = await api('/api/profile', { body: { city: v } }); haptic('ok'); toast(r.city ? `Город: ${r.city}` : 'Город убран'); state.me = null; route(); } catch (err) { el.disabled = false; } }
     else if (act === 'anview') { state.anView = el.dataset.v; haptic(); viewStaff(); }
     else if (act === 'anperiod') { state.anPeriod = el.dataset.v; haptic(); viewStaff(); }
@@ -1164,6 +1319,8 @@ document.addEventListener('click', async (e) => {
     else if (act === 'proof') { const st = state.edit.steps[+el.dataset.i]; st.proof = el.dataset.p; el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); }); haptic(); draftSave(); }
     else if (act === 'save-tpl') { const name = await promptInput('Название шаблона', 'Например: оценка одежды'); if (!name) return; await api('/api/staff/templates', { body: { name, data: collectTask(), shared: false } }); haptic('ok'); toast('Шаблон сохранён'); }
     else if (act === 'egender') { state.edit.gender = el.dataset.g; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
+    else if (act === 'eradius') { state.edit.radius = +el.dataset.r; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
+    else if (act === 'elevel') { state.edit.minLevel = +el.dataset.l; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
     else if (act === 'per') { state.edit.per = Math.max(0, state.edit.per + +el.dataset.d); drawPer(); haptic(); draftSave(); }
     else if (act === 'user-search') { state.userQuery = document.getElementById('uq').value.trim(); viewStaff(); }
     else if (act === 'urole') { await api(`/api/staff/users/${el.dataset.id}/role`, { body: { role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Теперь менеджер' : 'Теперь исполнитель'); viewStaff(); }
@@ -1185,6 +1342,7 @@ document.addEventListener('input', (e) => {
     if (t.dataset.step != null && t.dataset.k === 'title') setErr('step' + t.dataset.step, '');
     if (t.id === 'f_category') document.querySelectorAll('#catChips .chip').forEach((b) => b.classList.toggle('on', b.dataset.v === t.value.trim()));
     if (['f_price', 'f_total_limit', 'f_duration_min'].includes(t.id)) drawFee();
+    if (t.id === 'f_city') document.getElementById('radiusBox').hidden = !t.value.trim();
     draftSave(); return;
   }
   if (e.target.id !== 'amount') return;
@@ -1214,6 +1372,10 @@ function infoContent(k) {
   if (k === 'refs') return ['Как работают приглашения', `${row('Твоя ссылка', 'Отправь её другу. Он запускает бота по ней и становится твоим приглашённым.', 'link')}
     ${row(me.ref ? me.ref.l1 + '% с друга' : 'Процент с друга', 'Когда друг получает оплату за задание, тебе сверху начисляется этот процент.', 'pct')}${row(me.ref ? me.ref.l2 + '% с друзей друга' : 'Второй уровень', 'Если твой друг тоже кого-то пригласит, процент идёт и с них.', 'users')}
     <span class="small muted" style="line-height:1.5">У друзей ничего не вычитается: процент платит сервис.</span>`];
+  if (k === 'levels') { const l = me.level || { pro: 10, master: 50 }; const gate = l.price_gate ? ` и все задания от ${rub(l.price_gate)}` : '';
+    return ['Уровни исполнителей', `<span class="small muted" style="line-height:1.5">Уровень растёт с каждым принятым заданием: менеджер проверил и оплатил. Отклонённые не считаются.</span>
+    ${row('Новичок · 0–' + (l.pro - 1), 'Открыты обычные задания.', 'done')}${row('Профи · от ' + l.pro, 'Плюс задания с пометкой «от Профи»' + gate + '.', 'pct')}${row('Мастер · от ' + l.master, 'Все задания, включая те, что только для Мастеров.', 'gift')}
+    ${l.approved != null ? `<div class="banner small" style="line-height:1.45">Сейчас у тебя ${l.approved} ${plural(l.approved, 'принятое задание', 'принятых задания', 'принятых заданий')}, уровень «${esc(l.name)}».</div>` : ''}`]; }
   return ['Подсказка', ''];
 }
 function infoSheet(k) {
@@ -1264,6 +1426,7 @@ async function route() {
     if (!state.me) await loadMe();
     if (!h) await viewHome();
     else if (p[0] === 'task') await viewTask(p[1]);
+    else if (p[0] === 'welcome') await viewWelcome();
     else if (p[0] === 'work') await viewWork();
     else if (p[0] === 'done') viewDone();
     else if (p[0] === 'wallet') await viewWallet();
@@ -1273,6 +1436,7 @@ async function route() {
     else if (p[0] === 'support') await viewSupport(p[1], p[2], p[3]);
     else if (p[0] === 'staff' && p[1] === 'task') await viewTaskEditor(p[2]);
     else if (p[0] === 'staff' && p[1] === 'worker') await viewWorker(p[2]);
+    else if (p[0] === 'staff' && p[1] === 'review') { state.qr = null; await viewQuickReview(); }
     else if (p[0] === 'staff') { if (p[1]) state.staffTab = p[1]; await viewStaff(); }
     else await viewHome();
   } catch (e) { if (!['subscribe', 'banned', 'unauth'].includes(e.message) && !$app.querySelector('.sheet,.card')) renderBlocked('Не удалось загрузить. Потяни вниз или открой заново.'); }

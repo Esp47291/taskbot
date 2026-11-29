@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import json
 
+from . import geo
 from .db import (
     TaskTemplate,
     TicketMessage,
@@ -54,10 +55,11 @@ FUNNEL_STEPS = [
 
 DEFAULT_SETTINGS: dict[str, str] = {
     "welcome_text": (
-        "👋 Привет! Здесь можно зарабатывать на простых заданиях: оценить дизайн, "
-        "пройти UX-тест, ответить на опрос, разметить данные.\n\n"
-        "Выбирай задание, выполняй по инструкции и присылай отчёт. "
-        "После проверки деньги придут на баланс, а с баланса их можно вывести."
+        "👋 <b>Добро пожаловать!</b>\n\n"
+        "Здесь платят за простые задания: оценить дизайн, пройти UX-тест, ответить на опрос, разметить данные.\n\n"
+        "1️⃣ Выбери задание — цена и время видны сразу\n"
+        "2️⃣ Сделай по шагам и пришли скриншот или ответ\n"
+        "3️⃣ После проверки деньги придут на баланс, выводи на карту"
     ),
     "help_text": (
         "🆘 <b>Нужна помощь? Обращайся правильно!</b>\n\n"
@@ -80,6 +82,12 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "welcome_bonus_lock": "1",  # 1 = бонус выводится только после первого принятого задания
     "fee_percent": "12",
     "fee_min": "15",
+    "review_remind_hours": "24",  # через сколько часов без проверки напомнить менеджеру
+    "auto_approve": "1",  # 1 = через review_days дней непроверенный отчёт принимается сам
+    "level_pro": "10",  # принятых заданий до «Профи»
+    "level_master": "50",  # до «Мастера»
+    "level_price": "0",  # задания от этой цены только с «Профи»; 0 = выключено
+    "digest_hour": "10",  # во сколько слать ежедневную сводку (по TZ); -1 = не слать
 }
 
 SETTING_LABELS: dict[str, str] = {
@@ -98,9 +106,16 @@ SETTING_LABELS: dict[str, str] = {
     "welcome_bonus_lock": "Бонус только после 1-го задания (1/0)",
     "fee_percent": "Комиссия платформы, %",
     "fee_min": "Минимальная комиссия, ₽",
+    "review_remind_hours": "Напомнить о проверке через, ч",
+    "auto_approve": "Автопринятие после срока проверки (1/0)",
+    "level_pro": "«Профи» после N принятых",
+    "level_master": "«Мастер» после N принятых",
+    "level_price": "Задания от ₽ — только с «Профи» (0 — выкл.)",
+    "digest_hour": "Час ежедневной сводки (-1 — выкл.)",
 }
 NUMERIC_SETTINGS = {"min_withdraw", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
-                    "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min"}
+                    "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
+                    "auto_approve", "level_pro", "level_master", "level_price", "digest_hour"}
 
 
 async def get_setting(session: AsyncSession, key: str) -> str:
@@ -263,28 +278,60 @@ async def _count(session: AsyncSession, *conds) -> int:
     return (await session.execute(select(func.count(Submission.id)).where(*conds))).scalar_one()
 
 
-async def task_available(session: AsyncSession, task: Task, user_id: int) -> bool:
+LEVELS = ("Новичок", "Профи", "Мастер")
+
+
+async def user_level(session: AsyncSession, user_id: int) -> dict:
+    """Уровень исполнителя по числу принятых заданий: 0 — Новичок, 1 — Профи, 2 — Мастер."""
+    approved = await _count(session, Submission.user_id == user_id, Submission.status == "approved")
+    pro, master = int(await get_num(session, "level_pro")), int(await get_num(session, "level_master"))
+    idx = 2 if approved >= master else 1 if approved >= pro else 0
+    nxt = None if idx == 2 else (pro if idx == 0 else master)
+    return {"index": idx, "name": LEVELS[idx], "approved": approved, "next_at": nxt,
+            "next_name": LEVELS[idx + 1] if idx < 2 else None, "pro": pro, "master": master}
+
+
+async def required_level(session: AsyncSession, task: Task) -> int:
+    """Уровень для задания: выбранный менеджером, а дорогие (от level_price ₽, если задано) — не ниже «Профи»."""
+    need = task.min_level or 0
+    price_gate = await get_num(session, "level_price")
+    if price_gate > 0 and Decimal(task.price) >= price_gate:
+        need = max(need, 1)
+    return need
+
+
+async def task_status(session: AsyncSession, task: Task, user_id: int, level: int | None = None) -> tuple[str | None, str]:
+    """Почему задание недоступно этому человеку: (код, пояснение). (None, "") — можно брать.
+    hidden — скрыто самим исполнителем, такие в списке не показываем вовсе."""
     if task.status != "active":
-        return False
+        return "inactive", "Задание снято"
+    if await session.get(HiddenTask, (user_id, task.id)):
+        return "hidden", ""
     if task.gender in ("male", "female") or task.city:
         u = await session.get(User, user_id)
         if not u or (task.gender in ("male", "female") and u.gender != task.gender):
-            return False
-        if task.city and normalize_city(u.city).lower() != task.city.lower():
-            return False
-    if await session.get(HiddenTask, (user_id, task.id)):
-        return False
+            who = "женщин" if task.gender == "female" else "мужчин"
+            return "gender", f"Только для {who}" + ("" if u and u.gender else ", укажи пол в профиле")
+        if task.city and not geo.same_or_near(u.city, task.city, task.city_radius or 0):
+            near = f" и до {task.city_radius} км вокруг" if task.city_radius else ""
+            return "city", f"Для города {task.city}{near}" + ("" if u.city else ", укажи свой город")
+    need = await required_level(session, task)
+    if need:
+        if level is None:
+            level = (await user_level(session, user_id))["index"]
+        if level < need:
+            return "level", f"Откроется на уровне «{LEVELS[need]}»"
     if task.total_limit and await _count(
         session, Submission.task_id == task.id, Submission.status.in_(ACTIVE_SUB)
     ) >= task.total_limit:
-        return False
+        return "sold_out", "Задания закончились"
     if task.daily_limit and await _count(
         session,
         Submission.task_id == task.id,
         Submission.status.in_(ACTIVE_SUB + ("rejected",)),
         Submission.started_at >= local_day_start_utc(),
     ) >= task.daily_limit:
-        return False
+        return "daily", "На сегодня закончились, будут завтра"
     mine = (
         await session.execute(
             select(func.count(Submission.id), func.max(Submission.started_at)).where(
@@ -295,11 +342,22 @@ async def task_available(session: AsyncSession, task: Task, user_id: int) -> boo
         )
     ).one()
     done, last = mine[0], mine[1]
+    if done and await _count(session, Submission.task_id == task.id, Submission.user_id == user_id,
+                             Submission.status == "in_progress"):
+        return "doing", "Ты сейчас выполняешь это задание"
     if task.per_user_limit and done >= task.per_user_limit:
-        return False
-    if last is not None and task.repeat_hours and last > utcnow() - timedelta(hours=task.repeat_hours):
-        return False
-    return True
+        return "done", "Ты уже выполнил это задание"
+    if last is not None and task.repeat_hours:
+        wait = last + timedelta(hours=task.repeat_hours) - utcnow()
+        if wait.total_seconds() > 0:
+            hours = max(1, int(wait.total_seconds() // 3600) + (1 if wait.total_seconds() % 3600 else 0))
+            return "cooldown", f"Снова можно через {hours} ч"
+    return None, ""
+
+
+async def task_available(session: AsyncSession, task: Task, user_id: int) -> bool:
+    code, _ = await task_status(session, task, user_id)
+    return code is None
 
 
 async def gender_hidden_count(session: AsyncSession, user: User) -> int:
@@ -311,18 +369,13 @@ async def gender_hidden_count(session: AsyncSession, user: User) -> int:
     )).scalar_one()
 
 
-POPULAR_CITIES = ["Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Нижний Новгород",
-                  "Красноярск", "Челябинск", "Самара", "Уфа", "Ростов-на-Дону", "Краснодар", "Омск", "Воронеж",
-                  "Пермь", "Волгоград", "Минск", "Алматы", "Астана", "Ташкент"]
+POPULAR_CITIES = list(geo.CITIES)  # подсказки при вводе: города из справочника, крупные первыми
 
 
 def normalize_city(value: str | None) -> str:
-    """«  санкт-петербург » → «Санкт-петербург»: пробелы схлопнуты, первая буква заглавная, ё сохраняется."""
+    """«  санкт-петербург », «спб», «Питер» → «Санкт-Петербург»; незнакомый город — с заглавной буквы."""
     v = " ".join(str(value or "").split())[:64]
-    for c in POPULAR_CITIES:
-        if c.lower() == v.lower():
-            return c
-    return v[:1].upper() + v[1:]
+    return geo.canonical(v) or (v[:1].upper() + v[1:])
 
 
 async def city_hidden_count(session: AsyncSession, user: User) -> int:
@@ -454,7 +507,7 @@ async def precheck_step(session: AsyncSession, sub: Submission, task: Task, has_
     err = check_step_proof(steps[idx].proof_type, has_file, has_text)
     if err:
         return err
-    if idx == len(steps) - 1:
+    if idx == len(steps) - 1 and sub.revision_step is None:
         passed = (utcnow() - sub.started_at).total_seconds()
         if passed < task.min_seconds:
             return f"too_fast:{int(task.min_seconds - passed) + 1}"
@@ -462,7 +515,7 @@ async def precheck_step(session: AsyncSession, sub: Submission, task: Task, has_
 
 
 async def submit_step(
-    session: AsyncSession, sub: Submission, task: Task, file_id: str | None, text: str | None
+    session: AsyncSession, sub: Submission, task: Task, file_id: str | None, text: str | None, phash: str | None = None
 ) -> tuple[str | None, bool]:
     """Подтверждает текущий этап. Возвращает (ошибка, отчёт ушёл на проверку)."""
     err = await precheck_step(session, sub, task, bool(file_id), bool(text))
@@ -472,9 +525,12 @@ async def submit_step(
     idx = min(sub.step_index, len(steps) - 1)
     session.add(SubmissionStep(
         submission_id=sub.id, position=idx, title=steps[idx].title,
-        proof_file_id=file_id, proof_text=(text or "")[:3500] or None,
+        proof_file_id=file_id, proof_text=(text or "")[:3500] or None, phash=phash,
     ))
     sub.step_index = idx + 1
+    if sub.revision_step is not None:  # переделан возвращённый этап — остальные уже есть
+        sub.step_index = len(steps)
+        sub.revision_step = None
     if file_id:
         sub.proof_file_id = sub.proof_file_id or file_id
     if text:
@@ -484,6 +540,7 @@ async def submit_step(
     if finished:
         sub.status = "submitted"
         sub.submitted_at = utcnow()
+        sub.review_stage = 0
         await log_event(session, sub.user_id, "submit", sub.task_id)
     await session.flush()
     return None, finished
@@ -573,6 +630,75 @@ async def reject_submission(session: AsyncSession, sub_id: int, reviewer_id: int
     return ReviewResult(ok=True, submission=sub, payouts=payouts)
 
 
+REVISION_LIMIT = 3  # больше трёх возвратов — уже повод отклонить или поговорить
+
+
+async def return_for_revision(session: AsyncSession, sub_id: int, reviewer_id: int, step: int, note: str) -> tuple[Submission | None, str | None]:
+    """Вернуть один этап на доработку: исполнитель переделывает только его, остальные этапы сохраняются."""
+    sub = await _lock_submission(session, sub_id)
+    if not sub or sub.status != "submitted":
+        return sub, "already_reviewed"
+    task = await session.get(Task, sub.task_id)
+    steps = await get_steps(session, task)
+    if not 0 <= step < len(steps):
+        return sub, "bad_field"
+    if sub.revisions >= REVISION_LIMIT:
+        return sub, "too_many_revisions"
+    note = (note or "").strip()[:1000]
+    if len(note) < 3:
+        return sub, "short_text"
+    for old in (await session.execute(select(SubmissionStep).where(
+            SubmissionStep.submission_id == sub.id, SubmissionStep.position == step))).scalars():
+        await session.delete(old)
+    sub.status = "in_progress"
+    sub.step_index = step
+    sub.revision_step = step
+    sub.revision_note = note
+    sub.revision_at = utcnow()
+    sub.revisions += 1
+    sub.reminded = False
+    sub.reviewer_id = reviewer_id
+    await log_event(session, sub.user_id, "revision", sub.task_id)
+    await session.flush()
+    return sub, None
+
+
+async def stale_reviews(session: AsyncSession) -> dict[str, list[Submission]]:
+    """Зависшие проверки: напомнить менеджеру, предупредить админа, принять самим. Раз в полчаса."""
+    remind_h = float(await get_num(session, "review_remind_hours")) or 24
+    days = float(await get_num(session, "review_days")) or 3
+    auto = await get_num(session, "auto_approve") > 0
+    now = utcnow()
+    out: dict[str, list[Submission]] = {"remind": [], "escalate": [], "auto": []}
+    subs = (await session.execute(select(Submission).where(Submission.status == "submitted"))).scalars().all()
+    for sub in subs:
+        hours = (now - (sub.submitted_at or sub.started_at)).total_seconds() / 3600
+        if auto and hours >= days * 24:
+            out["auto"].append(sub)
+        elif sub.review_stage < 2 and hours >= max(remind_h, days * 24 - 12):
+            sub.review_stage = 2
+            out["escalate"].append(sub)
+        elif sub.review_stage < 1 and hours >= remind_h:
+            sub.review_stage = 1
+            out["remind"].append(sub)
+    await session.flush()
+    return out
+
+
+async def step_funnel(session: AsyncSession, task: Task) -> list[dict]:
+    """Где бросают: сколько человек дошли до каждого этапа и сколько сдали отчёт."""
+    steps = await get_steps(session, task)
+    rows = (await session.execute(select(Submission.step_index, Submission.status).where(Submission.task_id == task.id))).all()
+    total = len(rows)
+    sent = sum(1 for _, st in rows if st in ("submitted", "approved", "rejected"))
+    out = []
+    for i, s in enumerate(steps):
+        reached = total if i == 0 else sum(1 for idx, st in rows if idx >= i or st in ("submitted", "approved", "rejected"))
+        out.append({"title": s.title, "reached": reached})
+    out.append({"title": "Сдали отчёт", "reached": sent})
+    return out
+
+
 def _owned(q, owner_id: int | None):
     """owner_id=None: все задания (админ); иначе только задания этого менеджера."""
     if owner_id is None:
@@ -615,7 +741,7 @@ async def expire_overdue(session: AsyncSession) -> tuple[list[Submission], list[
     res = await session.execute(select(Submission).where(Submission.status == "in_progress"))
     remind, expired = [], []
     for sub in res.scalars():
-        age = now - sub.started_at
+        age = now - max(sub.started_at, sub.revision_at or sub.started_at)
         if age >= timedelta(minutes=timeout):
             sub.status = "expired"
             expired.append(sub)
@@ -885,7 +1011,7 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "steps")
 
 BUILTIN_TEMPLATES = [
     {"name": "Оценка дизайна", "hint": "Сравнить варианты логотипа, баннера или экрана", "data": {"description": "Покажи 2–4 варианта и узнай, какой нравится людям и почему.", "title": "Выбрать лучший вариант дизайна", "category": "Дизайн", "price": "100",

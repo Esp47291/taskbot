@@ -67,8 +67,10 @@ class Task(Base):
     repeat_hours: Mapped[int] = mapped_column(Integer, default=0)  # 0 = только один раз
     min_seconds: Mapped[int] = mapped_column(Integer, default=60)
     per_user_limit: Mapped[int] = mapped_column(Integer, default=1)  # сколько раз один человек; 0 = без лимита
+    min_level: Mapped[int] = mapped_column(Integer, default=0)  # 0 — все, 1 — от «Профи», 2 — только «Мастер»
     gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
     city: Mapped[str | None] = mapped_column(String(64))  # None — любой город
+    city_radius: Mapped[int] = mapped_column(Integer, default=200)  # км вокруг города; 0 — только сам город
     status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft/active/archived
     created_by: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -97,6 +99,13 @@ class Submission(Base):
     reminded: Mapped[bool] = mapped_column(Boolean, default=False)
     step_index: Mapped[int] = mapped_column(Integer, default=0)  # сколько этапов уже подтверждено
     worker_rating: Mapped[int | None] = mapped_column(Integer)  # оценка менеджеру 1–5 после проверки
+    # «На доработку»: какой этап вернули, с каким комментарием и когда (таймер идёт заново от revision_at)
+    revision_step: Mapped[int | None] = mapped_column(Integer)
+    revision_note: Mapped[str | None] = mapped_column(Text)
+    revision_at: Mapped[datetime | None] = mapped_column(DateTime)
+    revisions: Mapped[int] = mapped_column(Integer, default=0)
+    # Зависшая проверка: 0 — ничего, 1 — напомнили менеджеру, 2 — сообщили админу
+    review_stage: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class HiddenTask(Base):
@@ -203,6 +212,7 @@ class SubmissionStep(Base):
     title: Mapped[str] = mapped_column(String(128))
     proof_file_id: Mapped[str | None] = mapped_column(String(256))
     proof_text: Mapped[str | None] = mapped_column(Text)
+    phash: Mapped[str | None] = mapped_column(String(16), index=True)  # «отпечаток» скриншота для поиска повторов
     done_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -297,6 +307,15 @@ MIGRATIONS_PG = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS city VARCHAR(64)",
     "CREATE INDEX IF NOT EXISTS ix_users_city ON users (city)",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city VARCHAR(64)",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS min_level INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city_radius INTEGER NOT NULL DEFAULT 200",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS revision_step INTEGER",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS revision_note TEXT",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS revision_at TIMESTAMP",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS revisions INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS review_stage INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE submission_steps ADD COLUMN IF NOT EXISTS phash VARCHAR(16)",
+    "CREATE INDEX IF NOT EXISTS ix_submission_steps_phash ON submission_steps (phash)",
 ]
 
 # История посещений до появления user_days: восстанавливаем по действиям (один раз, пока таблица пустая).

@@ -40,17 +40,22 @@ async def cmd_start(message: Message, bot: Bot, session, user, is_new_user: bool
     if is_new_user:
         await S.log_event(session, user.id, "subscribed")
     await show_menu(message, is_staff, welcome)
-    await offer_app(message)
+    await offer_app(message, first=is_new_user)
 
 
-async def offer_app(message: Message) -> None:
-    btn = notify.webapp_button("🚀 Открыть приложение")
+async def offer_app(message: Message, first: bool = False) -> None:
+    """Новичку — предложение попробовать первое задание в приложении; остальным — просто кнопка."""
+    if first:
+        btn = notify.webapp_button("🚀 Попробовать первое задание", "welcome")
+        text = ("🎯 <b>Попробуй первое задание прямо сейчас</b>\n\n"
+                "В приложении всё по шагам и с подсказками: подберём самое простое задание, "
+                "оно займёт пару минут. Кнопки внизу чата тоже работают, если интернет слабый.")
+    else:
+        btn = notify.webapp_button("🚀 Открыть приложение")
+        text = ("В приложении удобнее: задания по этапам, кошелёк и чат с менеджером. "
+                "Кнопки внизу тоже работают, если интернет слабый.")
     if btn:
-        await message.answer(
-            "В приложении удобнее: задания по этапам, кошелёк и чат с менеджером. "
-            "Кнопки внизу тоже работают, если интернет слабый.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[btn]]),
-        )
+        await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[btn]]))
 
 
 @router.message(Command("menu"))
