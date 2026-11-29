@@ -14,7 +14,8 @@ from .. import texts as T
 from ..db import Submission, Task, Transaction
 from ..filters import free_text
 from ..states import UserForm
-from ..utils import h, notify_staff, user_label
+from .. import notify
+from ..utils import h
 
 router = Router(name="user")
 router.message.filter(F.chat.type == "private")
@@ -132,14 +133,7 @@ async def withdraw_amount(message: Message, bot: Bot, session, user, state: FSMC
     await state.clear()
     await session.commit()
     await message.answer(T.WITHDRAW_CREATED.format(amount=S.fmt_money(w.amount)))
-    await notify_staff(
-        bot,
-        session,
-        f"💸 <b>Заявка на вывод #{w.id}</b>\n{user_label(user)}\n"
-        f"Сумма: <b>{S.fmt_money(w.amount)}</b>\nРеквизиты: <code>{h(w.details)}</code>",
-        kb.ikb([kb.ib("✅ Выплачено", f"a:wdpay:{w.id}"), kb.ib("❌ Отклонить", f"a:wdrej:{w.id}")]),
-        admins_only=True,
-    )
+    await notify.new_withdrawal(bot, session, user, w)
 
 
 # ------------------------------------------------------------------ рефералы

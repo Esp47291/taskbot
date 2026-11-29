@@ -4,10 +4,11 @@ from __future__ import annotations
 from aiogram import Bot, F, Router
 from aiogram.filters import Command, CommandStart
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InlineKeyboardMarkup, Message
 
 from .. import keyboards as kb
 from .. import services as S
+from .. import notify
 from .. import texts as T
 from ..middlewares import is_subscribed, subscribe_link
 from ..filters import free_text
@@ -35,6 +36,17 @@ async def cmd_start(message: Message, bot: Bot, session, user, is_new_user: bool
     if is_new_user:
         await S.log_event(session, user.id, "subscribed")
     await show_menu(message, is_staff, welcome)
+    await offer_app(message)
+
+
+async def offer_app(message: Message) -> None:
+    btn = notify.webapp_button("🚀 Открыть приложение")
+    if btn:
+        await message.answer(
+            "В приложении удобнее: задания по этапам, кошелёк и чат с менеджером. "
+            "Кнопки внизу тоже работают, если интернет слабый.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[btn]]),
+        )
 
 
 @router.message(Command("menu"))

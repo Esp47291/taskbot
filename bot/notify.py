@@ -1,0 +1,117 @@
+"""Уведомления: общие для бота и Mini App."""
+from __future__ import annotations
+
+import logging
+
+from aiogram import Bot
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from . import keyboards as kb
+from . import services as S
+from . import texts as T
+from .config import settings
+from .db import Message, Submission, Task, User, Withdrawal
+from .utils import h, notify_staff, send_safe, user_label
+
+log = logging.getLogger(__name__)
+
+
+def webapp_button(text: str, fragment: str = "") -> InlineKeyboardButton | None:
+    if not settings.WEBAPP_URL:
+        return None
+    url = settings.WEBAPP_URL.rstrip("/") + "/" + (f"#{fragment}" if fragment else "")
+    return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url))
+
+
+def _kb(*rows) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[b for b in r if b] for r in rows if any(r)])
+
+
+async def report_recipients(session, task: Task) -> list[int]:
+    """Новый отчёт: служебный чат (если задан) + менеджер-владелец задания; без них — админы."""
+    out: list[int] = []
+    if settings.STAFF_CHAT_ID:
+        out.append(settings.STAFF_CHAT_ID)
+    owner = await session.get(User, task.created_by) if task.created_by else None
+    if owner and owner.role == "manager" and not owner.is_banned:
+        out.append(owner.id)
+    if not out:
+        out = await S.thread_staff_ids(session, task, settings.admin_ids)
+    return list(dict.fromkeys(out))
+
+
+async def new_report(bot: Bot, session, sub: Submission, task: Task, user: User) -> None:
+    steps = await S.submission_steps(session, sub.id)
+    photos = [s for s in steps if s.proof_file_id]
+    caption = (
+        f"📥 <b>Новый отчёт #{sub.id}</b>\nЗадание: {h(task.title)} · {S.fmt_money(sub.reward)}\n"
+        f"Исполнитель: {user_label(user)}\nЭтапов: {len(steps)} · скриншотов: {len(photos)}"
+    )
+    if sub.proof_text:
+        caption += f"\n\n{h(sub.proof_text[:600])}"
+    markup = _kb(
+        [kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")],
+        [kb.ib(f"📷 Все скриншоты ({len(photos)})", f"m:ph:{sub.id}") if len(photos) > 1 else None,
+         kb.ib("✉️ Исполнителю", f"msg:r:{task.id}:{user.id}")],
+    )
+    for chat_id in await report_recipients(session, task):
+        try:
+            if sub.proof_file_id:
+                await bot.send_photo(chat_id, sub.proof_file_id, caption=caption[:1024], reply_markup=markup)
+            else:
+                await bot.send_message(chat_id, caption[:4000], reply_markup=markup)
+        except Exception as e:  # noqa: BLE001
+            log.warning("report notify to %s failed: %s", chat_id, e)
+
+
+async def new_withdrawal(bot: Bot, session, user: User, w: Withdrawal) -> None:
+    await notify_staff(
+        bot,
+        session,
+        f"💸 <b>Заявка на вывод #{w.id}</b>\n{user_label(user)}\n"
+        f"Сумма: <b>{S.fmt_money(w.amount)}</b>\nРеквизиты: <code>{h(w.details)}</code>",
+        kb.ikb([kb.ib("✅ Выплачено", f"a:wdpay:{w.id}"), kb.ib("❌ Отклонить", f"a:wdrej:{w.id}")]),
+        admins_only=True,
+    )
+
+
+def rating_kb(sub_id: int) -> InlineKeyboardMarkup:
+    return kb.ikb([kb.ib("★" * n, f"rate:{sub_id}:{n}") for n in range(1, 6)])
+
+
+async def review_result(bot: Bot, session, sessionmaker: async_sessionmaker, result: S.ReviewResult, approved: bool) -> None:
+    sub = result.submission
+    task = await session.get(Task, sub.task_id)
+    if approved:
+        text = T.APPROVED.format(title=h(task.title), amount=S.fmt_money(sub.reward))
+    else:
+        text = T.REJECTED.format(
+            title=h(task.title),
+            reason=T.REJECT_REASON.format(reason=h(sub.reject_reason)) if sub.reject_reason else "",
+        )
+        for p in result.payouts:
+            text += T.REJECT_BONUS.format(amount=S.fmt_money(p.amount))
+    text += "\n\nОцените работу менеджера по этому заданию:"
+    await send_safe(bot, sub.user_id, text, reply_markup=rating_kb(sub.id), sessionmaker=sessionmaker)
+    if approved:
+        for p in result.payouts:
+            if p.kind in ("ref_l1", "ref_l2"):
+                level = 1 if p.kind == "ref_l1" else 2
+                await send_safe(bot, p.user_id, T.REF_PAYOUT.format(amount=S.fmt_money(p.amount), level=level), sessionmaker=sessionmaker)
+
+
+async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg: Message, task: Task, sender: User) -> None:
+    """Дублирует сообщение из переписки в Telegram получателю, с кнопкой «Ответить»."""
+    from_worker = msg.sender_id == msg.worker_id
+    reply = kb.ib("✍️ Ответить", f"msg:r:{task.id}:{msg.worker_id}")
+    open_chat = webapp_button("📱 Открыть чат", f"chat/{task.id}/{msg.worker_id}")
+    markup = _kb([reply, open_chat])
+    if from_worker:
+        text = f"💬 <b>Вопрос по заданию «{h(task.title)}»</b>\nот {user_label(sender)}:\n\n{h(msg.text)}"
+        for uid in await S.thread_staff_ids(session, task, settings.admin_ids):
+            if uid != sender.id:
+                await send_safe(bot, uid, text, reply_markup=markup, sessionmaker=sessionmaker)
+    else:
+        text = f"💬 <b>Менеджер по заданию «{h(task.title)}»</b>:\n\n{h(msg.text)}"
+        await send_safe(bot, msg.worker_id, text, reply_markup=markup, sessionmaker=sessionmaker)

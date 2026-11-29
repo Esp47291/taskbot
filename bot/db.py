@@ -88,6 +88,8 @@ class Submission(Base):
     reviewer_id: Mapped[int | None] = mapped_column(BigInteger)
     reject_reason: Mapped[str | None] = mapped_column(Text)
     reminded: Mapped[bool] = mapped_column(Boolean, default=False)
+    step_index: Mapped[int] = mapped_column(Integer, default=0)  # сколько этапов уже подтверждено
+    worker_rating: Mapped[int | None] = mapped_column(Integer)  # оценка менеджеру 1–5 после проверки
 
 
 class HiddenTask(Base):
@@ -164,6 +166,51 @@ class Ticket(Base):
     answered_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
+class TaskStep(Base):
+    """Этап задания. Задание без этапов = один этап из task.instruction / task.proof_type."""
+
+    __tablename__ = "task_steps"
+    __table_args__ = (Index("ix_step_task_pos", "task_id", "position"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(128))
+    instruction: Mapped[str] = mapped_column(Text, default="")
+    proof_type: Mapped[str] = mapped_column(String(8), default="photo")  # photo / text / any / none
+
+
+class SubmissionStep(Base):
+    """Подтверждение одного этапа в отчёте исполнителя."""
+
+    __tablename__ = "submission_steps"
+    __table_args__ = (Index("ix_substep_sub", "submission_id", "position"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("submissions.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(128))
+    proof_file_id: Mapped[str | None] = mapped_column(String(256))
+    proof_text: Mapped[str | None] = mapped_column(Text)
+    done_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Message(Base):
+    """Переписка исполнителя и менеджера. Тред = (задание, исполнитель)."""
+
+    __tablename__ = "messages"
+    __table_args__ = (Index("ix_msg_thread", "task_id", "worker_id", "id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    worker_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"))
+    sender_id: Mapped[int] = mapped_column(BigInteger)
+    text: Mapped[str] = mapped_column(Text)
+    read_by_worker: Mapped[bool] = mapped_column(Boolean, default=False)
+    read_by_staff: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
 def make_engine(url: str) -> AsyncEngine:
     kwargs = {}
     if url.startswith("postgresql"):
@@ -175,6 +222,18 @@ def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker:
     return async_sessionmaker(engine, expire_on_commit=False)
 
 
+MIGRATIONS_PG = [
+    # колонки, появившиеся после первого релиза (create_all не добавляет их в существующие таблицы)
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS step_index INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS worker_rating INTEGER",
+]
+
+
 async def init_db(engine: AsyncEngine) -> None:
+    from sqlalchemy import text
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        if engine.dialect.name == "postgresql":
+            for sql in MIGRATIONS_PG:
+                await conn.execute(text(sql))

@@ -1,0 +1,7 @@
+{$WEBAPP_DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 12MB
+	}
+	reverse_proxy bot:8088
+}

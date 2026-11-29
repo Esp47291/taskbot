@@ -12,6 +12,9 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .db import (
+    Message,
+    SubmissionStep,
+    TaskStep,
     Event,
     HiddenTask,
     Setting,
@@ -316,28 +319,113 @@ async def cancel_submission(session: AsyncSession, sub: Submission) -> None:
         await session.flush()
 
 
+@dataclass
+class StepView:
+    position: int
+    title: str
+    instruction: str
+    proof_type: str  # photo / text / any / none
+
+
+async def get_steps(session: AsyncSession, task: Task) -> list[StepView]:
+    """Этапы задания. Без явных этапов задание = один этап из его инструкции."""
+    rows = (
+        await session.execute(select(TaskStep).where(TaskStep.task_id == task.id).order_by(TaskStep.position))
+    ).scalars().all()
+    if rows:
+        return [StepView(i, r.title, r.instruction, r.proof_type) for i, r in enumerate(rows)]
+    return [StepView(0, "Выполнить задание", task.instruction, task.proof_type)]
+
+
+async def set_steps(session: AsyncSession, task: Task, steps: list[dict]) -> None:
+    """Полностью заменяет этапы задания. steps: [{title, instruction, proof_type}]"""
+    for old in (await session.execute(select(TaskStep).where(TaskStep.task_id == task.id))).scalars():
+        await session.delete(old)
+    await session.flush()
+    for i, st in enumerate(steps):
+        session.add(TaskStep(
+            task_id=task.id,
+            position=i,
+            title=str(st.get("title") or f"Этап {i + 1}")[:128],
+            instruction=str(st.get("instruction") or "")[:3000],
+            proof_type=st.get("proof_type") if st.get("proof_type") in ("photo", "text", "any", "none") else "photo",
+        ))
+    if steps:  # для бота и старых экранов: первая инструкция и тип отчёта последнего этапа
+        task.instruction = str(steps[0].get("instruction") or "")[:3000]
+        task.proof_type = steps[-1].get("proof_type") if steps[-1].get("proof_type") in ("photo", "text", "any") else "any"
+    await session.flush()
+
+
+def check_step_proof(proof_type: str, has_file: bool, has_text: bool) -> str | None:
+    if proof_type == "none":
+        return None
+    if proof_type == "photo" and not has_file:
+        return "wrong_type"
+    if proof_type == "text" and not has_text:
+        return "wrong_type"
+    if not has_file and not has_text:
+        return "wrong_type"
+    return None
+
+
+async def precheck_step(session: AsyncSession, sub: Submission, task: Task, has_file: bool, has_text: bool) -> str | None:
+    """Проверка подтверждения текущего этапа до сохранения: not_active / wrong_type / too_fast:<сек>"""
+    if sub.status != "in_progress":
+        return "not_active"
+    steps = await get_steps(session, task)
+    idx = min(sub.step_index, len(steps) - 1)
+    err = check_step_proof(steps[idx].proof_type, has_file, has_text)
+    if err:
+        return err
+    if idx == len(steps) - 1:
+        passed = (utcnow() - sub.started_at).total_seconds()
+        if passed < task.min_seconds:
+            return f"too_fast:{int(task.min_seconds - passed) + 1}"
+    return None
+
+
+async def submit_step(
+    session: AsyncSession, sub: Submission, task: Task, file_id: str | None, text: str | None
+) -> tuple[str | None, bool]:
+    """Подтверждает текущий этап. Возвращает (ошибка, отчёт ушёл на проверку)."""
+    err = await precheck_step(session, sub, task, bool(file_id), bool(text))
+    if err:
+        return err, False
+    steps = await get_steps(session, task)
+    idx = min(sub.step_index, len(steps) - 1)
+    session.add(SubmissionStep(
+        submission_id=sub.id, position=idx, title=steps[idx].title,
+        proof_file_id=file_id, proof_text=(text or "")[:3500] or None,
+    ))
+    sub.step_index = idx + 1
+    if file_id:
+        sub.proof_file_id = sub.proof_file_id or file_id
+    if text:
+        sub.proof_text = ((sub.proof_text + "\n\n") if sub.proof_text else "") + (text if len(steps) == 1 else f"[{steps[idx].title}] {text}")
+        sub.proof_text = sub.proof_text[:3500]
+    finished = sub.step_index >= len(steps)
+    if finished:
+        sub.status = "submitted"
+        sub.submitted_at = utcnow()
+        await log_event(session, sub.user_id, "submit", sub.task_id)
+    await session.flush()
+    return None, finished
+
+
 async def submit_proof(
     session: AsyncSession, sub: Submission, task: Task, file_id: str | None, text: str | None
 ) -> str | None:
-    """None = принято, иначе код ошибки: wrong_type / too_fast:<сек> / not_active"""
-    if sub.status != "in_progress":
-        return "not_active"
-    if task.proof_type == "photo" and not file_id:
-        return "wrong_type"
-    if task.proof_type == "text" and not text:
-        return "wrong_type"
-    if not file_id and not text:
-        return "wrong_type"
-    passed = (utcnow() - sub.started_at).total_seconds()
-    if passed < task.min_seconds:
-        return f"too_fast:{int(task.min_seconds - passed) + 1}"
-    sub.proof_file_id = file_id
-    sub.proof_text = (text or "")[:3500] or None
-    sub.status = "submitted"
-    sub.submitted_at = utcnow()
-    await log_event(session, sub.user_id, "submit", sub.task_id)
-    await session.flush()
-    return None
+    """Совместимость: подтвердить текущий этап. None = принято."""
+    err, _ = await submit_step(session, sub, task, file_id, text)
+    return err
+
+
+async def submission_steps(session: AsyncSession, sub_id: int) -> list[SubmissionStep]:
+    return list(
+        (await session.execute(
+            select(SubmissionStep).where(SubmissionStep.submission_id == sub_id).order_by(SubmissionStep.position)
+        )).scalars()
+    )
 
 
 @dataclass
@@ -408,28 +496,39 @@ async def reject_submission(session: AsyncSession, sub_id: int, reviewer_id: int
     return ReviewResult(ok=True, submission=sub, payouts=payouts)
 
 
-async def next_for_review(session: AsyncSession, after_id: int = 0) -> Submission | None:
-    res = await session.execute(
-        select(Submission)
-        .where(Submission.status == "submitted", Submission.id > after_id)
-        .order_by(Submission.id)
-        .limit(1)
-    )
+def _owned(q, owner_id: int | None):
+    """owner_id=None: все задания (админ); иначе только задания этого менеджера."""
+    if owner_id is None:
+        return q
+    return q.join(Task, Task.id == Submission.task_id).where(Task.created_by == owner_id)
+
+
+async def next_for_review(session: AsyncSession, after_id: int = 0, owner_id: int | None = None) -> Submission | None:
+    q = select(Submission).where(Submission.status == "submitted", Submission.id > after_id)
+    res = await session.execute(_owned(q, owner_id).order_by(Submission.id).limit(1))
     return res.scalars().first()
 
 
-async def count_for_review(session: AsyncSession) -> int:
-    return await _count(session, Submission.status == "submitted")
+async def count_for_review(session: AsyncSession, owner_id: int | None = None) -> int:
+    q = select(func.count(Submission.id)).where(Submission.status == "submitted")
+    return (await session.execute(_owned(q, owner_id))).scalar_one()
 
 
-async def recent_reviewed(session: AsyncSession, limit: int = 10) -> list[Submission]:
-    res = await session.execute(
-        select(Submission)
-        .where(Submission.status.in_(("approved", "rejected")))
-        .order_by(Submission.reviewed_at.desc())
-        .limit(limit)
-    )
+async def recent_reviewed(session: AsyncSession, limit: int = 10, owner_id: int | None = None) -> list[Submission]:
+    q = select(Submission).where(Submission.status.in_(("approved", "rejected")))
+    res = await session.execute(_owned(q, owner_id).order_by(Submission.reviewed_at.desc()).limit(limit))
     return list(res.scalars())
+
+
+def owner_scope(user: User, admin_ids: set[int]) -> int | None:
+    """Чьи задания видит сотрудник: админ все (None), менеджер свои."""
+    return None if is_admin(user, admin_ids) else user.id
+
+
+def can_manage_task(user: User, task: Task | None, admin_ids: set[int]) -> bool:
+    if task is None:
+        return False
+    return is_admin(user, admin_ids) or (user.role == "manager" and task.created_by == user.id)
 
 
 async def expire_overdue(session: AsyncSession) -> tuple[list[Submission], list[Submission]]:
@@ -604,8 +703,210 @@ async def broadcast_targets(session: AsyncSession) -> list[int]:
     return list(res.scalars())
 
 
+async def friends_list(session: AsyncSession, user_id: int, limit: int = 50) -> list[dict]:
+    """Рефералы 1 и 2 уровня и сколько каждый принёс пользователю."""
+    earned = dict(
+        (
+            await session.execute(
+                select(Submission.user_id, func.sum(Transaction.amount))
+                .join(Submission, Submission.id == Transaction.submission_id)
+                .where(Transaction.user_id == user_id, Transaction.kind.in_(("ref_l1", "ref_l2")))
+                .group_by(Submission.user_id)
+            )
+        ).all()
+    )
+    l1 = list(
+        (await session.execute(select(User).where(User.referrer_id == user_id).order_by(User.created_at.desc()).limit(limit))).scalars()
+    )
+    l2 = list(
+        (
+            await session.execute(
+                select(User).where(User.referrer_id.in_([u.id for u in l1] or [-1])).order_by(User.created_at.desc()).limit(limit)
+            )
+        ).scalars()
+    )
+    names = {u.id: u.full_name for u in l1}
+    out = []
+    for level, users in ((1, l1), (2, l2)):
+        for u in users:
+            done = await _count(session, Submission.user_id == u.id, Submission.status == "approved")
+            out.append({
+                "name": (u.full_name or "Без имени")[:40],
+                "level": level,
+                "via": names.get(u.referrer_id, "") if level == 2 else "",
+                "tasks": done,
+                "earned": float(Decimal(earned.get(u.id, 0) or 0)),
+            })
+    out.sort(key=lambda x: (-x["earned"], x["level"]))
+    return out[:limit]
+
+
 async def open_ticket(session: AsyncSession, user_id: int, text: str) -> Ticket:
     t = Ticket(user_id=user_id, text=text[:3500])
     session.add(t)
     await session.flush()
     return t
+
+
+# ---------------------------------------------------------------- рейтинг и аналитика менеджеров
+
+
+async def rate_manager(session: AsyncSession, sub_id: int, user_id: int, stars: int) -> bool:
+    sub = await session.get(Submission, sub_id)
+    if not sub or sub.user_id != user_id or sub.status not in ("approved", "rejected") or sub.worker_rating:
+        return False
+    if not 1 <= stars <= 5:
+        return False
+    sub.worker_rating = stars
+    await session.flush()
+    return True
+
+
+async def manager_stats(session: AsyncSession, owner_id: int | None) -> dict:
+    """Сводка по заданиям одного менеджера (owner_id) или по заданиям без владельца (None = создал бот/админ)."""
+    owner_cond = Task.created_by == owner_id if owner_id is not None else Task.created_by.is_(None)
+    base = select(func.count(Submission.id)).join(Task, Task.id == Submission.task_id).where(owner_cond)
+
+    async def cnt(*conds) -> int:
+        return (await session.execute(base.where(*conds))).scalar_one()
+
+    approved = await cnt(Submission.status == "approved")
+    rejected = await cnt(Submission.status == "rejected")
+    rating = (
+        await session.execute(
+            select(func.avg(Submission.worker_rating), func.count(Submission.worker_rating))
+            .join(Task, Task.id == Submission.task_id)
+            .where(owner_cond, Submission.worker_rating.is_not(None))
+        )
+    ).one()
+    paid = (
+        await session.execute(
+            select(func.coalesce(func.sum(Submission.reward), 0))
+            .join(Task, Task.id == Submission.task_id)
+            .where(owner_cond, Submission.status == "approved")
+        )
+    ).scalar_one()
+    reviewed = (
+        await session.execute(
+            select(Submission.submitted_at, Submission.reviewed_at)
+            .join(Task, Task.id == Submission.task_id)
+            .where(owner_cond, Submission.reviewed_at.is_not(None), Submission.submitted_at.is_not(None))
+            .order_by(Submission.reviewed_at.desc())
+            .limit(200)
+        )
+    ).all()
+    hours = [(r - s).total_seconds() / 3600 for s, r in reviewed]
+    tasks_total = (await session.execute(select(func.count(Task.id)).where(owner_cond))).scalar_one()
+    tasks_active = (await session.execute(select(func.count(Task.id)).where(owner_cond, Task.status == "active"))).scalar_one()
+    return {
+        "tasks_total": tasks_total,
+        "tasks_active": tasks_active,
+        "pending": await cnt(Submission.status == "submitted"),
+        "in_progress": await cnt(Submission.status == "in_progress"),
+        "approved": approved,
+        "rejected": rejected,
+        "approve_rate": round(approved / (approved + rejected) * 100) if approved + rejected else None,
+        "rating": round(float(rating[0]), 2) if rating[0] is not None else None,
+        "rating_count": rating[1],
+        "paid": Decimal(paid or 0),
+        "avg_review_hours": round(sum(hours) / len(hours), 1) if hours else None,
+    }
+
+
+async def owner_public(session: AsyncSession, task: Task, admin_ids: set[int]) -> dict:
+    """Что видит исполнитель о менеджере задания."""
+    owner = await session.get(User, task.created_by) if task.created_by else None
+    st = await manager_stats(session, task.created_by)
+    if owner is None or is_admin(owner, admin_ids):
+        name = "Команда сервиса"
+    else:
+        name = (owner.full_name or "Менеджер").split(" ")[0][:30]
+    return {"name": name, "rating": st["rating"], "rating_count": st["rating_count"], "approve_rate": st["approve_rate"]}
+
+
+async def managers(session: AsyncSession) -> list[User]:
+    return list((await session.execute(select(User).where(User.role == "manager").order_by(User.created_at))).scalars())
+
+
+# ---------------------------------------------------------------- переписка исполнитель ↔ менеджер
+
+
+async def thread_staff_ids(session: AsyncSession, task: Task, admin_ids: set[int]) -> list[int]:
+    """Кому из сотрудников уходят сообщения исполнителя по заданию: менеджеру-владельцу, иначе админам."""
+    if task.created_by:
+        owner = await session.get(User, task.created_by)
+        if owner and owner.role in ("manager", "admin") and not owner.is_banned:
+            return [owner.id]
+    ids = set(admin_ids)
+    ids.update((await session.execute(select(User.id).where(User.role == "admin"))).scalars())
+    return sorted(ids)
+
+
+async def add_message(session: AsyncSession, task_id: int, worker_id: int, sender_id: int, text: str) -> Message:
+    from_worker = sender_id == worker_id
+    m = Message(
+        task_id=task_id, worker_id=worker_id, sender_id=sender_id, text=text.strip()[:2000],
+        read_by_worker=from_worker, read_by_staff=not from_worker,
+    )
+    session.add(m)
+    await session.flush()
+    return m
+
+
+async def thread_messages(session: AsyncSession, task_id: int, worker_id: int, reader: str) -> list[Message]:
+    """reader: worker / staff — отмечает прочитанным для этой стороны."""
+    rows = list(
+        (await session.execute(
+            select(Message).where(Message.task_id == task_id, Message.worker_id == worker_id).order_by(Message.id).limit(300)
+        )).scalars()
+    )
+    for m in rows:
+        if reader == "worker":
+            m.read_by_worker = True
+        else:
+            m.read_by_staff = True
+    await session.flush()
+    return rows
+
+
+async def threads(session: AsyncSession, worker_id: int | None = None, owner_id: int | None = None, all_threads: bool = False) -> list[dict]:
+    """Список тредов: для исполнителя (worker_id), для менеджера (owner_id) или все (админ)."""
+    q = select(Message.task_id, Message.worker_id, func.max(Message.id)).group_by(Message.task_id, Message.worker_id)
+    if worker_id is not None:
+        q = q.where(Message.worker_id == worker_id)
+    elif not all_threads:
+        q = q.join(Task, Task.id == Message.task_id).where(Task.created_by == owner_id)
+    out = []
+    for task_id, wid, last_id in (await session.execute(q)).all():
+        last = await session.get(Message, last_id)
+        task = await session.get(Task, task_id)
+        worker = await session.get(User, wid)
+        unread_cond = Message.read_by_worker.is_(False) if worker_id is not None else Message.read_by_staff.is_(False)
+        unread = (await session.execute(
+            select(func.count(Message.id)).where(Message.task_id == task_id, Message.worker_id == wid, unread_cond)
+        )).scalar_one()
+        out.append({
+            "task_id": task_id,
+            "worker_id": wid,
+            "task_title": task.title if task else "",
+            "worker_name": (worker.full_name if worker else "") or "Исполнитель",
+            "last_text": last.text[:120],
+            "last_at": last.created_at,
+            "last_from_worker": last.sender_id == wid,
+            "unread": unread,
+        })
+    out.sort(key=lambda x: x["last_at"], reverse=True)
+    return out
+
+
+async def unread_count(session: AsyncSession, user: User, admin_ids: set[int]) -> int:
+    as_worker = (await session.execute(
+        select(func.count(Message.id)).where(Message.worker_id == user.id, Message.read_by_worker.is_(False))
+    )).scalar_one()
+    as_staff = 0
+    if is_staff(user, admin_ids):
+        q = select(func.count(Message.id)).where(Message.read_by_staff.is_(False), Message.worker_id != user.id)
+        if not is_admin(user, admin_ids):
+            q = q.join(Task, Task.id == Message.task_id).where(Task.created_by == user.id)
+        as_staff = (await session.execute(q)).scalar_one()
+    return as_worker + as_staff

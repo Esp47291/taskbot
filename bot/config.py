@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # Чат/группа для уведомлений персонала (отчёты, заявки, обращения). Пусто = в личку админам.
     STAFF_CHAT_ID: int | None = None
     TZ: str = "Europe/Moscow"
+    # Mini App: публичный HTTPS-адрес (пусто = Mini App выключен, работает только бот)
+    WEBAPP_URL: str = ""
+    WEBAPP_PORT: int = 8088
 
     @field_validator("STAFF_CHAT_ID", mode="before")
     @classmethod

@@ -56,7 +56,10 @@ class FakeSession(BaseSession):
         if rt is MessageId:
             return MessageId(message_id=next(ids))
         if rt is Message or "Message" in str(rt):
-            return Message(message_id=next(ids), date=datetime.now(), chat=Chat(id=chat_id, type="private"), text=text)
+            photo = None
+            if type(method).__name__ == "SendPhoto":
+                photo = [PhotoSize(file_id=f"FILE_{next(ids)}", file_unique_id="u", width=10, height=10)]
+            return Message(message_id=next(ids), date=datetime.now(), chat=Chat(id=chat_id, type="private"), text=text, photo=photo)
         return True
 
     async def close(self):
@@ -117,9 +120,9 @@ async def env():
     import importlib
 
     import bot.main as main_mod
-    from bot.handlers import admin, admin_tasks, common, tasks, user
+    from bot.handlers import admin, admin_tasks, common, messages, tasks, user
 
-    for mod in (common, admin_tasks, admin, user, tasks, main_mod):
+    for mod in (common, messages, admin_tasks, admin, user, tasks, main_mod):
         importlib.reload(mod)
     dp = main_mod.build_dispatcher(sm)
 

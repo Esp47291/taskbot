@@ -6,6 +6,7 @@ class UserForm(StatesGroup):
     withdraw_amount = State()
     ticket = State()
     proof = State()
+    message = State()
 
 
 class TaskForm(StatesGroup):

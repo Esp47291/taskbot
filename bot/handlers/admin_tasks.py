@@ -4,7 +4,7 @@ from __future__ import annotations
 from aiogram import Bot, F, Router
 from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, InputMediaPhoto, Message
 from sqlalchemy import case, select
 
 from .. import keyboards as kb
@@ -13,7 +13,9 @@ from .. import texts as T
 from ..db import Submission, Task, User, Withdrawal
 from ..filters import StaffFilter, free_text
 from ..states import AdminForm, TaskForm
-from ..utils import h, send_safe, user_label
+from .. import notify
+from ..config import settings
+from ..utils import h, user_label
 
 router = Router(name="admin_tasks")
 router.message.filter(StaffFilter())
@@ -45,32 +47,52 @@ QUICK_REASONS = ["Не по инструкции", "Скриншот не под
 
 @router.message(Command("admin"))
 @router.message(F.text == T.BTN_PANEL)
-async def cmd_panel(message: Message, session, is_admin: bool, state: FSMContext):
+async def cmd_panel(message: Message, session, user, is_admin: bool, state: FSMContext):
     await state.clear()
-    await message.answer("🛠 <b>Панель управления</b>", reply_markup=await panel_kb(session, is_admin))
+    await message.answer(panel_title(is_admin), reply_markup=await panel_kb(session, user, is_admin))
 
 
-async def panel_kb(session, is_admin: bool):
+def panel_title(is_admin: bool) -> str:
+    extra = ""
+    if settings.WEBAPP_URL:
+        extra = "\n\nУдобнее в приложении: кнопка «Открыть» внизу чата → раздел «Панель»."
+    return ("🛠 <b>Панель администратора</b>" if is_admin else "🛠 <b>Панель менеджера</b>\nВы видите только свои задания и отчёты по ним.") + extra
+
+
+async def panel_kb(session, user, is_admin: bool):
     pending_wd = len((await session.execute(select(Withdrawal.id).where(Withdrawal.status == "pending"))).all())
-    return kb.panel(is_admin, await S.count_for_review(session), pending_wd)
+    owner = S.owner_scope(user, settings.admin_ids)
+    return kb.panel(is_admin, await S.count_for_review(session, owner_id=owner), pending_wd)
+
+
+async def own_task(call: CallbackQuery, session, user, task_id: int) -> Task | None:
+    task = await session.get(Task, task_id)
+    if not S.can_manage_task(user, task, settings.admin_ids):
+        await call.answer("Это задание другого менеджера", show_alert=True)
+        return None
+    return task
 
 
 @router.callback_query(F.data == "a:panel")
-async def cb_panel(call: CallbackQuery, session, is_admin: bool, state: FSMContext):
+async def cb_panel(call: CallbackQuery, session, user, is_admin: bool, state: FSMContext):
     await state.clear()
     await call.answer()
-    await call.message.answer("🛠 <b>Панель управления</b>", reply_markup=await panel_kb(session, is_admin))
+    await call.message.answer(panel_title(is_admin), reply_markup=await panel_kb(session, user, is_admin))
 
 
 # ------------------------------------------------------------------ список и карточка задания
 
 
 @router.callback_query(F.data.startswith("a:tasks:"))
-async def cb_tasks(call: CallbackQuery, session):
+async def cb_tasks(call: CallbackQuery, session, user):
     page = int(call.data.split(":")[2])
     order = case({"active": 0, "draft": 1, "archived": 2}, value=Task.status)
+    q = select(Task)
+    owner = S.owner_scope(user, settings.admin_ids)
+    if owner is not None:
+        q = q.where(Task.created_by == owner)
     tasks = (
-        await session.execute(select(Task).order_by(order, Task.id.desc()).offset(page * PAGE).limit(PAGE + 1))
+        await session.execute(q.order_by(order, Task.id.desc()).offset(page * PAGE).limit(PAGE + 1))
     ).scalars().all()
     rows = [
         [kb.ib(f"{STATUS_ICONS[t.status]} {t.title} · {S.fmt_money(t.price)}", f"a:t:{t.id}")] for t in tasks[:PAGE]
@@ -89,9 +111,12 @@ async def cb_tasks(call: CallbackQuery, session):
 
 async def task_view(session, task: Task) -> tuple[str, object]:
     st = await S.task_stats(session, task.id)
+    steps = await S.get_steps(session, task)
+    owner = await session.get(User, task.created_by) if task.created_by else None
     text = (
         f"{STATUS_ICONS[task.status]} <b>{h(task.title)}</b> (#{task.id}, {STATUS_NAMES[task.status]})\n"
-        f"Категория: {h(task.category)}\n"
+        f"Категория: {h(task.category)} · автор: {h(owner.full_name) if owner else '—'}\n"
+        f"Этапов: {len(steps)}" + (" (этапы редактируются в приложении)" if len(steps) > 1 else "") + "\n"
         f"Цена: <b>{S.fmt_money(task.price)}</b> · ~{task.duration_min} мин · отчёт: {T.PROOF_NAMES[task.proof_type]}\n"
         f"Лимит в день: {task.daily_limit or '∞'} · общий: {task.total_limit or '∞'}\n"
         f"Повтор: {f'раз в {task.repeat_hours} ч' if task.repeat_hours else 'один раз'} · "
@@ -123,15 +148,19 @@ async def send_task_view(message: Message, session, task_id: int) -> None:
 
 
 @router.callback_query(F.data.startswith("a:t:"))
-async def cb_task(call: CallbackQuery, session):
+async def cb_task(call: CallbackQuery, session, user):
+    if not await own_task(call, session, user, int(call.data.split(":")[2])):
+        return
     await call.answer()
     await send_task_view(call.message, session, int(call.data.split(":")[2]))
 
 
 @router.callback_query(F.data.startswith("a:ts:"))
-async def cb_task_status(call: CallbackQuery, session):
+async def cb_task_status(call: CallbackQuery, session, user):
     _, _, tid, status = call.data.split(":")
-    task = await session.get(Task, int(tid))
+    task = await own_task(call, session, user, int(tid))
+    if not task:
+        return
     task.status = status
     await session.flush()
     await call.answer(f"Статус: {STATUS_NAMES[status]}")
@@ -140,8 +169,10 @@ async def cb_task_status(call: CallbackQuery, session):
 
 
 @router.callback_query(F.data.startswith("a:tp:"))
-async def cb_task_proof(call: CallbackQuery, session):
-    task = await session.get(Task, int(call.data.split(":")[2]))
+async def cb_task_proof(call: CallbackQuery, session, user):
+    task = await own_task(call, session, user, int(call.data.split(":")[2]))
+    if not task:
+        return
     order = ["photo", "text", "any"]
     task.proof_type = order[(order.index(task.proof_type) + 1) % 3]
     await session.flush()
@@ -151,8 +182,10 @@ async def cb_task_proof(call: CallbackQuery, session):
 
 
 @router.callback_query(F.data.startswith("a:te:"))
-async def cb_task_edit(call: CallbackQuery, state: FSMContext):
+async def cb_task_edit(call: CallbackQuery, session, user, state: FSMContext):
     _, _, tid, field = call.data.split(":")
+    if not await own_task(call, session, user, int(tid)):
+        return
     await state.set_state(TaskForm.edit_value)
     await state.update_data(task_id=int(tid), field=field)
     await call.answer()
@@ -322,31 +355,61 @@ async def review_caption(session, sub: Submission) -> str:
     return text
 
 
-def review_kb(sub_id: int, in_queue: bool):
+def review_kb(sub: Submission, in_queue: bool, photos: int = 0):
+    sub_id = sub.id
     rows = [[kb.ib("✅ Принять", f"m:ok:{sub_id}"), kb.ib("❌ Отклонить", f"m:no:{sub_id}")]]
+    extra = [kb.ib("✉️ Исполнителю", f"msg:r:{sub.task_id}:{sub.user_id}")]
+    if photos > 1:
+        extra.insert(0, kb.ib(f"📷 Все скриншоты ({photos})", f"m:ph:{sub_id}"))
+    rows.append(extra)
     if in_queue:
         rows.append([kb.ib("⏭ Пропустить", f"a:mod:{sub_id}"), kb.ib("⬅️ В панель", "a:panel")])
     return kb.ikb(*rows)
 
 
-async def send_next_review(message: Message, session, after_id: int) -> None:
-    sub = await S.next_for_review(session, after_id)
+async def send_next_review(message: Message, session, user, after_id: int) -> None:
+    owner = S.owner_scope(user, settings.admin_ids)
+    sub = await S.next_for_review(session, after_id, owner_id=owner)
     if not sub:
         await message.answer("🎉 Очередь модерации пуста.", reply_markup=kb.to_panel())
         return
     caption = await review_caption(session, sub)
-    left = await S.count_for_review(session)
-    caption += f"\n\nВ очереди: {left}"
+    left = await S.count_for_review(session, owner_id=owner)
+    steps = await S.submission_steps(session, sub.id)
+    photos = sum(1 for s in steps if s.proof_file_id)
+    caption += f"\n\nЭтапов: {len(steps)} · скриншотов: {photos} · в очереди: {left}"
     if sub.proof_file_id:
-        await message.answer_photo(sub.proof_file_id, caption=caption[:1024], reply_markup=review_kb(sub.id, True))
+        await message.answer_photo(sub.proof_file_id, caption=caption[:1024], reply_markup=review_kb(sub, True, photos))
     else:
-        await message.answer(caption[:4000], reply_markup=review_kb(sub.id, True))
+        await message.answer(caption[:4000], reply_markup=review_kb(sub, True, photos))
 
 
 @router.callback_query(F.data.startswith("a:mod:"))
-async def cb_mod(call: CallbackQuery, session):
+async def cb_mod(call: CallbackQuery, session, user):
     await call.answer()
-    await send_next_review(call.message, session, int(call.data.split(":")[2]))
+    await send_next_review(call.message, session, user, int(call.data.split(":")[2]))
+
+
+async def can_review(session, user, sub_id: int) -> bool:
+    sub = await session.get(Submission, sub_id)
+    task = await session.get(Task, sub.task_id) if sub else None
+    return S.can_manage_task(user, task, settings.admin_ids)
+
+
+@router.callback_query(F.data.startswith("m:ph:"))
+async def cb_photos(call: CallbackQuery, bot: Bot, session, user):
+    sub_id = int(call.data.split(":")[2])
+    if not await can_review(session, user, sub_id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    steps = [s for s in await S.submission_steps(session, sub_id) if s.proof_file_id]
+    await call.answer()
+    for i in range(0, len(steps), 10):
+        chunk = steps[i : i + 10]
+        await bot.send_media_group(
+            call.message.chat.id,
+            [InputMediaPhoto(media=s.proof_file_id, caption=f"Этап {s.position + 1}: {s.title}"[:1024]) for s in chunk],
+        )
 
 
 async def mark_message(call: CallbackQuery, suffix: str) -> None:
@@ -359,28 +422,12 @@ async def mark_message(call: CallbackQuery, suffix: str) -> None:
         pass
 
 
-async def notify_review(bot: Bot, session, sessionmaker, result: S.ReviewResult, approved: bool) -> None:
-    sub = result.submission
-    task = await session.get(Task, sub.task_id)
-    if approved:
-        await send_safe(bot, sub.user_id, T.APPROVED.format(title=h(task.title), amount=S.fmt_money(sub.reward)), sessionmaker=sessionmaker)
-        for p in result.payouts:
-            if p.kind in ("ref_l1", "ref_l2"):
-                level = 1 if p.kind == "ref_l1" else 2
-                await send_safe(bot, p.user_id, T.REF_PAYOUT.format(amount=S.fmt_money(p.amount), level=level), sessionmaker=sessionmaker)
-    else:
-        text = T.REJECTED.format(
-            title=h(task.title),
-            reason=T.REJECT_REASON.format(reason=h(sub.reject_reason)) if sub.reject_reason else "",
-        )
-        for p in result.payouts:
-            text += T.REJECT_BONUS.format(amount=S.fmt_money(p.amount))
-        await send_safe(bot, sub.user_id, text, sessionmaker=sessionmaker)
-
-
 @router.callback_query(F.data.startswith("m:ok:"))
 async def cb_approve(call: CallbackQuery, bot: Bot, session, sessionmaker, user):
     sub_id = int(call.data.split(":")[2])
+    if not await can_review(session, user, sub_id):
+        await call.answer("Это отчёт по заданию другого менеджера", show_alert=True)
+        return
     result = await S.approve_submission(session, sub_id, user.id)
     if not result.ok:
         await call.answer("Этот отчёт уже обработан", show_alert=True)
@@ -389,9 +436,9 @@ async def cb_approve(call: CallbackQuery, bot: Bot, session, sessionmaker, user)
     await session.commit()
     await call.answer("✅ Принято")
     await mark_message(call, f"\n\n✅ Принят: {h(user.full_name)}")
-    await notify_review(bot, session, sessionmaker, result, approved=True)
+    await notify.review_result(bot, session, sessionmaker, result, approved=True)
     if call.message.chat.type == "private":
-        await send_next_review(call.message, session, sub_id)
+        await send_next_review(call.message, session, user, sub_id)
 
 
 @router.callback_query(F.data.startswith("m:no:"))
@@ -404,11 +451,13 @@ async def cb_reject(call: CallbackQuery):
 
 
 async def do_reject(call_or_msg, bot: Bot, session, sessionmaker, user, sub_id: int, reason: str) -> bool:
+    if not await can_review(session, user, sub_id):
+        return False
     result = await S.reject_submission(session, sub_id, user.id, reason)
     if not result.ok:
         return False
     await session.commit()
-    await notify_review(bot, session, sessionmaker, result, approved=False)
+    await notify.review_result(bot, session, sessionmaker, result, approved=False)
     return True
 
 
@@ -423,7 +472,7 @@ async def cb_reject_quick(call: CallbackQuery, bot: Bot, session, sessionmaker, 
     await call.answer("❌ Отклонено")
     await mark_message(call, f"\n\n❌ Отклонён: {h(user.full_name)}" + (f" · {h(reason)}" if reason else ""))
     if call.message.chat.type == "private":
-        await send_next_review(call.message, session, int(sid))
+        await send_next_review(call.message, session, user, int(sid))
 
 
 @router.callback_query(F.data.startswith("m:rc:"))
@@ -442,15 +491,15 @@ async def reject_reason(message: Message, bot: Bot, session, sessionmaker, user,
     ok = await do_reject(message, bot, session, sessionmaker, user, data["sub_id"], message.text.strip())
     await message.answer("❌ Отклонено, исполнитель уведомлён." if ok else "Этот отчёт уже обработан.")
     if message.chat.type == "private":
-        await send_next_review(message, session, data["sub_id"])
+        await send_next_review(message, session, user, data["sub_id"])
 
 
 # ------------------------------------------------------------------ последние отчёты
 
 
 @router.callback_query(F.data == "a:recent")
-async def cb_recent(call: CallbackQuery, session):
-    subs = await S.recent_reviewed(session, 10)
+async def cb_recent(call: CallbackQuery, session, user):
+    subs = await S.recent_reviewed(session, 10, owner_id=S.owner_scope(user, settings.admin_ids))
     lines = []
     for s in subs:
         task = await session.get(Task, s.task_id)

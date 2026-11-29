@@ -11,7 +11,9 @@ from .. import texts as T
 from ..db import Submission, Task
 from ..filters import free_text
 from ..states import UserForm
-from ..utils import h, notify_staff, user_label
+from .. import notify
+from ..config import settings
+from ..utils import h
 
 router = Router(name="tasks")
 router.message.filter(F.chat.type == "private")
@@ -32,9 +34,8 @@ async def tasks_entry(message: Message, session, user, state: FSMContext):
     sub = await S.current_submission(session, user.id)
     if sub:
         task = await session.get(Task, sub.task_id)
-        await message.answer(
-            f"{T.TASK_BUSY}\n\nСейчас в работе: <b>{h(task.title)}</b>", reply_markup=kb.in_progress(sub.id)
-        )
+        await message.answer(T.TASK_BUSY)
+        await show_step(message, session, sub, task)
         return
     await send_categories(message, session, user)
 
@@ -68,6 +69,10 @@ async def cb_category(call: CallbackQuery, session, user):
     )
 
 
+def stars(rating, count) -> str:
+    return f"★ {rating:.1f} ({count})" if rating else "новый, без оценок"
+
+
 @router.callback_query(F.data.startswith("task:"))
 async def cb_task(call: CallbackQuery, session, user):
     task = await session.get(Task, int(call.data.split(":")[1]))
@@ -75,6 +80,10 @@ async def cb_task(call: CallbackQuery, session, user):
         await call.answer(T.TASK_UNAVAILABLE, show_alert=True)
         return
     await S.log_event(session, user.id, "view_task", task.id)
+    steps = await S.get_steps(session, task)
+    owner = await S.owner_public(session, task, settings.admin_ids)
+    steps_text = "\n".join(f"{i + 1}. {h(st.title)} · {T.PROOF_NAMES[st.proof_type]}" for i, st in enumerate(steps))
+    rate = f" · принимает {owner['approve_rate']}%" if owner["approve_rate"] is not None else ""
     await call.answer()
     await call.message.edit_text(
         T.TASK_CARD.format(
@@ -82,7 +91,10 @@ async def cb_task(call: CallbackQuery, session, user):
             description=h(task.description),
             price=S.fmt_money(task.price),
             duration=task.duration_min,
-            proof=T.PROOF_NAMES[task.proof_type],
+            steps_count=len(steps),
+            steps=steps_text,
+            manager=h(owner["name"]),
+            rating=stars(owner["rating"], owner["rating_count"]) + rate,
         ),
         reply_markup=kb.task_card(task.id, S.cat_key(task.category)),
     )
@@ -97,6 +109,27 @@ async def cb_hide(call: CallbackQuery, session, user):
     await send_categories(call.message, session, user)
 
 
+async def step_message(session, sub: Submission, task: Task) -> tuple[str, object]:
+    steps = await S.get_steps(session, task)
+    idx = min(sub.step_index, len(steps) - 1)
+    st = steps[idx]
+    timeout = int(await S.get_num(session, "task_timeout_min")) or 60
+    left = max(1, timeout - int((S.utcnow() - sub.started_at).total_seconds() // 60))
+    text = T.STEP.format(
+        title=h(task.title), n=idx + 1, total=len(steps), step=h(st.title),
+        instruction=h(st.instruction) or "—", proof=T.PROOF_ASK[st.proof_type], left=left,
+    )
+    return text, kb.in_progress(sub.id, task.id, user_id=sub.user_id, confirm_only=st.proof_type == "none")
+
+
+async def show_step(message: Message, session, sub: Submission, task: Task, edit: bool = False) -> None:
+    text, markup = await step_message(session, sub, task)
+    if edit:
+        await message.edit_text(text, reply_markup=markup)
+    else:
+        await message.answer(text, reply_markup=markup)
+
+
 @router.callback_query(F.data.startswith("start:"))
 async def cb_start(call: CallbackQuery, session, user):
     sub, err = await S.start_task(session, user.id, int(call.data.split(":")[1]))
@@ -107,14 +140,8 @@ async def cb_start(call: CallbackQuery, session, user):
         await call.answer(T.TASK_UNAVAILABLE, show_alert=True)
         return
     task = await session.get(Task, sub.task_id)
-    timeout = int(await S.get_num(session, "task_timeout_min"))
     await call.answer()
-    # Ссылки (например на Telegraph) в инструкции Telegram сделает кликабельными сам
-    await call.message.edit_text(
-        T.TASK_STARTED.format(instruction=h(task.instruction), timeout=timeout, proof=T.PROOF_NAMES[task.proof_type]),
-        reply_markup=kb.in_progress(sub.id),
-        disable_web_page_preview=False,
-    )
+    await show_step(call.message, session, sub, task, edit=True)
 
 
 @router.callback_query(F.data.startswith("giveup:"))
@@ -128,26 +155,35 @@ async def cb_giveup(call: CallbackQuery, session, user, state: FSMContext):
     await send_categories(call.message, session, user)
 
 
-@router.callback_query(F.data.startswith("proof:"))
-async def cb_proof(call: CallbackQuery, session, user, state: FSMContext):
+@router.callback_query(F.data.startswith("proof:") | F.data.startswith("stepdone:"))
+async def cb_proof(call: CallbackQuery, bot: Bot, session, user, state: FSMContext):
     sub = await session.get(Submission, int(call.data.split(":")[1]))
     if not sub or sub.user_id != user.id or sub.status != "in_progress":
         await call.answer(T.NO_ACTIVE_TASK, show_alert=True)
         return
     task = await session.get(Task, sub.task_id)
+    await call.answer()
+    if call.data.startswith("stepdone:"):
+        # этап без отчёта: просто подтверждение
+        await call.message.edit_reply_markup(reply_markup=None)
+        await handle_proof(call.message, bot, session, user, state, sub, empty=True)
+        return
+    steps = await S.get_steps(session, task)
+    st = steps[min(sub.step_index, len(steps) - 1)]
     await state.set_state(UserForm.proof)
     await state.update_data(sub_id=sub.id)
-    await call.answer()
-    await call.message.answer(T.SEND_PROOF.format(proof=T.PROOF_NAMES[task.proof_type]), reply_markup=kb.cancel())
+    await call.message.answer(T.SEND_PROOF.format(proof=T.PROOF_NAMES[st.proof_type]), reply_markup=kb.cancel())
 
 
-async def handle_proof(message: Message, bot: Bot, session, user, state: FSMContext, sub: Submission) -> None:
+async def handle_proof(message: Message, bot: Bot, session, user, state: FSMContext, sub: Submission, empty: bool = False) -> None:
     task = await session.get(Task, sub.task_id)
-    file_id = message.photo[-1].file_id if message.photo else None
-    text = message.text or message.caption
-    err = await S.submit_proof(session, sub, task, file_id, text)
+    file_id = None if empty or not message.photo else message.photo[-1].file_id
+    text = None if empty else (message.text or message.caption)
+    err, finished = await S.submit_step(session, sub, task, file_id, text)
     if err == "wrong_type":
-        await message.answer(T.PROOF_WRONG.format(proof=T.PROOF_NAMES[task.proof_type]))
+        steps = await S.get_steps(session, task)
+        st = steps[min(sub.step_index, len(steps) - 1)]
+        await message.answer(T.PROOF_WRONG.format(proof=T.PROOF_NAMES[st.proof_type]))
         return
     if err and err.startswith("too_fast"):
         await message.answer(T.PROOF_TOO_FAST.format(sec=err.split(":")[1]))
@@ -158,21 +194,13 @@ async def handle_proof(message: Message, bot: Bot, session, user, state: FSMCont
         return
     await state.clear()
     await session.commit()
+    if not finished:
+        await message.answer(T.STEP_DONE)
+        await show_step(message, session, sub, task)
+        return
     days = int(await S.get_num(session, "review_days"))
     await message.answer(T.PROOF_OK.format(days=days, price=S.fmt_money(sub.reward)), reply_markup=kb.back_menu())
-    caption = (
-        f"📥 <b>Новый отчёт #{sub.id}</b>\nЗадание: {h(task.title)} · {S.fmt_money(sub.reward)}\n"
-        f"Исполнитель: {user_label(user)}"
-    )
-    if sub.proof_text:
-        caption += f"\n\n{h(sub.proof_text[:700])}"
-    await notify_staff(
-        bot,
-        session,
-        caption,
-        kb.ikb([kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")]),
-        photo=sub.proof_file_id,
-    )
+    await notify.new_report(bot, session, sub, task, user)
 
 
 @router.message(UserForm.proof, F.photo | free_text)
@@ -188,7 +216,7 @@ async def proof_in_state(message: Message, bot: Bot, session, user, state: FSMCo
 
 @router.message(F.photo)
 async def photo_without_button(message: Message, bot: Bot, session, user, state: FSMContext):
-    """Скриншот прислали без кнопки «Отправить отчёт»: если есть задание в работе, считаем отчётом."""
+    """Скриншот прислали без кнопки «Отправить отчёт»: если есть задание в работе, считаем отчётом этапа."""
     sub = await S.current_submission(session, user.id)
     if not sub:
         await message.answer(T.NO_ACTIVE_TASK)

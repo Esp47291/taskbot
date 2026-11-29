@@ -9,6 +9,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY bot ./bot
+COPY webapp ./webapp
 
 RUN useradd --create-home appuser
 USER appuser

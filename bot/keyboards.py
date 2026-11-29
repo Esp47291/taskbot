@@ -71,9 +71,11 @@ def task_card(task_id: int, cat: str) -> InlineKeyboardMarkup:
     )
 
 
-def in_progress(sub_id: int) -> InlineKeyboardMarkup:
+def in_progress(sub_id: int, task_id: int, user_id: int, confirm_only: bool = False) -> InlineKeyboardMarkup:
+    first = ib("✅ Готово, следующий этап", f"stepdone:{sub_id}") if confirm_only else ib("📤 Подтвердить этап", f"proof:{sub_id}")
     return ikb(
-        [ib("📤 Отправить отчёт", f"proof:{sub_id}")],
+        [first],
+        [ib("✉️ Написать менеджеру", f"msg:r:{task_id}:{user_id}")],
         [ib("❌ Отказаться", f"giveup:{sub_id}")],
     )
 

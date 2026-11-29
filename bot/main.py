@@ -6,13 +6,14 @@ import logging
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.types import BotCommand
+from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
 
 from .config import settings
 from .db import init_db, make_engine, make_sessionmaker
-from .handlers import admin, admin_tasks, common, tasks, user
+from .handlers import admin, admin_tasks, common, messages, tasks, user
 from .middlewares import DbSessionMiddleware, SubscriptionMiddleware, UserMiddleware
 from .scheduler import setup_scheduler
+from .webapp import start_webapp
 
 
 def build_dispatcher(sessionmaker) -> Dispatcher:
@@ -26,7 +27,7 @@ def build_dispatcher(sessionmaker) -> Dispatcher:
         r.callback_query.middleware(SubscriptionMiddleware())
 
     # Порядок важен: админские формы раньше, чем «ловушка» скриншотов в tasks
-    dp.include_routers(common.router, admin_tasks.router, admin.router, user.router, tasks.router)
+    dp.include_routers(common.router, messages.router, admin_tasks.router, admin.router, user.router, tasks.router)
     return dp
 
 
@@ -44,14 +45,20 @@ async def main() -> None:
             BotCommand(command="help", description="Помощь"),
         ]
     )
+    if settings.WEBAPP_URL:
+        await bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="Открыть", web_app=WebAppInfo(url=settings.WEBAPP_URL))
+        )
     dp = build_dispatcher(sessionmaker)
     sched = setup_scheduler(bot, sessionmaker)
     sched.start()
+    web_runner = await start_webapp(bot, sessionmaker)
     try:
         await bot.delete_webhook(drop_pending_updates=False)
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         sched.shutdown(wait=False)
+        await web_runner.cleanup()
         await bot.session.close()
         await engine.dispose()
 

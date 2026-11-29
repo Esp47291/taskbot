@@ -1,0 +1,694 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Taskbot</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#FBF7F1;--ink:#141414;--ink2:#3B2F25;--mute:#6B5B4D;--line:#F0E6D8;--line2:#EADFCF;--card:#fff;--green:#2F7A2A;--greenbg:#EAF4E2;--warn:#B42318;--accent:#F26B1D;--peach:#FDE6D3;--sky1:#FFF8EF;--sky2:#FDE9D6;--sky3:#F8D9C2;--h1:#C9DDB2;--h2:#93BC7C;--h3:#5E9A55}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:Onest,system-ui,-apple-system,sans-serif;font-size:15px;-webkit-font-smoothing:antialiased}
+button,input,textarea,select{font:inherit;color:inherit}
+a{color:inherit}
+#app{min-height:100vh;padding-bottom:110px}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.glow{font-family:'JetBrains Mono',monospace;font-size:9px;line-height:10px;letter-spacing:1.5px;white-space:pre;color:transparent;background-image:linear-gradient(100deg,rgba(255,255,255,.28) 20%,#fff 45%,#FFE7B8 50%,#fff 55%,rgba(255,255,255,.28) 80%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;animation:sweep 4.5s linear infinite;pointer-events:none;user-select:none}
+.glow.green{background-image:linear-gradient(100deg,rgba(147,188,124,.25) 20%,#C9DDB2 45%,#FFD39A 50%,#C9DDB2 55%,rgba(147,188,124,.25) 80%)}
+@keyframes sweep{from{background-position:120% 0}to{background-position:-120% 0}}
+@media (prefers-reduced-motion:reduce){.glow{animation:none}}
+.hero{position:relative;overflow:hidden;background:linear-gradient(180deg,var(--sky1) 0%,var(--sky2) 55%,var(--sky3) 100%)}
+.hero svg.hills{position:absolute;left:0;bottom:0;width:100%;height:auto}
+.hero .content{position:relative;z-index:2;padding:16px 18px 120px;display:flex;flex-direction:column;gap:16px}
+.hero .glow{z-index:1}.hero svg.hills{z-index:0}
+.sheet{position:relative;margin-top:-28px;background:var(--bg);border-radius:28px 28px 0 0;padding:22px 16px 0;display:flex;flex-direction:column;gap:14px}
+.row{display:flex;align-items:center;gap:8px}.between{justify-content:space-between}.wrap{flex-wrap:wrap}.col{display:flex;flex-direction:column;gap:6px}
+.brand{font-size:17px;font-weight:800;letter-spacing:-.4px}.brand b{color:var(--accent)}
+.avatar{text-decoration:none;flex-shrink:0;width:44px;height:44px;border-radius:22px;background:var(--ink);color:var(--sky1);display:flex;align-items:center;justify-content:center;font-weight:700;border:0}
+.big{font-size:52px;font-weight:800;letter-spacing:-2px;line-height:1}
+h1{margin:0;font-size:24px;font-weight:800;letter-spacing:-.6px}
+h2{margin:0;font-size:17px;font-weight:700}
+.muted{color:var(--mute)}.small{font-size:13px}.tiny{font-size:12px}
+.btn{height:48px;padding:0 20px;border-radius:24px;border:0;background:var(--ink);color:#fff;font-weight:700;font-size:15px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;text-decoration:none}
+.btn.wide{width:100%;height:56px;border-radius:28px;font-size:16px}
+.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line2)}
+.btn.soft{background:var(--greenbg);color:#1F5A1C}
+.btn.light{background:rgba(255,255,255,.75);color:var(--ink2);font-weight:500;border:1px solid rgba(255,255,255,.9)}
+.btn.link{background:none;color:var(--mute);font-weight:500;height:44px}
+.btn.danger{background:#FDE4E4;color:#9F1C1C}
+.btn:disabled{background:var(--line2);color:var(--mute);cursor:not-allowed}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:0 16px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chip{flex-shrink:0;height:40px;padding:0 16px;border-radius:20px;border:1px solid var(--line2);background:#fff;font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap}
+.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px}
+.dark{background:var(--ink);color:var(--sky1);border-radius:28px;padding:20px;position:relative;overflow:hidden}
+.task{display:flex;gap:12px;align-items:center;padding:14px;text-decoration:none;cursor:pointer;width:100%;text-align:left}
+.glyph{width:48px;height:48px;border-radius:16px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-family:'JetBrains Mono',monospace;font-size:13px;letter-spacing:1px}
+.price{height:32px;padding:0 12px;border-radius:16px;background:var(--greenbg);color:#1F5A1C;font-weight:700;display:inline-flex;align-items:center;white-space:nowrap}
+.price.dark{background:var(--ink);color:#fff;height:34px;padding:0 14px;border-radius:17px;font-size:16px}
+.t-title{font-weight:600;line-height:1.3}
+.stars{color:var(--accent);font-weight:700}
+.steps{display:flex;flex-direction:column;gap:14px}
+.step{display:flex;gap:12px;align-items:flex-start}
+.step .n{font-family:'JetBrains Mono',monospace;font-size:13px;color:#B4501F;padding-top:2px;flex-shrink:0}
+.tag{font-size:12px;font-weight:600;padding:4px 9px;border-radius:9px;background:#F5EEE4;color:var(--ink2);white-space:nowrap}
+.tag.ok{background:var(--greenbg);color:#1F5A1C}.tag.bad{background:#FDE4E4;color:#9F1C1C}.tag.wait{background:#FFF3D6;color:#7A4700}
+.pre{white-space:pre-wrap;line-height:1.5;word-break:break-word}
+.pre a{color:#B4501F}
+.progress{display:flex;gap:4px}.progress i{flex:1;height:5px;border-radius:3px;background:#3A332D}.progress i.done{background:var(--h2)}.progress i.cur{background:#FFD39A}
+.drop{width:100%;min-height:150px;border-radius:22px;border:1.5px dashed #D9C9B4;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;cursor:pointer;padding:12px;position:relative;overflow:hidden}
+.drop.has{border:1.5px solid var(--h2);background:var(--greenbg)}
+.drop img{max-width:100%;max-height:220px;border-radius:14px}
+textarea,input[type=text],input[type=number],select{width:100%;border:1px solid var(--line2);border-radius:16px;padding:12px 14px;background:#fff;font-size:15px;outline:none}
+textarea:focus,input:focus,select:focus{border-color:var(--ink)}
+label.f{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
+.amount{display:flex;align-items:center;gap:8px;border-radius:18px;padding:6px 16px;background:var(--bg);border:1.5px solid var(--line)}
+.amount input{border:0;background:transparent;font-size:30px;font-weight:800;letter-spacing:-.8px;padding:6px 0}
+.list>*{border-bottom:1px solid #F5EEE4;padding:12px 0}.list>*:last-child{border-bottom:0}
+.seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:#F1EBE2;border-radius:14px;padding:4px}
+.seg.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.seg button{height:40px;border:0;border-radius:10px;background:transparent;color:var(--mute);font-weight:500;cursor:pointer}
+.seg button.on{background:#fff;color:var(--ink);font-weight:700;box-shadow:0 1px 2px rgba(20,20,20,.08)}
+nav.tabbar{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);border-radius:30px;padding:6px;display:flex;gap:2px;z-index:20;box-shadow:0 8px 24px rgba(20,20,20,.18)}
+nav.tabbar a{min-width:48px;height:48px;border-radius:24px;color:var(--sky1);display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:700;text-decoration:none;position:relative;padding:0 12px}
+nav.tabbar a.on{background:var(--sky1);color:var(--ink);padding:0 16px}
+nav.tabbar a .lbl{display:none}nav.tabbar a.on .lbl{display:inline}
+.badge{position:absolute;top:6px;right:6px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:var(--ink);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
+.toast.show{transform:none;opacity:1}
+.skel{background:linear-gradient(90deg,#F1EBE2 25%,#F8F3EC 50%,#F1EBE2 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:22px}
+@keyframes sk{from{background-position:200% 0}to{background-position:-200% 0}}
+.bubble{max-width:82%;padding:10px 14px;border-radius:18px;line-height:1.4;white-space:pre-wrap;word-break:break-word}
+.bubble.me{align-self:flex-end;background:var(--ink);color:#fff;border-bottom-right-radius:6px}
+.bubble.them{align-self:flex-start;background:#fff;border:1px solid var(--line);border-bottom-left-radius:6px}
+.chatbar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;border-top:1px solid var(--line);z-index:30}
+.chatbar textarea{min-height:44px;max-height:120px;resize:none;border-radius:22px}
+.ratebtn{width:36px;height:36px;border-radius:18px;border:1px solid var(--line2);background:#fff;cursor:pointer;font-weight:700;color:var(--accent)}
+.photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.photos img{width:100%;border-radius:14px;background:#F1EBE2;min-height:120px;object-fit:cover;cursor:zoom-in}
+.stepedit{border:1px solid var(--line);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:8px;background:#FFFCF8}
+.icon-btn{width:36px;height:36px;border-radius:18px;border:1px solid var(--line2);background:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.kpi{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.kpi .card{padding:14px}.kpi b{display:block;font-size:22px;font-weight:800;letter-spacing:-.5px;margin-top:4px}
+.center{text-align:center;align-items:center}
+.empty{padding:28px 16px;text-align:center;color:var(--mute)}
+.lightbox{position:fixed;inset:0;background:rgba(20,20,20,.92);z-index:60;display:flex;align-items:center;justify-content:center;padding:16px}
+.lightbox img{max-width:100%;max-height:100%;border-radius:12px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<nav class="tabbar" id="tabbar" hidden></nav>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+'use strict';
+const tg = window.Telegram && window.Telegram.WebApp;
+const INIT = tg ? tg.initData : '';
+const $app = document.getElementById('app');
+const state = { me: null, tasks: null, cat: 'Все', photo: null, histKind: 'ops', staffTab: 'overview', reviewsKind: 'submitted', timers: [], blobs: [] };
+
+// ---------------------------------------------------------------- utils
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const linkify = (s) => esc(s).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" data-link="$1">$1</a>');
+const rub = (n) => (Number(n) || 0).toLocaleString('ru-RU', { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 }) + ' ₽';
+const plural = (n, a, b, c) => { n = Math.abs(n) % 100; const d = n % 10; return n > 10 && n < 20 ? c : d > 1 && d < 5 ? b : d === 1 ? a : c; };
+const when = (iso) => { if (!iso) return ''; const d = new Date(iso); const diff = (Date.now() - d) / 1000;
+  if (diff < 60) return 'только что'; if (diff < 3600) return Math.floor(diff / 60) + ' мин назад';
+  const t = d.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  if (new Date().toDateString() === d.toDateString()) return 'сегодня, ' + t;
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }) + ', ' + t; };
+const haptic = (t) => { try { tg && tg.HapticFeedback && (t === 'ok' ? tg.HapticFeedback.notificationOccurred('success') : t === 'err' ? tg.HapticFeedback.notificationOccurred('error') : tg.HapticFeedback.impactOccurred('light')); } catch (e) {} };
+let toastTimer;
+function toast(msg) { const el = document.getElementById('toast'); el.textContent = msg; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600); }
+const PROOF = { photo: 'скриншот', text: 'текст', any: 'скриншот или текст', none: 'без отчёта' };
+const STATUS = { in_progress: ['в работе', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['отменён', ''], expired: ['просрочен', ''] };
+const ERR = { busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
+  has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
+  too_big_file: 'Файл больше 10 МБ', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
+  bad_field: 'Проверь поля формы', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
+const GLYPHS = [['*#*', '#FDE6D3', '#B4501F'], ['>_', '#E7E2F8', '#5B47B8'], ['?:?', '#E3F0DA', '#3D7A36'], ['[#]', '#FBE9B7', '#8A5A00'], ['@=@', '#DDEBF7', '#1B5E9A']];
+const glyphFor = (cat) => { let h = 0; for (const ch of String(cat)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return GLYPHS[h % GLYPHS.length]; };
+const starsTxt = (o) => o && o.rating ? `★ ${o.rating.toFixed(1)} <span class="muted">(${o.rating_count})</span>` : '<span class="muted">новый</span>';
+
+async function api(path, opts = {}) {
+  const headers = { 'X-Init-Data': INIT };
+  let bodyData = opts.body;
+  if (bodyData && !(bodyData instanceof FormData)) { headers['Content-Type'] = 'application/json'; bodyData = JSON.stringify(bodyData); }
+  let res;
+  try { res = await fetch(path, { method: opts.method || (bodyData ? 'POST' : 'GET'), headers, body: bodyData }); }
+  catch (e) { toast('Нет связи. Проверь интернет или пользуйся кнопками бота'); throw e; }
+  if (opts.raw) return res;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (data.error === 'subscribe') { renderSubscribe(data.link); throw new Error('subscribe'); }
+    if (data.error === 'banned') { renderBlocked('Аккаунт заблокирован. Напиши в поддержку через бота.'); throw new Error('banned'); }
+    if (data.error === 'unauthorized') { renderBlocked('Открой приложение заново из чата с ботом.'); throw new Error('unauth'); }
+    const msg = data.error === 'too_fast' ? `Слишком быстро: подожди ещё ${data.sec} сек` : (ERR[data.error] || 'Что-то пошло не так');
+    haptic('err'); toast(msg); const err = new Error(data.error); err.data = data; throw err;
+  }
+  return data;
+}
+
+// ---------------------------------------------------------------- art
+const HILLS = (h = 120) => `<svg class="hills" viewBox="0 0 390 ${h}" preserveAspectRatio="none" aria-hidden="true">
+  <path d="M0 ${h * .45} C70 ${h * .1} 140 ${h * .18} 210 ${h * .36} C280 ${h * .55} 330 ${h * .18} 390 ${h * .06} L390 ${h} L0 ${h} Z" fill="var(--h1)"/>
+  <path d="M0 ${h * .7} C90 ${h * .45} 160 ${h * .6} 230 ${h * .72} C300 ${h * .84} 350 ${h * .58} 390 ${h * .5} L390 ${h} L0 ${h} Z" fill="var(--h2)"/>
+  <path d="M0 ${h * .92} C80 ${h * .74} 170 ${h * .84} 250 ${h * .93} C320 ${h} 360 ${h * .86} 390 ${h * .8} L390 ${h} L0 ${h} Z" fill="var(--h3)"/></svg>`;
+const ASCII_R = `                    .-=+*##@@@@@
+            ..--==++**##@@@@@@@@@@@@
+     ..--==++**###@@@@@@@@@@@@@@@@@@@
+ .-=+**##@@@@@@@@@@@@%%%%@@@@@@@@@@@@@
+=+*#@@@@@@@@%%%%##****##%%%%@@@@@@@@@@@`;
+const ASCII_L = `@@@@##**+=-.
+@@@@@@@@@##**++==--..
+@@@@@@@@@@@@@@@###***++=-.`;
+const ICON = {
+  tasks: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="4"/><path d="M8 9h8M8 13h5"/></svg>',
+  wallet: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h2M3 9.5h18"/></svg>',
+  friends: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.5-5 6.5-5s5.5 1.5 6.5 5M16 4.5a3.5 3.5 0 0 1 0 7M18 15c2 .6 3.2 2.2 3.8 5"/></svg>',
+  chat: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+  panel: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>',
+  arrow: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7M9 7h8v8"/></svg>',
+  photo: '<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#141414" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg>',
+  up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>',
+  down: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+  x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+
+// ---------------------------------------------------------------- shell
+function setNav(active) {
+  const nav = document.getElementById('tabbar');
+  if (!state.me || active === null) { nav.hidden = true; return; }
+  const items = [['#/', 'tasks', 'Задания', 'tasks'], ['#/wallet', 'wallet', 'Кошелёк', 'wallet'], ['#/friends', 'friends', 'Друзья', 'friends'], ['#/chats', 'chat', 'Чаты', 'chats']];
+  if (state.me.is_staff) items.push(['#/staff', 'panel', 'Панель', 'staff']);
+  nav.innerHTML = items.map(([href, ic, lbl, key]) => `<a href="${href}" class="${key === active ? 'on' : ''}" aria-label="${lbl}">${ICON[ic]}<span class="lbl">${lbl}</span>${key === 'chats' && state.me.unread ? `<span class="badge">${state.me.unread}</span>` : ''}</a>`).join('');
+  nav.hidden = false;
+}
+function backButton(show) {
+  if (!tg || !tg.BackButton) return;
+  show ? tg.BackButton.show() : tg.BackButton.hide();
+}
+function clearTimers() { state.timers.forEach(clearInterval); state.timers = []; state.blobs.forEach(URL.revokeObjectURL); state.blobs = []; }
+function render(html, nav, back = false) { $app.innerHTML = html; setNav(nav); backButton(back); window.scrollTo(0, 0); }
+const skeleton = () => `<div style="padding:18px 16px;display:flex;flex-direction:column;gap:12px"><div class="skel" style="height:180px"></div><div class="skel" style="height:80px"></div><div class="skel" style="height:80px"></div><div class="skel" style="height:80px"></div></div>`;
+
+function renderSubscribe(link) {
+  render(`<div class="hero" style="min-height:100vh"><div class="content" style="padding-top:60px;gap:18px">
+    <span class="brand">taskbot<b>.</b></span>
+    <h1 style="font-size:30px">Подпишись на канал,<br>чтобы получать задания</h1>
+    <p class="muted" style="margin:0;line-height:1.5">Там новости, новые задания и бонусы. После подписки вернись сюда и нажми «Я подписался».</p>
+    ${link ? `<button class="btn wide" data-action="open-tg" data-url="${esc(link)}">Перейти в канал</button>` : ''}
+    <button class="btn wide ghost" data-action="check-sub">Я подписался</button></div>${HILLS(160)}</div>`, null);
+}
+function renderBlocked(msg) { render(`<div class="empty" style="padding-top:120px"><h1>Ой</h1><p>${esc(msg)}</p></div>`, null); }
+
+async function loadMe() { state.me = await api('/api/me'); return state.me; }
+
+// ---------------------------------------------------------------- исполнитель: главная
+async function viewHome() {
+  render(skeleton(), 'tasks');
+  const me = await loadMe();
+  if (!me.subscribed) return renderSubscribe(me.channel_link);
+  const data = await api('/api/tasks');
+  state.tasks = data.categories;
+  const hour = new Date().getHours();
+  const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
+  const first = (me.user.name || '').split(' ')[0];
+  const cur = me.current;
+  render(`
+  <div class="hero">
+    <div class="glow" style="position:absolute;right:0;bottom:92px;text-align:right" aria-hidden="true">${ASCII_R}</div>
+    <div class="glow" style="position:absolute;left:0;bottom:44px;animation-delay:-2s" aria-hidden="true">${ASCII_L}</div>
+    <div class="content">
+      <div class="row between"><span class="brand">taskbot<b>.</b></span><a class="avatar" href="#/wallet" aria-label="Кошелёк">${esc((first || 'Я')[0])}</a></div>
+      <div class="col"><span style="color:#5A4A3C">${hello}${first ? ', ' + esc(first) : ''}</span>
+        <div class="row" style="align-items:baseline"><span class="big">${rub(me.balance).replace(' ₽', '')}</span><span style="font-size:24px;font-weight:700;color:#5A4A3C">₽ на балансе</span></div></div>
+      <div class="row wrap"><a class="btn" href="#/wallet">Вывести ${ICON.arrow}</a>
+        ${me.stats.pending ? `<span class="btn light">${me.stats.pending} на проверке · ${rub(me.stats.pending_sum)}</span>` : ''}</div>
+    </div>${HILLS(150)}
+  </div>
+  <div class="sheet">
+    ${cur ? `<a class="dark row between" href="#/work" style="text-decoration:none;padding:16px 18px;border-radius:22px">
+      <div class="col" style="gap:2px"><span class="small" style="color:#D9CBBB">Задание в работе · этап ${cur.step_index + 1} из ${cur.task.steps_count}</span><b>${esc(cur.task.title)}</b></div>
+      <span class="btn" style="background:var(--sky1);color:var(--ink);height:40px">Продолжить</span></a>` : ''}
+    <div class="row between"><h1>Задания</h1><span class="muted small" id="count"></span></div>
+    <div class="chips" id="chips"></div>
+    <div class="col" style="gap:10px" id="list"></div>
+  </div>`, 'tasks');
+  drawTaskList();
+}
+function drawTaskList() {
+  const cats = state.tasks || [];
+  const names = ['Все', ...cats.map((c) => c.name)];
+  if (!names.includes(state.cat)) state.cat = 'Все';
+  document.getElementById('chips').innerHTML = names.map((n) => `<button class="chip ${n === state.cat ? 'on' : ''}" data-action="cat" data-cat="${esc(n)}">${esc(n)}</button>`).join('');
+  const tasks = cats.filter((c) => state.cat === 'Все' || c.name === state.cat).flatMap((c) => c.tasks);
+  document.getElementById('count').textContent = tasks.length ? `${tasks.length} ${plural(tasks.length, 'доступно', 'доступно', 'доступно')}` : '';
+  document.getElementById('list').innerHTML = tasks.length ? tasks.map((t) => {
+    const [g, bg, fg] = glyphFor(t.category);
+    return `<a class="card task" href="#/task/${t.id}">
+      <div class="glyph" style="background:${bg};color:${fg}">${esc(g)}</div>
+      <div class="col" style="flex:1;min-width:0;gap:3px"><span class="t-title">${esc(t.title)}</span>
+        <span class="small muted">${esc(t.category)} · ${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')} · ~${t.duration} мин</span>
+        <span class="tiny muted">${esc(t.owner.name)} · <span class="stars">${starsTxt(t.owner)}</span></span></div>
+      <span class="price">+${rub(t.price)}</span></a>`;
+  }).join('') : `<div class="card empty">Сейчас заданий нет. Загляни позже: бот напомнит, когда появятся новые.</div>`;
+}
+
+// ---------------------------------------------------------------- задание
+async function viewTask(id) {
+  render(skeleton(), 'tasks', true);
+  const { task: t, timeout_min } = await api('/api/tasks/' + id);
+  const o = t.owner;
+  render(`
+  <div class="hero"><div class="glow" style="position:absolute;right:0;bottom:70px;text-align:right" aria-hidden="true">${ASCII_R.split('\n').slice(2).join('\n')}</div>
+    <div class="content" style="padding-bottom:100px">
+      <span class="small" style="font-weight:600;color:#5A4A3C">${esc(t.category)} · ~${t.duration} мин</span>
+      <h1 style="font-size:28px;line-height:1.12;max-width:320px">${esc(t.title)}</h1>
+      <div class="row"><span class="price dark">+${rub(t.price)}</span><span class="btn light" style="height:34px">${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')}</span></div>
+    </div>${HILLS(110)}</div>
+  <div class="sheet">
+    ${t.description ? `<p class="pre" style="margin:0;color:var(--ink2)">${linkify(t.description)}</p>` : ''}
+    <div class="card row between"><div class="col" style="gap:2px"><span class="small muted">Менеджер задания</span><b>${esc(o.name)}</b>
+      <span class="small"><span class="stars">${starsTxt(o)}</span>${o.approve_rate != null ? ` · принимает ${o.approve_rate}%` : ''}</span></div>
+      <a class="btn ghost" style="height:40px" href="#/chat/${t.id}/${state.me.user.id}">Написать</a></div>
+    <div class="card steps"><h2>Этапы</h2>
+      ${t.steps.map((s, i) => `<div class="step"><span class="n">${String(i + 1).padStart(2, '0')}</span><div class="col" style="gap:4px">
+        <b>${esc(s.title)}</b>${s.instruction ? `<span class="pre small" style="color:var(--ink2)">${linkify(s.instruction)}</span>` : ''}
+        <span class="tag" style="align-self:flex-start">Подтверждение: ${PROOF[s.proof]}</span></div></div>`).join('')}
+    </div>
+    <span class="small muted" style="padding:0 4px">После старта есть ${timeout_min} мин. Проверка до ${state.me.review_days} дн.</span>
+    <button class="btn wide" data-action="start" data-id="${t.id}">Начать задание</button>
+    <button class="btn link" data-action="hide" data-id="${t.id}">Больше не показывать</button>
+  </div>`, null, true);
+}
+
+// ---------------------------------------------------------------- выполнение
+async function viewWork() {
+  render(skeleton(), null, true);
+  const me = await loadMe();
+  const cur = me.current;
+  if (!cur) { location.hash = '#/'; return; }
+  const t = cur.task, idx = Math.min(cur.step_index, t.steps.length - 1), st = t.steps[idx];
+  state.photo = null;
+  const needPhoto = st.proof === 'photo' || st.proof === 'any', needText = st.proof === 'text' || st.proof === 'any';
+  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:14px">
+    <div class="dark col" style="gap:12px">
+      <div class="glow green" style="position:absolute;right:-4px;bottom:-12px;text-align:right;opacity:.75" aria-hidden="true">${ASCII_R.split('\n').slice(2).join('\n')}</div>
+      <div class="row between" style="position:relative"><span class="small" style="color:#D9CBBB">${esc(t.title)}</span><span class="price" style="background:#2A2520;color:#C9DDB2">+${rub(cur.reward)}</span></div>
+      <div class="row between" style="position:relative;align-items:flex-end"><div class="col" style="gap:0"><span class="small" style="color:#D9CBBB">Осталось</span>
+        <span class="mono" style="font-size:30px;font-weight:500" id="timer">--:--</span></div>
+        <span class="small" style="color:#D9CBBB">этап ${idx + 1} из ${t.steps.length}</span></div>
+      <div class="progress" style="position:relative">${t.steps.map((_, i) => `<i class="${i < idx ? 'done' : i === idx ? 'cur' : ''}"></i>`).join('')}</div>
+    </div>
+    <div class="card col" style="gap:10px"><span class="tag" style="align-self:flex-start">Этап ${idx + 1}</span><h2>${esc(st.title)}</h2>
+      ${st.instruction ? `<div class="pre" style="color:var(--ink2)">${linkify(st.instruction)}</div>` : ''}</div>
+    ${needPhoto ? `<label class="drop" id="drop">${ICON.photo}<b id="dropTitle">Прикрепить скриншот</b><span class="small muted" id="dropSub">${st.proof === 'any' ? 'или напиши ответ ниже' : 'PNG или JPG из галереи'}</span>
+      <input type="file" accept="image/*" id="file" hidden></label>` : ''}
+    ${needText ? `<label class="f">${st.proof === 'text' ? 'Ответ' : 'Комментарий'}<textarea id="text" rows="4" placeholder="Напиши здесь"></textarea></label>` : ''}
+    ${st.proof === 'none' ? `<div class="card small muted">На этом этапе отчёт не нужен. Выполни инструкцию и нажми «Готово».</div>` : ''}
+    <button class="btn wide" id="send" data-action="send-step">${idx === t.steps.length - 1 ? 'Отправить на проверку' : st.proof === 'none' ? 'Готово, дальше' : 'Подтвердить этап'}</button>
+    <div class="row" style="justify-content:center"><a class="btn link" href="#/chat/${t.id}/${me.user.id}">Написать менеджеру</a><button class="btn link" data-action="giveup">Отказаться</button></div>
+  </div>`, null, true);
+  let left = cur.seconds_left;
+  const tick = () => { const el = document.getElementById('timer'); if (!el) return; const m = Math.floor(left / 60), s = left % 60; el.textContent = `${m}:${String(s).padStart(2, '0')}`; left = Math.max(0, left - 1); };
+  tick(); state.timers.push(setInterval(tick, 1000));
+  const file = document.getElementById('file');
+  if (file) file.addEventListener('change', () => {
+    const f = file.files[0]; if (!f) return;
+    if (f.size > 10 * 1024 * 1024) { toast('Файл больше 10 МБ'); return; }
+    state.photo = f; const url = URL.createObjectURL(f); state.blobs.push(url);
+    const drop = document.getElementById('drop'); drop.classList.add('has');
+    drop.innerHTML = `<img src="${url}" alt="Скриншот этапа"><span class="small muted">${esc(f.name)} · нажми, чтобы заменить</span>`;
+    drop.appendChild(file);
+  });
+}
+async function sendStep(btn) {
+  const fd = new FormData();
+  if (state.photo) fd.append('file', state.photo, state.photo.name || 'photo.jpg');
+  const txt = document.getElementById('text'); if (txt && txt.value.trim()) fd.append('text', txt.value.trim());
+  btn.disabled = true; btn.textContent = 'Отправляю…';
+  try {
+    const r = await api('/api/current/step', { method: 'POST', body: fd });
+    haptic('ok');
+    if (r.finished) { state.done = r; location.hash = '#/done'; } else { toast('Этап засчитан'); viewWork(); }
+  } catch (e) { btn.disabled = false; btn.textContent = 'Попробовать ещё раз'; }
+}
+function viewDone() {
+  const r = state.done || { reward: 0, review_days: 3 };
+  render(`<div class="hero" style="min-height:100vh"><div class="content center" style="padding-top:90px;gap:16px">
+    <div class="glow" style="font-size:16px;line-height:17px;background-image:linear-gradient(100deg,#93BC7C 20%,#1F5A1C 45%,#F26B1D 50%,#1F5A1C 55%,#93BC7C 80%)" aria-hidden="true">      @@\n     @@\n@@  @@\n @@@@</div>
+    <h1 style="font-size:28px">Отчёт отправлен</h1>
+    <p style="margin:0;line-height:1.5;color:var(--ink2);max-width:300px">Проверим до ${r.review_days} дн. После проверки на баланс придут <b>${rub(r.reward)}</b>, а бот пришлёт уведомление.</p>
+    <a class="btn wide" href="#/">К заданиям</a></div>${HILLS(200)}</div>`, null);
+}
+
+// ---------------------------------------------------------------- кошелёк
+async function viewWallet() {
+  render(skeleton(), 'wallet');
+  const me = await loadMe();
+  const hist = await api('/api/history?kind=' + state.histKind);
+  const s = me.stats;
+  render(`<div style="padding:18px 16px;display:flex;flex-direction:column;gap:14px">
+    <div class="row between"><h1 style="font-size:26px">Кошелёк</h1><span class="small muted">ID ${me.user.id}</span></div>
+    <div class="dark col" style="gap:18px">
+      <div class="glow green" style="position:absolute;right:-6px;bottom:6px;text-align:right" aria-hidden="true">${ASCII_R}</div>
+      <div class="col" style="position:relative;gap:4px"><span class="small" style="color:#D9CBBB">Доступно к выводу</span>
+        <div class="row" style="align-items:baseline;gap:6px"><span style="font-size:48px;font-weight:800;letter-spacing:-1.8px;line-height:1">${rub(me.balance).replace(' ₽', '')}</span><span style="font-size:24px;font-weight:700;color:#D9CBBB">₽</span></div></div>
+      <div class="row wrap small" style="position:relative;gap:16px;color:#D9CBBB"><span>Заработано <b style="color:#FFF8EF">${rub(s.earned)}</b></span><span>С друзей <b style="color:#FFF8EF">${rub(s.earned_refs)}</b></span><span>Выведено <b style="color:#FFF8EF">${rub(s.withdrawn)}</b></span></div>
+    </div>
+    ${me.pending_withdrawal ? `<div class="card row between"><span>Заявка на вывод в обработке</span><b>${rub(me.pending_withdrawal)}</b></div>` : withdrawForm(me)}
+    <div class="card col" style="gap:10px;padding:12px 16px 4px">
+      <div class="seg"><button class="${state.histKind === 'ops' ? 'on' : ''}" data-action="hist" data-kind="ops">Операции</button><button class="${state.histKind === 'tasks' ? 'on' : ''}" data-action="hist" data-kind="tasks">Задания</button></div>
+      <div class="list">${hist.items.length ? hist.items.map(histRow).join('') : '<div class="empty">Пока пусто</div>'}</div>
+    </div>
+    ${me.support ? `<div class="small muted center" style="display:flex;flex-direction:column">Вопрос по выплатам: ${esc(me.support)}</div>` : ''}
+  </div>`, 'wallet');
+}
+function withdrawForm(me) {
+  if (!me.details) return `<div class="card col" style="gap:10px"><h2>Реквизиты для выплат</h2><span class="small muted">Например: СБП, Т-Банк, +7 900 000-00-00</span>
+    <input type="text" id="details" placeholder="Куда переводить" maxlength="256"><button class="btn" data-action="save-details">Сохранить</button></div>`;
+  return `<div class="card col" style="gap:12px"><label class="f" for="amount">Сумма вывода</label>
+    <div class="amount"><input id="amount" inputmode="decimal" placeholder="0" data-min="${me.min_withdraw}" data-max="${me.balance}"><span style="font-size:24px;font-weight:700;color:#A89785">₽</span></div>
+    <div class="row">${[me.min_withdraw, me.min_withdraw * 2].filter((v) => v <= me.balance).map((v) => `<button class="chip" style="flex:1" data-action="amount" data-v="${v}">${rub(v)}</button>`).join('')}<button class="chip" style="flex:1" data-action="amount" data-v="${me.balance}">Всё</button></div>
+    <span class="small muted" id="amountHint">Минимум ${rub(me.min_withdraw)} · обычно 1–3 дня</span>
+    <div class="row between" style="border-top:1px solid var(--line);padding-top:10px"><span class="small muted" style="flex:1">${esc(me.details)}</span><button class="btn link" style="color:#B4501F;height:40px" data-action="edit-details">Изменить</button></div>
+    <button class="btn wide" id="wbtn" data-action="withdraw" disabled>Вывести</button></div>`;
+}
+function histRow(i) {
+  if (state.histKind === 'ops') {
+    const plus = i.amount > 0;
+    return `<div class="row between"><div class="col" style="gap:2px;min-width:0"><span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(i.title)}</span><span class="tiny muted">${when(i.date)}</span></div>
+      <b style="color:${plus ? 'var(--green)' : 'var(--ink)'};white-space:nowrap">${plus ? '+' : ''}${rub(i.amount)}</b></div>`;
+  }
+  const [lbl, cls] = STATUS[i.status] || [i.status, ''];
+  return `<div class="col" style="gap:6px"><div class="row between"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.title)}</span><span class="tag ${cls}">${lbl}</span></div>
+    <div class="row between tiny muted"><span>${when(i.date)} · ${rub(i.reward)}</span><a href="#/chat/${i.task_id}/${state.me.user.id}" style="color:#B4501F">Написать менеджеру</a></div>
+    ${i.reason ? `<span class="tiny" style="color:var(--warn)">Причина: ${esc(i.reason)}</span>` : ''}
+    ${i.can_rate ? `<div class="row"><span class="tiny muted">Оцени менеджера:</span>${[1, 2, 3, 4, 5].map((n) => `<button class="ratebtn" data-action="rate" data-sub="${i.id}" data-stars="${n}" aria-label="${n} из 5">${n}★</button>`).join('')}</div>` : i.rating ? `<span class="tiny muted">Твоя оценка: <span class="stars">${'★'.repeat(i.rating)}</span></span>` : ''}</div>`;
+}
+
+// ---------------------------------------------------------------- друзья
+async function viewFriends() {
+  render(skeleton(), 'friends');
+  const me = await loadMe();
+  const { friends } = await api('/api/friends');
+  const income = me.stats.earned_refs;
+  render(`<div style="padding:18px 16px;display:flex;flex-direction:column;gap:14px">
+    <div class="hero" style="border-radius:28px;padding:20px 20px 96px"><div class="glow" style="position:absolute;right:0;bottom:30px;text-align:right" aria-hidden="true">${ASCII_R.split('\n').slice(2).join('\n')}</div>
+      <h1 style="position:relative;font-size:28px;line-height:1.1">Зови друзей,<br>получай процент</h1>
+      <p style="position:relative;margin:8px 0 0;line-height:1.45;color:var(--ink2);max-width:270px">Начисляем сверху с их заданий. У друзей ничего не вычитается.</p>${HILLS(110)}</div>
+    <div class="kpi"><div class="dark" style="border-radius:22px;padding:16px"><span style="font-size:34px;font-weight:800">${me.ref.l1}%</span><div class="small" style="color:#D9CBBB">с друга по твоей ссылке</div></div>
+      <div class="card"><span style="font-size:34px;font-weight:800">${me.ref.l2}%</span><div class="small muted">с друзей твоих друзей</div></div></div>
+    <div class="card col" style="gap:12px"><b>Твоя ссылка</b><div class="mono small" style="background:var(--bg);border-radius:14px;padding:12px 14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(me.ref.link)}</div>
+      <div class="kpi" style="gap:8px"><button class="btn" data-action="copy" data-text="${esc(me.ref.link)}">Скопировать</button><button class="btn ghost" data-action="share" data-text="${esc(me.ref.link)}">Поделиться</button></div></div>
+    <div class="card col" style="padding:6px 16px"><div class="row between" style="padding:12px 0 4px"><b>Приглашённые · ${me.stats.ref_l1 + me.stats.ref_l2}</b><b style="color:var(--green)">+${rub(income)}</b></div>
+      <div class="list">${friends.length ? friends.map((f) => `<div class="row"><div class="avatar" style="width:40px;height:40px;background:${glyphFor(f.name)[1]};color:var(--ink)">${esc((f.name || '?')[0])}</div>
+        <div class="col" style="flex:1;gap:2px"><span>${esc(f.name)}</span><span class="tiny muted">${f.level} уровень${f.via ? ' · от ' + esc(f.via) : ''} · ${f.tasks} ${plural(f.tasks, 'задание', 'задания', 'заданий')}</span></div>
+        <b style="color:var(--green)">+${rub(f.earned)}</b></div>`).join('') : '<div class="empty">Пока никого. Поделись ссылкой с друзьями.</div>'}</div></div>
+  </div>`, 'friends');
+}
+
+// ---------------------------------------------------------------- переписка
+async function viewChats() {
+  render(skeleton(), 'chats');
+  await loadMe();
+  const mine = await api('/api/threads');
+  const staff = state.me.is_staff ? await api('/api/threads?as=staff') : { threads: [] };
+  const item = (t, staffSide) => `<a class="row" href="#/chat/${t.task_id}/${t.worker_id}" style="text-decoration:none">
+    <div class="avatar" style="width:44px;height:44px;background:${glyphFor(t.task_title)[1]};color:var(--ink)">${esc((staffSide ? t.worker_name : t.task_title)[0] || '?')}</div>
+    <div class="col" style="flex:1;min-width:0;gap:2px"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(staffSide ? t.worker_name : t.task_title)}</b>
+      <span class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${staffSide ? esc(t.task_title) + ' · ' : ''}${esc(t.last_text)}</span></div>
+    <div class="col" style="align-items:flex-end;gap:4px"><span class="tiny muted">${when(t.last_at)}</span>${t.unread ? `<span class="badge" style="position:static">${t.unread}</span>` : ''}</div></a>`;
+  render(`<div style="padding:18px 16px;display:flex;flex-direction:column;gap:14px"><h1 style="font-size:26px">Чаты</h1>
+    ${state.me.is_staff ? `<div class="card col" style="padding:6px 16px"><b style="padding:12px 0 4px">С исполнителями</b><div class="list">${staff.threads.length ? staff.threads.map((t) => item(t, true)).join('') : '<div class="empty">Сообщений от исполнителей нет</div>'}</div></div>` : ''}
+    <div class="card col" style="padding:6px 16px"><b style="padding:12px 0 4px">С менеджерами</b><div class="list">${mine.threads.length ? mine.threads.map((t) => item(t, false)).join('') : '<div class="empty">Есть вопрос по заданию? Открой задание и нажми «Написать».</div>'}</div></div>
+  </div>`, 'chats');
+}
+async function viewChat(taskId, workerId) {
+  render(skeleton(), null, true);
+  const draw = async (first) => {
+    const d = await api(`/api/thread/${taskId}/${workerId}`);
+    const box = document.getElementById('msgs');
+    if (first) {
+      render(`<div style="padding:16px 16px 90px;display:flex;flex-direction:column;gap:12px">
+        <div class="card col" style="gap:2px"><span class="small muted">${d.side === 'worker' ? 'Менеджер' : 'Исполнитель'}</span><b>${esc(d.peer)}</b><span class="small muted">по заданию «${esc(d.task.title)}»</span></div>
+        <div class="col" id="msgs" style="gap:8px"></div></div>
+        <div class="chatbar"><textarea id="msg" rows="1" placeholder="Сообщение" aria-label="Сообщение"></textarea><button class="btn" data-action="send-msg" data-t="${taskId}" data-w="${workerId}" aria-label="Отправить">${ICON.arrow}</button></div>`, null, true);
+    }
+    const el = document.getElementById('msgs'); if (!el) return;
+    const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
+    el.innerHTML = d.messages.length ? d.messages.map((m) => `<div class="bubble ${m.mine ? 'me' : 'them'}">${linkify(m.text)}<div class="tiny" style="opacity:.6;margin-top:4px">${when(m.date)}</div></div>`).join('')
+      : `<div class="empty">Напиши первым: вопрос увидит ${d.side === 'worker' ? 'менеджер' : 'исполнитель'}, а бот продублирует его в Telegram.</div>`;
+    if (first || atBottom) window.scrollTo(0, document.body.scrollHeight);
+    void box;
+  };
+  await draw(true);
+  state.timers.push(setInterval(() => draw(false).catch(() => {}), 5000));
+}
+
+// ---------------------------------------------------------------- панель менеджера / админа
+async function viewStaff() {
+  render(skeleton(), 'staff');
+  const me = await loadMe();
+  if (!me.is_staff) { location.hash = '#/'; return; }
+  const tabs = [['overview', 'Обзор'], ['tasks', 'Задания'], ['reviews', 'Проверка']];
+  if (me.is_admin) tabs.push(['managers', 'Менеджеры']);
+  const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="tag">${me.is_admin ? 'админ' : 'менеджер'}</span></div>
+    <div class="chips">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
+  let body = '';
+  if (state.staffTab === 'overview') body = await staffOverview(me);
+  if (state.staffTab === 'tasks') body = await staffTasks(me);
+  if (state.staffTab === 'reviews') body = await staffReviews();
+  if (state.staffTab === 'managers') body = await staffManagers();
+  render(head + `<div style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
+  document.querySelectorAll('img[data-photo]').forEach(loadPhoto);
+}
+async function staffOverview(me) {
+  const s = await api('/api/staff/summary'); const m = s.me;
+  return `<div class="kpi">
+    <a class="dark" style="border-radius:22px;padding:16px;text-decoration:none" href="#/staff" data-action="stab" data-tab="reviews"><span class="small" style="color:#D9CBBB">Ждут проверки</span><b style="font-size:30px;display:block">${s.pending_reviews}</b></a>
+    <div class="card"><span class="small muted">Активных заданий</span><b>${s.active_tasks}</b></div>
+    <a class="card" href="#/chats" style="text-decoration:none"><span class="small muted">Непрочитанных</span><b>${s.unread}</b></a>
+    ${me.is_admin ? `<div class="card"><span class="small muted">Заявок на вывод</span><b>${s.pending_withdrawals}</b></div>` : `<div class="card"><span class="small muted">Мой рейтинг</span><b class="stars">${m.rating ? '★ ' + m.rating.toFixed(1) : '—'}</b></div>`}
+  </div>
+  <div class="card col" style="gap:8px"><h2>${me.is_admin ? 'Мои задания (как автора)' : 'Мои показатели'}</h2>
+    <div class="row between small"><span class="muted">Принято / отклонено</span><b>${m.approved} / ${m.rejected}</b></div>
+    <div class="row between small"><span class="muted">Доля принятых</span><b>${m.approve_rate != null ? m.approve_rate + '%' : '—'}</b></div>
+    <div class="row between small"><span class="muted">Оценки исполнителей</span><b>${m.rating ? '★ ' + m.rating.toFixed(2) + ' (' + m.rating_count + ')' : 'пока нет'}</b></div>
+    <div class="row between small"><span class="muted">Среднее время проверки</span><b>${m.avg_review_hours != null ? m.avg_review_hours + ' ч' : '—'}</b></div>
+    <div class="row between small"><span class="muted">Выплачено по заданиям</span><b>${rub(m.paid)}</b></div></div>
+  <a class="btn wide" href="#/staff/task/new">Создать задание</a>
+  ${me.is_admin ? '<span class="small muted center" style="display:block">Пользователи, выводы, рассылки и настройки: команда /admin в боте.</span>' : ''}`;
+}
+async function staffTasks(me) {
+  const { tasks } = await api('/api/staff/tasks');
+  const ic = { active: ['опубликовано', 'ok'], draft: ['черновик', 'wait'], archived: ['архив', ''] };
+  return `<a class="btn wide" href="#/staff/task/new">Создать задание</a>` + (tasks.length ? tasks.map((t) => `<a class="card col" style="gap:8px;text-decoration:none" href="#/staff/task/${t.id}">
+    <div class="row between"><b style="min-width:0">${esc(t.title)}</b><span class="tag ${ic[t.status][1]}">${ic[t.status][0]}</span></div>
+    <span class="small muted">${esc(t.category)} · ${rub(t.price)} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
+    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Ждут ${t.stats.pending}</span><span>Принято ${t.stats.approved}</span><span>Выполнение ${t.stats.completion}%</span></div></a>`).join('')
+    : '<div class="card empty">Заданий пока нет</div>');
+}
+async function staffReviews() {
+  const { reviews } = await api('/api/staff/reviews?status=' + state.reviewsKind);
+  const seg = `<div class="seg"><button class="${state.reviewsKind === 'submitted' ? 'on' : ''}" data-action="rkind" data-k="submitted">Ждут проверки</button><button class="${state.reviewsKind !== 'submitted' ? 'on' : ''}" data-action="rkind" data-k="done">Проверенные</button></div>`;
+  if (!reviews.length) return seg + `<div class="card empty">${state.reviewsKind === 'submitted' ? 'Все отчёты проверены' : 'Пока пусто'}</div>`;
+  return seg + reviews.map((r) => {
+    const [lbl, cls] = STATUS[r.status] || [r.status, ''];
+    const photos = r.steps.filter((s) => s.has_photo);
+    return `<div class="card col" style="gap:10px">
+      <div class="row between"><b>${esc(r.task.title)}</b><span class="price">${rub(r.reward)}</span></div>
+      <span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · принято ${r.worker.approved}, отклонено ${r.worker.rejected} · ${when(r.submitted_at)}</span>
+      ${r.steps.map((s) => `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:8px"><span class="small"><span class="mono" style="color:#B4501F">${String(s.position + 1).padStart(2, '0')}</span> <b>${esc(s.title)}</b></span>
+        ${s.has_photo ? `<img data-photo="${s.id}" alt="Скриншот этапа ${s.position + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:140px;background:#F1EBE2;object-fit:cover">` : ''}
+        ${s.text ? `<div class="pre small" style="background:var(--bg);border-radius:12px;padding:10px">${linkify(s.text)}</div>` : ''}
+        ${!s.has_photo && !s.text ? '<span class="tiny muted">без отчёта</span>' : ''}</div>`).join('')}
+      ${r.status === 'submitted' ? `<div class="kpi"><button class="btn soft" data-action="approve" data-id="${r.id}">Принять</button><button class="btn danger" data-action="reject" data-id="${r.id}">Отклонить</button></div>`
+        : `<div class="row between small"><span class="tag ${cls}">${lbl}</span>${r.rating ? `<span class="stars">${'★'.repeat(r.rating)}</span>` : ''}</div>${r.reason ? `<span class="small" style="color:var(--warn)">${esc(r.reason)}</span>` : ''}`}
+      <a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}">Написать исполнителю</a></div>`;
+  }).join('');
+}
+async function staffManagers() {
+  const { managers } = await api('/api/staff/managers');
+  return `<div class="card col" style="gap:10px"><h2>Назначить менеджера</h2><span class="small muted">ID или @username. Человек должен хотя бы раз открыть бота.</span>
+      <div class="row"><input type="text" id="roleUser" placeholder="@username или 123456"><button class="btn" data-action="set-role" data-role="manager">Назначить</button></div></div>` +
+    (managers.length ? managers.map((m) => `<div class="card col" style="gap:8px">
+      <div class="row between"><div class="col" style="gap:2px"><b>${esc(m.name || 'Без имени')}</b><span class="tiny muted">${m.username ? '@' + esc(m.username) + ' · ' : ''}${m.role === 'manager' ? 'менеджер' : m.role === 'admin' ? 'админ' : 'бывший менеджер'}</span></div>
+        <span class="stars">${m.rating ? '★ ' + m.rating.toFixed(2) + ` <span class="muted">(${m.rating_count})</span>` : '<span class="muted">нет оценок</span>'}</span></div>
+      <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        <div class="col" style="gap:0"><span class="tiny muted">Заданий</span><b>${m.tasks_active}/${m.tasks_total}</b></div>
+        <div class="col" style="gap:0"><span class="tiny muted">Ждут</span><b>${m.pending}</b></div>
+        <div class="col" style="gap:0"><span class="tiny muted">Принимает</span><b>${m.approve_rate != null ? m.approve_rate + '%' : '—'}</b></div>
+        <div class="col" style="gap:0"><span class="tiny muted">Принято</span><b>${m.approved}</b></div>
+        <div class="col" style="gap:0"><span class="tiny muted">Проверка</span><b>${m.avg_review_hours != null ? m.avg_review_hours + ' ч' : '—'}</b></div>
+        <div class="col" style="gap:0"><span class="tiny muted">Выплачено</span><b>${rub(m.paid)}</b></div></div>
+      ${m.role === 'manager' ? `<button class="btn link" data-action="set-role" data-role="user" data-user="${m.id}">Снять роль менеджера</button>` : ''}</div>`).join('') : '<div class="card empty">Менеджеров пока нет</div>');
+}
+async function loadPhoto(img) {
+  try { const res = await api('/api/staff/photo/' + img.dataset.photo, { raw: true }); if (!res.ok) return; const url = URL.createObjectURL(await res.blob()); state.blobs.push(url); img.src = url; } catch (e) {}
+}
+
+// ---------------------------------------------------------------- редактор задания
+async function viewTaskEditor(id) {
+  render(skeleton(), null, true);
+  const list = await api('/api/staff/tasks');
+  const t = id === 'new' ? { title: '', category: '', description: '', price: '', duration_min: 10, daily_limit: 0, total_limit: 0, repeat_hours: 0, min_seconds: 60, status: 'draft',
+    steps: [{ title: 'Выполнить задание', instruction: '', proof: 'photo' }] } : (await api('/api/staff/tasks/' + id)).task;
+  state.edit = { id, steps: t.steps.map((s) => ({ ...s })) };
+  const num = (k, label, hint) => `<label class="f">${label}<input type="number" inputmode="numeric" id="f_${k}" value="${esc(t[k])}" min="0"><span class="tiny muted" style="font-weight:400">${hint}</span></label>`;
+  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px">
+    <h1>${id === 'new' ? 'Новое задание' : 'Редактирование'}</h1>
+    ${t.stats ? `<div class="card row wrap small" style="gap:14px"><span>Взяли <b>${t.stats.taken}</b></span><span>Ждут <b>${t.stats.pending}</b></span><span>Принято <b>${t.stats.approved}</b></span><span>Выполнение <b>${t.stats.completion}%</b></span></div>` : ''}
+    <div class="card col" style="gap:12px">
+      <label class="f">Название<input type="text" id="f_title" maxlength="128" value="${esc(t.title)}" placeholder="Например: оценить логотип кофейни"></label>
+      <label class="f">Категория<input type="text" id="f_category" maxlength="64" list="cats" value="${esc(t.category)}" placeholder="Дизайн, UX-тест, опрос…"><datalist id="cats">${list.categories.map((c) => `<option value="${esc(c)}">`).join('')}</datalist></label>
+      <label class="f">Описание для карточки<textarea id="f_description" rows="3" maxlength="1500" placeholder="Что за задание и зачем оно заказчику">${esc(t.description)}</textarea></label>
+      <div class="kpi"><label class="f">Оплата, ₽<input type="number" inputmode="decimal" id="f_price" value="${esc(t.price)}" min="1" step="0.01"></label>${num('duration_min', 'Минут на работу', 'показывается в карточке')}</div>
+    </div>
+    <div class="row between"><h2>Этапы</h2><span class="small muted">${state.edit.steps.length}</span></div>
+    <div class="col" id="steps" style="gap:10px"></div>
+    <button class="btn ghost" data-action="add-step">+ Добавить этап</button>
+    <div class="card col" style="gap:12px"><h2>Лимиты</h2>
+      <div class="kpi">${num('daily_limit', 'В день всего', '0 = без лимита')}${num('total_limit', 'Всего', '0 = без лимита')}${num('repeat_hours', 'Повтор, ч', '0 = один раз на человека')}${num('min_seconds', 'Мин. время, сек', 'раньше отчёт не примем')}</div></div>
+    <div class="card col" style="gap:8px"><h2>Статус</h2><div class="seg three">${[['draft', 'Черновик'], ['active', 'Опубликовано'], ['archived', 'Архив']].map(([k, l]) => `<button class="${t.status === k ? 'on' : ''}" data-action="status" data-s="${k}">${l}</button>`).join('')}</div></div>
+    <button class="btn wide" data-action="save-task">${id === 'new' ? 'Создать' : 'Сохранить'}</button>
+  </div>`, null, true);
+  state.edit.status = t.status;
+  drawSteps();
+}
+function drawSteps() {
+  const s = state.edit.steps;
+  document.getElementById('steps').innerHTML = s.map((st, i) => `<div class="stepedit">
+    <div class="row between"><span class="mono small" style="color:#B4501F">Этап ${String(i + 1).padStart(2, '0')}</span>
+      <div class="row" style="gap:4px"><button class="icon-btn" data-action="step-up" data-i="${i}" aria-label="Выше" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button><button class="icon-btn" data-action="step-down" data-i="${i}" aria-label="Ниже" ${i === s.length - 1 ? 'disabled' : ''}>${ICON.down}</button><button class="icon-btn" data-action="step-del" data-i="${i}" aria-label="Удалить" ${s.length === 1 ? 'disabled' : ''}>${ICON.x}</button></div></div>
+    <input type="text" data-step="${i}" data-k="title" value="${esc(st.title)}" maxlength="128" placeholder="Название этапа" aria-label="Название этапа ${i + 1}">
+    <textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Что сделать на этом этапе. Ссылки станут кликабельными." aria-label="Инструкция этапа ${i + 1}">${esc(st.instruction)}</textarea>
+    <select data-step="${i}" data-k="proof" aria-label="Подтверждение этапа ${i + 1}">${Object.entries(PROOF).map(([k, l]) => `<option value="${k}" ${st.proof === k ? 'selected' : ''}>Подтверждение: ${l}</option>`).join('')}</select></div>`).join('');
+}
+function syncSteps() { document.querySelectorAll('[data-step]').forEach((el) => { state.edit.steps[+el.dataset.step][el.dataset.k] = el.value; }); }
+async function saveTask(btn) {
+  syncSteps();
+  const v = (k) => document.getElementById('f_' + k).value;
+  const payload = { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
+    daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
+    status: state.edit.status, steps: state.edit.steps };
+  if (!payload.title.trim() || !payload.category.trim() || !(+payload.price > 0)) { toast('Заполни название, категорию и оплату'); return; }
+  if (payload.steps.some((s) => !String(s.title).trim())) { toast('У каждого этапа нужно название'); return; }
+  btn.disabled = true;
+  try {
+    const id = state.edit.id;
+    await api(id === 'new' ? '/api/staff/tasks' : '/api/staff/tasks/' + id, { method: 'POST', body: payload });
+    haptic('ok'); toast('Сохранено'); state.staffTab = 'tasks'; location.hash = '#/staff';
+  } catch (e) { btn.disabled = false; }
+}
+
+// ---------------------------------------------------------------- события
+document.addEventListener('click', async (e) => {
+  const a = e.target.closest('[data-link]');
+  if (a) { e.preventDefault(); tg && tg.openLink ? tg.openLink(a.dataset.link) : window.open(a.dataset.link, '_blank'); return; }
+  const el = e.target.closest('[data-action]'); if (!el) return;
+  const act = el.dataset.action;
+  if (el.tagName === 'A' && act !== 'stab') return;
+  e.preventDefault();
+  try {
+    if (act === 'cat') { state.cat = el.dataset.cat; haptic(); drawTaskList(); }
+    else if (act === 'start') { el.disabled = true; try { await api(`/api/tasks/${el.dataset.id}/start`, { method: 'POST' }); haptic('ok'); location.hash = '#/work'; } catch (err) { el.disabled = false; if (err.message === 'busy') location.hash = '#/work'; } }
+    else if (act === 'hide') { await api(`/api/tasks/${el.dataset.id}/hide`, { method: 'POST' }); toast('Задание скрыто'); location.hash = '#/'; }
+    else if (act === 'send-step') await sendStep(el);
+    else if (act === 'giveup') { const ok = await confirmTg('Отказаться от задания? Прогресс по этапам пропадёт.'); if (ok) { await api('/api/current/cancel', { method: 'POST' }); location.hash = '#/'; } }
+    else if (act === 'hist') { state.histKind = el.dataset.kind; viewWallet(); }
+    else if (act === 'amount') { const i = document.getElementById('amount'); i.value = el.dataset.v; i.dispatchEvent(new Event('input')); }
+    else if (act === 'withdraw') { const i = document.getElementById('amount'); el.disabled = true; try { const r = await api('/api/withdraw', { body: { amount: i.value } }); haptic('ok'); toast(`Заявка на ${rub(r.amount)} создана`); viewWallet(); } catch (err) { el.disabled = false; } }
+    else if (act === 'save-details') { const v = document.getElementById('details').value; if (v.trim().length < 5) { toast('Напиши реквизиты подробнее'); return; } await api('/api/details', { body: { details: v } }); toast('Реквизиты сохранены'); viewWallet(); }
+    else if (act === 'edit-details') { state.me.details = ''; el.closest('.card').outerHTML = withdrawForm(state.me); }
+    else if (act === 'rate') { await api('/api/rate', { body: { sub_id: +el.dataset.sub, stars: +el.dataset.stars } }); haptic('ok'); toast('Спасибо за оценку'); viewWallet(); }
+    else if (act === 'copy') { await navigator.clipboard.writeText(el.dataset.text).catch(() => {}); el.textContent = 'Скопировано'; haptic('ok'); }
+    else if (act === 'share') { const url = 'https://t.me/share/url?url=' + encodeURIComponent(el.dataset.text) + '&text=' + encodeURIComponent('Задания за деньги: оценки, тесты, опросы. Заходи по моей ссылке'); tg && tg.openTelegramLink ? tg.openTelegramLink(url) : window.open(url); }
+    else if (act === 'send-msg') { const ta = document.getElementById('msg'); const text = ta.value.trim(); if (!text) return; el.disabled = true; try { await api(`/api/thread/${el.dataset.t}/${el.dataset.w}`, { body: { text } }); ta.value = ''; haptic(); clearTimers(); viewChat(el.dataset.t, el.dataset.w); } finally { el.disabled = false; } }
+    else if (act === 'open-tg') { tg && tg.openTelegramLink ? tg.openTelegramLink(el.dataset.url) : window.open(el.dataset.url); }
+    else if (act === 'check-sub') { const r = await api('/api/check-sub', { method: 'POST' }); if (r.subscribed) { haptic('ok'); viewHome(); } else toast('Подписка пока не видна'); }
+    else if (act === 'stab') { state.staffTab = el.dataset.tab; clearTimers(); viewStaff(); }
+    else if (act === 'rkind') { state.reviewsKind = el.dataset.k; clearTimers(); viewStaff(); }
+    else if (act === 'approve') { el.disabled = true; await api(`/api/staff/reviews/${el.dataset.id}/approve`, { method: 'POST' }); haptic('ok'); toast('Принято, деньги начислены'); clearTimers(); viewStaff(); }
+    else if (act === 'reject') {
+      const reason = await promptReason(); if (reason === null) return;
+      await api(`/api/staff/reviews/${el.dataset.id}/reject`, { body: { reason } }); toast('Отклонено, исполнитель уведомлён'); clearTimers(); viewStaff();
+    }
+    else if (act === 'zoom') { const lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = `<img src="${el.src}" alt="">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb); }
+    else if (act === 'set-role') { const user = el.dataset.user || document.getElementById('roleUser').value.trim(); if (!user) return; await api('/api/staff/role', { body: { user, role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Назначен менеджером' : 'Роль снята'); clearTimers(); viewStaff(); }
+    else if (act === 'add-step') { syncSteps(); state.edit.steps.push({ title: `Этап ${state.edit.steps.length + 1}`, instruction: '', proof: 'photo' }); drawSteps(); }
+    else if (act === 'step-del') { syncSteps(); state.edit.steps.splice(+el.dataset.i, 1); drawSteps(); }
+    else if (act === 'step-up' || act === 'step-down') { syncSteps(); const i = +el.dataset.i, j = act === 'step-up' ? i - 1 : i + 1; const s = state.edit.steps; [s[i], s[j]] = [s[j], s[i]]; drawSteps(); }
+    else if (act === 'status') { state.edit.status = el.dataset.s; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); }
+    else if (act === 'save-task') await saveTask(el);
+  } catch (err) { /* ошибка уже показана тостом */ }
+});
+document.addEventListener('input', (e) => {
+  if (e.target.id !== 'amount') return;
+  const i = e.target, n = parseFloat(i.value.replace(',', '.')), min = +i.dataset.min, max = +i.dataset.max;
+  const hint = document.getElementById('amountHint'), btn = document.getElementById('wbtn');
+  let ok = false;
+  if (!i.value) hint.textContent = `Минимум ${rub(min)} · обычно 1–3 дня`;
+  else if (!(n > 0)) hint.textContent = 'Введите число, например 150';
+  else if (n < min) hint.textContent = `Минимум ${rub(min)}`;
+  else if (n > max) hint.textContent = `Доступно только ${rub(max)}`;
+  else { hint.textContent = 'Без комиссии'; ok = true; }
+  hint.style.color = !i.value ? '' : ok ? 'var(--green)' : 'var(--warn)';
+  btn.disabled = !ok; btn.textContent = ok ? `Вывести ${rub(n)}` : 'Вывести';
+});
+function confirmTg(text) { return new Promise((res) => { if (tg && tg.showConfirm) tg.showConfirm(text, res); else res(window.confirm(text)); }); }
+function promptReason() {
+  return new Promise((res) => {
+    const quick = ['Не по инструкции', 'Скриншот не подходит', 'Неполный ответ', 'Дубликат отчёта'];
+    const lb = document.createElement('div'); lb.className = 'lightbox'; lb.style.alignItems = 'flex-end'; lb.style.padding = '0';
+    lb.innerHTML = `<div class="card col" style="width:100%;border-radius:28px 28px 0 0;gap:10px;padding:20px 16px calc(20px + env(safe-area-inset-bottom))"><h2>Причина отказа</h2>
+      <div class="row wrap">${quick.map((q) => `<button class="chip" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+      <textarea id="reason" rows="3" placeholder="Своя причина (исполнитель её увидит)"></textarea>
+      <div class="kpi"><button class="btn ghost" data-x="cancel">Отмена</button><button class="btn danger" data-x="ok">Отклонить</button></div></div>`;
+    lb.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const q = ev.target.closest('[data-q]'); if (q) { lb.querySelector('#reason').value = q.dataset.q; return; }
+      const x = ev.target.closest('[data-x]'); if (!x) return;
+      const v = lb.querySelector('#reason').value.trim(); lb.remove(); res(x.dataset.x === 'ok' ? v : null);
+    });
+    document.body.appendChild(lb);
+  });
+}
+
+// ---------------------------------------------------------------- роутер
+async function route() {
+  clearTimers();
+  const h = location.hash.replace(/^#\/?/, '');
+  const p = h.split('/');
+  try {
+    if (!state.me) await loadMe();
+    if (!h) await viewHome();
+    else if (p[0] === 'task') await viewTask(p[1]);
+    else if (p[0] === 'work') await viewWork();
+    else if (p[0] === 'done') viewDone();
+    else if (p[0] === 'wallet') await viewWallet();
+    else if (p[0] === 'friends') await viewFriends();
+    else if (p[0] === 'chats') await viewChats();
+    else if (p[0] === 'chat') await viewChat(p[1], p[2]);
+    else if (p[0] === 'staff' && p[1] === 'task') await viewTaskEditor(p[2]);
+    else if (p[0] === 'staff') await viewStaff();
+    else await viewHome();
+  } catch (e) { if (!['subscribe', 'banned', 'unauth'].includes(e.message) && !$app.querySelector('.sheet,.card')) renderBlocked('Не удалось загрузить. Потяни вниз или открой заново.'); }
+}
+window.addEventListener('hashchange', route);
+if (tg) {
+  tg.ready(); tg.expand();
+  try { tg.setHeaderColor('#FFF8EF'); tg.setBackgroundColor('#FBF7F1'); } catch (e) {}
+  tg.BackButton.onClick(() => (history.length > 1 ? history.back() : (location.hash = '#/')));
+  const sp = tg.initDataUnsafe && tg.initDataUnsafe.start_param;
+  if (sp && /^task_\d+$/.test(sp) && !location.hash) location.hash = '#/task/' + sp.slice(5);
+}
+if (!INIT) renderBlocked('Открой это приложение из Telegram-бота: кнопка «Открыть» внизу чата.');
+else route();
+</script>
+</body>
+</html>
