@@ -43,6 +43,7 @@ class User(Base):
     payout_details: Mapped[str | None] = mapped_column(String(256))
     is_banned: Mapped[bool] = mapped_column(Boolean, default=False)
     gender: Mapped[str | None] = mapped_column(String(8))  # male / female / None = не указан
+    city: Mapped[str | None] = mapped_column(String(64), index=True)  # по желанию; без адреса и геолокации
     bot_blocked: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     last_active_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
@@ -67,6 +68,7 @@ class Task(Base):
     min_seconds: Mapped[int] = mapped_column(Integer, default=60)
     per_user_limit: Mapped[int] = mapped_column(Integer, default=1)  # сколько раз один человек; 0 = без лимита
     gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
+    city: Mapped[str | None] = mapped_column(String(64))  # None — любой город
     status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft/active/archived
     created_by: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -292,6 +294,9 @@ MIGRATIONS_PG = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS source VARCHAR(32)",
     "CREATE INDEX IF NOT EXISTS ix_users_source ON users (source)",
     "UPDATE users SET source = 'ref' WHERE source IS NULL AND referrer_id IS NOT NULL",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS city VARCHAR(64)",
+    "CREATE INDEX IF NOT EXISTS ix_users_city ON users (city)",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city VARCHAR(64)",
 ]
 
 # История посещений до появления user_days: восстанавливаем по действиям (один раз, пока таблица пустая).

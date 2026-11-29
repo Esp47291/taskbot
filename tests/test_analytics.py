@@ -110,3 +110,56 @@ async def test_worker_analytics():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_city_targeting():
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    client = TestClient(TestServer(create_app(Bot(TOKEN, session=FakeSession()), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    try:
+        for u in (ADMIN, MANAGER, W1, W2, W3):
+            await call(u, "GET", "/api/me")
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MANAGER), "role": "manager"})
+        # город необязательный; название приводится к общему виду, пол при этом не стирается
+        await call(W1, "POST", "/api/profile", json={"gender": "female"})
+        st, r = await call(W1, "POST", "/api/profile", json={"city": "  санкт-петербург "})
+        assert st == 200 and r["city"] == "Санкт-Петербург" and r["gender"] == "female"
+        st, r = await call(W2, "POST", "/api/profile", json={"city": "Казань"})
+        st, r = await call(W2, "POST", "/api/profile", json={"city": ""})
+        assert r["city"] is None
+        st, _ = await call(W3, "POST", "/api/profile", json={"city": "К"})
+        assert st == 400
+
+        st, r = await call(MANAGER, "POST", "/api/staff/tasks", json={
+            "title": "Фото витрины", "category": "Опросы", "price": "200", "min_seconds": 0, "status": "active",
+            "city": "санкт-петербург", "steps": [{"title": "Сфотографировать", "instruction": "", "proof": "photo"}]})
+        assert st == 200 and r["task"]["city"] == "Санкт-Петербург"
+        tid = r["task"]["id"]
+
+        async def visible(uid):
+            st, r = await call(uid, "GET", "/api/tasks")
+            return [t["id"] for c in r["categories"] for t in c["tasks"]]
+
+        assert tid in await visible(W1)
+        assert tid not in await visible(W2) and tid not in await visible(W3)
+        st, me = await call(W2, "GET", "/api/me")
+        assert me["city_hidden"] == 1 and "Москва" in me["cities"]
+        st, r = await call(W2, "POST", f"/api/tasks/{tid}/start")
+        assert st == 409 and r["error"] == "unavailable"
+
+        st, r = await call(ADMIN, "GET", "/api/staff/analytics")
+        c = r["cities"]
+        assert c["rows"] == [{"name": "Санкт-Петербург", "users": 1, "active_7": 1, "activated": 0}]
+        assert c["unknown"] == 2 and c["total"] == 3
+        st, r = await call(ADMIN, "GET", "/api/staff/analytics/workers?q=санкт-петербург")
+        assert [w["id"] for w in r["workers"]] == [W1] and r["workers"][0]["city"] == "Санкт-Петербург"
+    finally:
+        await client.close()
+        await engine.dispose()

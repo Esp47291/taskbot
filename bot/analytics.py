@@ -238,6 +238,28 @@ _TR = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэю
                 "f", "h", "c", "ch", "sh", "sch", "", "y", "", "e", "yu", "ya"]))
 
 
+async def cities_report(session: AsyncSession, limit: int = 8) -> dict:
+    """Исполнители по городам: сколько всего, заходили за неделю, дошли до оплаты. Остальные города — одной строкой."""
+    users = (await session.execute(select(User.id, User.city).where(User.role == "user"))).all()
+    week_ago = today_local() - timedelta(days=6)
+    active7 = set((await session.execute(select(UserDay.user_id).where(UserDay.day >= week_ago))).scalars())
+    paid = set((await session.execute(select(Submission.user_id).where(Submission.status == "approved"))).scalars())
+    agg: dict[str | None, dict] = defaultdict(lambda: {"users": 0, "active_7": 0, "activated": 0})
+    for uid, city in users:
+        a = agg[city]
+        a["users"] += 1
+        a["active_7"] += uid in active7
+        a["activated"] += uid in paid
+    named = sorted(((c, v) for c, v in agg.items() if c), key=lambda x: -x[1]["users"])
+    rows = [{"name": c, **v} for c, v in named[:limit]]
+    rest = named[limit:]
+    if rest:
+        rows.append({"name": f"Ещё {len(rest)} {'город' if len(rest) == 1 else 'города' if len(rest) < 5 else 'городов'}",
+                     "users": sum(v["users"] for _, v in rest), "active_7": sum(v["active_7"] for _, v in rest),
+                     "activated": sum(v["activated"] for _, v in rest), "other": True})
+    return {"rows": rows, "unknown": agg[None]["users"] if None in agg else 0, "total": len(users)}
+
+
 def make_code(name: str) -> str:
     """Код ссылки из названия: «Канал Мода» → kanal-moda-3f2a."""
     latin = "".join(_TR.get(ch, ch) for ch in name.lower())
@@ -307,7 +329,7 @@ async def _worker_rows(session: AsyncSession, ids: list[int] | None = None) -> l
         rows.append({
             "id": u.id, "name": u.full_name or "Без имени", "username": u.username, "banned": u.is_banned,
             "source": u.source, "source_name": names.get(u.source) or SOURCE_NAMES.get(u.source) or u.source,
-            "referrer_id": u.referrer_id, "gender": u.gender,
+            "referrer_id": u.referrer_id, "gender": u.gender, "city": u.city,
             "created_at": u.created_at.isoformat() + "Z", "last_active_at": (u.last_active_at or u.created_at).isoformat() + "Z",
             "days_active": n_days, "days_30": int(days30.get(u.id, 0)),
             "avg_gap": round((last - first).days / (n_days - 1), 1) if n_days > 1 else None,
@@ -328,7 +350,8 @@ async def workers_list(session: AsyncSession, sort: str = "profit", source: str 
         rows = [r for r in rows if (r["source"] or "") == source]
     q = query.strip().lstrip("@").lower()
     if q:
-        rows = [r for r in rows if q in r["name"].lower() or q in (r["username"] or "").lower() or q == str(r["id"])]
+        rows = [r for r in rows if q in r["name"].lower() or q in (r["username"] or "").lower() or q == str(r["id"])
+                or q == (r["city"] or "").lower()]
     key = {
         "profit": lambda r: (r["profit"], r["approved"]),
         "tasks": lambda r: (r["approved"], r["taken"]),

@@ -6,113 +6,129 @@
 <title>Taskbot</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
 <style>
-:root{--bg:#FBF7F1;--ink:#141414;--ink2:#3B2F25;--mute:#6B5B4D;--line:#F0E6D8;--line2:#EADFCF;--card:#fff;--green:#2F7A2A;--greenbg:#EAF4E2;--warn:#B42318;--accent:#F26B1D;--peach:#FDE6D3;--sky1:#FFF8EF;--sky2:#FDE9D6;--sky3:#F8D9C2;--h1:#C9DDB2;--h2:#93BC7C;--h3:#5E9A55}
+:root{--bg:#FBF7F3;--ink:#2B1A1F;--ink2:#4A3238;--mute:#7A6066;--line:rgba(196,74,110,.10);--line2:rgba(196,74,110,.16);--card:rgba(255,255,255,.8);--green:#237A3C;--greenbg:#E8F4E3;--warn:#B42318;--accent:#C44A6E;--rose:#B4476A;--peach:#FBEDE4;--sky1:#FFF8F6;--sky2:#FDE9D6;--sky3:#F8D9C2;--h1:#F4C6D2;--h2:#43B864;--h3:#C44A6E;--grad:linear-gradient(100deg,#C44A6E 0%,#C0573A 100%);--gradsoft:linear-gradient(135deg,#FCE4EA 0%,#FBEDE4 100%);--gradborder:linear-gradient(100deg,#E58BA6,#F0A585);--shadow:0 10px 30px rgba(196,74,110,.08)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
-html,body{margin:0;overflow-x:hidden;background:var(--bg);color:var(--ink);font-family:Onest,system-ui,-apple-system,sans-serif;font-size:15px;-webkit-font-smoothing:antialiased}
+html,body{margin:0;overflow-x:hidden;background:var(--bg);color:var(--ink);font-family:Manrope,system-ui,-apple-system,sans-serif;font-size:15px;-webkit-font-smoothing:antialiased}
+body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;background:radial-gradient(110% 45% at 0% 0%,rgba(232,140,165,.30),rgba(232,140,165,0) 62%),radial-gradient(90% 40% at 100% 4%,rgba(244,176,138,.28),rgba(244,176,138,0) 60%),linear-gradient(180deg,#F7DCE2 0%,#FAE9E6 22%,#FCF4F0 48%,#FBF7F3 100%)}
 button,input,textarea,select{font:inherit;color:inherit}
 a{color:inherit}
 #app{min-height:100vh;padding-bottom:110px}
 .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
-.glow{font-family:'JetBrains Mono',monospace;font-size:9px;line-height:10px;letter-spacing:1.5px;white-space:pre;color:transparent;background-image:linear-gradient(100deg,rgba(255,255,255,.28) 20%,#fff 45%,#FFE7B8 50%,#fff 55%,rgba(255,255,255,.28) 80%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;animation:sweep 4.5s linear infinite;pointer-events:none;user-select:none}
+/* прежнее ASCII-свечение больше не используется */
+.glow{display:none!important;font-family:'JetBrains Mono',monospace;font-size:9px;line-height:10px;letter-spacing:1.5px;white-space:pre;color:transparent;background-image:linear-gradient(100deg,rgba(255,255,255,.28) 20%,#fff 45%,#FFE7B8 50%,#fff 55%,rgba(255,255,255,.28) 80%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;animation:sweep 4.5s linear infinite;pointer-events:none;user-select:none}
 .glow.green{background-image:linear-gradient(100deg,rgba(147,188,124,.25) 20%,#C9DDB2 45%,#FFD39A 50%,#C9DDB2 55%,rgba(147,188,124,.25) 80%)}
 @keyframes sweep{from{background-position:120% 0}to{background-position:-120% 0}}
 @media (prefers-reduced-motion:reduce){.glow{animation:none}}
-.hero{position:relative;overflow:hidden;background:linear-gradient(180deg,var(--sky1) 0%,var(--sky2) 55%,var(--sky3) 100%)}
+.hero{position:relative;overflow:hidden;background:transparent}
 .hero svg.hills{position:absolute;left:0;bottom:0;width:100%;height:auto}
-.hero .content{position:relative;z-index:2;padding:16px 18px 120px;display:flex;flex-direction:column;gap:16px}
+.hero .content{position:relative;z-index:2;padding:16px 16px 8px;display:flex;flex-direction:column;gap:16px}
 .hero .glow{z-index:1}.hero svg.hills{z-index:0}
-.sheet{position:relative;margin-top:-28px;background:var(--bg);border-radius:28px 28px 0 0;padding:22px 16px 0;display:flex;flex-direction:column;gap:14px}
+.sheet{position:relative;padding:12px 16px 0;display:flex;flex-direction:column;gap:14px}
 .row{display:flex;align-items:center;gap:8px}.between{justify-content:space-between}.wrap{flex-wrap:wrap}.col{display:flex;flex-direction:column;gap:6px}
 .brand{font-size:17px;font-weight:800;letter-spacing:-.4px}.brand b{color:var(--accent)}
-.avatar{text-decoration:none;flex-shrink:0;width:44px;height:44px;border-radius:22px;background:var(--ink);color:var(--sky1);display:flex;align-items:center;justify-content:center;font-weight:700;border:0}
-.big{font-size:52px;font-weight:800;letter-spacing:-2px;line-height:1}
-h1{margin:0;font-size:24px;font-weight:800;letter-spacing:-.6px}
+.coin{display:inline-block;flex-shrink:0;width:16px;height:16px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#FFF0C2 0%,#F2B93B 52%,#B9790E 100%);box-shadow:inset 0 0 0 1.5px rgba(255,230,160,.65),0 1px 2px rgba(150,95,10,.25)}
+.coin-lg{width:52px;height:52px;box-shadow:inset 0 0 0 3px rgba(255,230,160,.6),0 8px 18px rgba(185,121,14,.28)}
+.tile{width:48px;height:48px;border-radius:16px;background:var(--gradsoft);color:var(--rose);display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.qbtn{width:30px;height:30px;border-radius:15px;border:1px solid rgba(255,255,255,.95);background:rgba(255,255,255,.7);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;color:var(--ink);flex-shrink:0;padding:0}
+.isheet{position:fixed;inset:0;z-index:70;background:rgba(70,28,40,.30);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;align-items:flex-end}
+.isheet>div{width:100%;max-height:85vh;overflow:auto;background:linear-gradient(180deg,#FFFFFF 0%,#FFF8F6 100%);border-radius:28px 28px 0 0;padding:10px 18px calc(22px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;box-shadow:0 -10px 40px rgba(60,24,34,.2)}
+.isheet .grip{align-self:center;width:44px;height:5px;border-radius:3px;background:#E6D2CE}
+.avatar{text-decoration:none;flex-shrink:0;width:44px;height:44px;border-radius:22px;background:linear-gradient(135deg,#F7C9B2 0%,#EBA0B6 100%);color:#7A2E48;display:flex;align-items:center;justify-content:center;font-weight:700;border:0}
+.big{font-family:'JetBrains Mono',monospace;font-size:40px;font-weight:700;letter-spacing:-1.5px;line-height:1;white-space:nowrap}
+h1{margin:0;font-size:24px;font-weight:800;letter-spacing:-.5px}
 h2{margin:0;font-size:17px;font-weight:700}
 .muted{color:var(--mute)}.small{font-size:13px}.tiny{font-size:12px}
-.btn{height:48px;padding:0 20px;border-radius:24px;border:0;background:var(--ink);color:#fff;font-weight:700;font-size:15px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;text-decoration:none}
+.btn{height:48px;padding:0 20px;border-radius:24px;border:0;background:var(--grad);box-shadow:0 8px 20px rgba(196,74,110,.25);color:#fff;font-weight:700;font-size:15px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;text-decoration:none}
 .btn.wide{width:100%;height:56px;border-radius:28px;font-size:16px}
-.btn.ghost{background:#fff;color:var(--ink);border:1px solid var(--line2)}
-.btn.soft{background:var(--greenbg);color:#1F5A1C}
-.btn.light{background:rgba(255,255,255,.75);color:var(--ink2);font-weight:500;border:1px solid rgba(255,255,255,.9)}
-.btn.link{background:none;color:var(--mute);font-weight:500;height:44px}
-.btn.danger{background:#FDE4E4;color:#9F1C1C}
-.btn:disabled{background:var(--line2);color:var(--mute);cursor:not-allowed}
+.btn.ghost{background:rgba(255,255,255,.75);color:var(--ink);border:1px solid rgba(255,255,255,.95);box-shadow:0 4px 14px rgba(196,74,110,.08)}
+.btn.soft{background:linear-gradient(135deg,#EEF7E8,#E1F0DA);color:#1F5A1C;box-shadow:none}
+.btn.light{background:rgba(255,255,255,.7);color:var(--ink2);font-weight:600;border:1px solid rgba(255,255,255,.95);box-shadow:none}
+.btn.link{background:none;color:var(--mute);font-weight:600;height:44px;box-shadow:none}
+.btn.danger{background:#FDE4E4;color:#9F1C1C;box-shadow:none}
+.btn:disabled{background:#EFE3E0;color:var(--mute);cursor:not-allowed;box-shadow:none}
 .chips{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:0 16px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
-.chip{flex-shrink:0;height:40px;padding:0 16px;border-radius:20px;border:1px solid var(--line2);background:#fff;font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap}
-.chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px}
-.dark{background:var(--ink);color:var(--sky1);border-radius:28px;padding:20px;position:relative;overflow:hidden}
+.chip{flex-shrink:0;height:40px;padding:0 16px;border-radius:20px;border:1px solid rgba(255,255,255,.95);background:rgba(255,255,255,.55);font-weight:600;font-size:14px;cursor:pointer;white-space:nowrap}
+.chip.on{background:#fff;color:var(--rose);font-weight:700;box-shadow:0 6px 16px rgba(196,74,110,.16)}
+.card{background:var(--card);border:1px solid rgba(255,255,255,.95);border-radius:22px;padding:16px;box-shadow:var(--shadow)}
+.dark{background:linear-gradient(135deg,rgba(255,255,255,.95) 0%,rgba(253,232,236,.95) 100%);color:var(--ink);border:1px solid #fff;border-radius:26px;padding:20px;position:relative;overflow:hidden;box-shadow:0 14px 36px rgba(196,74,110,.13)}
 .task{display:flex;gap:12px;align-items:center;padding:14px;text-decoration:none;cursor:pointer;width:100%;text-align:left}
-.glyph{width:48px;height:48px;border-radius:16px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-family:'JetBrains Mono',monospace;font-size:13px;letter-spacing:1px}
-.price{height:32px;padding:0 12px;border-radius:16px;background:var(--greenbg);color:#1F5A1C;font-weight:700;display:inline-flex;align-items:center;white-space:nowrap}
-.price.dark{background:var(--ink);color:#fff;height:34px;padding:0 14px;border-radius:17px;font-size:16px}
+.glyph{width:48px;height:48px;border-radius:16px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.price{height:32px;padding:0 11px 0 8px;gap:6px;border-radius:16px;background:linear-gradient(135deg,#FFF6E4 0%,#FCEBD2 100%);color:#6E4300;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:14px;display:inline-flex;align-items:center;white-space:nowrap}
+.price::before{content:'';width:15px;height:15px;border-radius:50%;flex-shrink:0;background:radial-gradient(circle at 34% 28%,#FFF0C2 0%,#F2B93B 52%,#B9790E 100%);box-shadow:inset 0 0 0 1.5px rgba(255,230,160,.65)}
+.price.dark{height:36px;padding:0 14px 0 10px;border-radius:18px;font-size:17px;box-shadow:none;border:0}
 .t-title{font-weight:600;line-height:1.3}
-.stars{color:var(--accent);font-weight:700}
+.stars{color:#B07A0B;font-weight:700}
 .steps{display:flex;flex-direction:column;gap:14px}
 .step{display:flex;gap:12px;align-items:flex-start}
-.step .n{font-family:'JetBrains Mono',monospace;font-size:13px;color:#B4501F;padding-top:2px;flex-shrink:0}
-.tag{font-size:12px;font-weight:600;padding:4px 9px;border-radius:9px;background:#F5EEE4;color:var(--ink2);white-space:nowrap}
+.step .n{width:28px;height:28px;border-radius:14px;background:var(--gradsoft);color:var(--rose);font-family:'JetBrains Mono',monospace;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.tag{font-size:12px;font-weight:600;padding:4px 9px;border-radius:9px;background:rgba(196,74,110,.08);color:var(--ink2);white-space:nowrap}
 .tag.ok{background:var(--greenbg);color:#1F5A1C}.tag.bad{background:#FDE4E4;color:#9F1C1C}.tag.wait{background:#FFF3D6;color:#7A4700}
 .pre{white-space:pre-wrap;line-height:1.5;word-break:break-word}
-.pre a{color:#B4501F}
-.progress{display:flex;gap:4px}.progress i{flex:1;height:5px;border-radius:3px;background:#3A332D}.progress i.done{background:var(--h2)}.progress i.cur{background:#FFD39A}
-.drop{width:100%;min-height:150px;border-radius:22px;border:1.5px dashed #D9C9B4;background:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;cursor:pointer;padding:12px;position:relative;overflow:hidden}
-.drop.has{border:1.5px solid var(--h2);background:var(--greenbg)}
+.pre a{color:var(--accent)}
+.progress{display:flex;gap:4px}.progress i{flex:1;height:6px;border-radius:3px;background:rgba(196,74,110,.14)}.progress i.done{background:var(--grad)}.progress i.cur{background:#F0A585}
+.bar{height:8px;border-radius:4px;background:rgba(196,74,110,.12);overflow:hidden}.bar i{display:block;height:100%;border-radius:4px;background:var(--grad)}
+.drop{width:100%;min-height:150px;border-radius:22px;border:1.5px dashed rgba(196,74,110,.35);background:rgba(255,255,255,.7);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;cursor:pointer;padding:12px;position:relative;overflow:hidden}
+.drop.has{border:1.5px solid #43B864;background:var(--greenbg)}
 .drop img{max-width:100%;max-height:220px;border-radius:14px}
-textarea,input[type=text],input[type=number],select{width:100%;min-width:0;border:1px solid var(--line2);border-radius:16px;padding:12px 14px;background:#fff;font-size:16px;outline:none}
-.banner{display:flex;flex-direction:column;gap:10px;background:#FFF3E6;border:1px solid #F7D9BC;border-radius:22px;padding:14px 16px}
-.method{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border-radius:20px;border:1px solid var(--line2);background:#fff;cursor:pointer;text-align:left}
-.method.on{border:2px solid var(--ink)}
-.method.soon{border-style:dashed;background:var(--bg);cursor:not-allowed;opacity:.85}
+textarea,input[type=text],input[type=number],select{width:100%;min-width:0;border:1px solid rgba(196,74,110,.16);border-radius:16px;padding:12px 14px;background:rgba(255,255,255,.85);font-size:16px;outline:none}
+.banner{display:flex;flex-direction:column;gap:10px;background:linear-gradient(120deg,rgba(255,245,224,.92),rgba(253,233,221,.92));border:1px solid #fff;border-radius:22px;padding:14px 16px;box-shadow:var(--shadow)}
+.method{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border-radius:20px;border:1px solid rgba(255,255,255,.95);background:rgba(255,255,255,.75);cursor:pointer;text-align:left}
+.method.on{border:2px solid transparent;background:linear-gradient(#fff,#fff) padding-box,var(--gradborder) border-box;box-shadow:0 8px 20px rgba(196,74,110,.12)}
+.method.soon{border:1.5px dashed rgba(196,74,110,.25);background:rgba(255,255,255,.45);cursor:not-allowed;opacity:.9}
 .method .ic{width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-weight:800;flex-shrink:0}
 .sender{font-size:12px;font-weight:600;color:var(--mute);padding:0 6px}
 .msgwrap{display:flex;flex-direction:column;gap:3px;max-width:84%}
 .msgwrap.me{align-self:flex-end;align-items:flex-end}.msgwrap.them{align-self:flex-start;align-items:flex-start}
-.tplcard{flex-shrink:0;width:136px;padding:12px;border-radius:18px;border:1px solid var(--line2);background:var(--bg);display:flex;flex-direction:column;gap:4px;text-align:left;cursor:pointer}
+.tplcard{flex-shrink:0;width:136px;padding:12px;border-radius:18px;border:1px solid #fff;background:rgba(255,255,255,.7);display:flex;flex-direction:column;gap:4px;text-align:left;cursor:pointer}
 .tplcard.on{background:var(--ink);color:#fff;border-color:var(--ink)}
-.stepper{display:flex;align-items:center;gap:6px}.stepper button{width:40px;height:40px;border-radius:20px;border:1px solid var(--line2);background:#fff;font-weight:700;font-size:18px;cursor:pointer}
+.stepper{display:flex;align-items:center;gap:6px}.stepper button{width:40px;height:40px;border-radius:20px;border:1px solid #fff;background:rgba(255,255,255,.85);box-shadow:0 4px 12px rgba(196,74,110,.1);font-weight:700;font-size:18px;cursor:pointer}
 .stepper b{min-width:34px;text-align:center;font-size:18px}
 @media (max-width:340px){.seg button{font-size:12.5px}.chip{padding:0 12px}h1{font-size:22px}.btn{padding:0 14px}}
 @media (max-width:360px){.big{font-size:44px}.hero .content{padding-left:14px;padding-right:14px}.sheet{padding-left:12px;padding-right:12px}.kpi b{font-size:19px}nav.tabbar a{min-width:44px;padding:0 10px}nav.tabbar a.on{padding:0 12px}}
-textarea:focus,input:focus,select:focus{border-color:var(--ink)}
+textarea:focus,input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(196,74,110,.12)}
 label.f{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
-.amount{display:flex;align-items:center;gap:8px;border-radius:18px;padding:6px 16px;background:var(--bg);border:1.5px solid var(--line)}
-.amount input{border:0;min-width:0;width:100%;background:transparent;font-size:30px;font-weight:800;letter-spacing:-.8px;padding:6px 0}
-.list>*{border-bottom:1px solid #F5EEE4;padding:12px 0}.list>*:last-child{border-bottom:0}
-.seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:#F1EBE2;border-radius:14px;padding:4px}
+.amount{display:flex;align-items:center;gap:8px;border-radius:18px;padding:6px 16px;background:rgba(255,255,255,.7);border:1.5px solid rgba(196,74,110,.14)}
+.amount input{border:0;min-width:0;width:100%;background:transparent;font-family:'JetBrains Mono',monospace;font-size:28px;font-weight:700;letter-spacing:-.8px;padding:6px 0;box-shadow:none}
+.list>*{border-bottom:1px solid rgba(196,74,110,.08);padding:12px 0}.list>*:last-child{border-bottom:0}
+.seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;background:rgba(196,74,110,.08);border-radius:16px;padding:4px}
 .seg.three{grid-template-columns:repeat(3,minmax(0,1fr))}.seg.four{grid-template-columns:repeat(4,minmax(0,1fr))}
 .seg button{min-width:0;height:40px;border:0;border-radius:10px;background:transparent;color:var(--mute);font-weight:500;cursor:pointer;font-size:14px;padding:0 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.seg button.on{background:#fff;color:var(--ink);font-weight:700;box-shadow:0 1px 2px rgba(20,20,20,.08)}
-nav.tabbar{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);border-radius:30px;padding:6px;display:flex;gap:2px;z-index:20;box-shadow:0 8px 24px rgba(20,20,20,.18)}
-nav.tabbar a{min-width:48px;height:48px;border-radius:24px;color:var(--sky1);display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:700;text-decoration:none;position:relative;padding:0 12px}
-nav.tabbar a.on{background:var(--sky1);color:var(--ink);padding:0 16px}
+.seg button.on{background:#fff;color:var(--rose);font-weight:700;box-shadow:0 4px 12px rgba(196,74,110,.14)}
+nav.tabbar{position:fixed;left:12px;right:12px;max-width:480px;margin:0 auto;bottom:calc(14px + env(safe-area-inset-bottom));background:rgba(255,255,255,.86);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.95);border-radius:34px;padding:7px;display:flex;justify-content:space-between;gap:2px;z-index:20;box-shadow:0 12px 34px rgba(150,50,80,.14)}
+nav.tabbar a{min-width:48px;height:50px;border-radius:25px;color:#9A8086;display:flex;align-items:center;justify-content:center;gap:8px;font-size:14px;font-weight:700;text-decoration:none;position:relative;padding:0 10px;border:1.5px solid transparent}
+nav.tabbar svg{flex-shrink:0}
+@media (max-width:360px){nav.tabbar.five a.on .lbl{display:none}nav.tabbar.five a.on{padding:0 12px}}
+.card .chip,.dark .chip{background:rgba(196,74,110,.07);border-color:transparent}.card .chip.on,.dark .chip.on{background:#fff;border-color:#fff}
+nav.tabbar a .gr{width:34px;height:34px;border-radius:17px;background:linear-gradient(135deg,#43B864 0%,#23874A 100%);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 10px rgba(35,135,74,.3)}
+nav.tabbar a.on{background:linear-gradient(#fff,#fff) padding-box,var(--gradborder) border-box;color:var(--rose);padding:0 14px 0 10px}
+nav.tabbar a.on:has(.gr){padding-left:8px}
 nav.tabbar a .lbl{display:none}nav.tabbar a.on .lbl{display:inline}
-.badge{position:absolute;top:6px;right:6px;min-width:16px;height:16px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
-.toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:var(--ink);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
+.badge{position:absolute;top:6px;right:6px;min-width:16px;height:16px;border-radius:8px;background:var(--grad);color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:rgba(43,26,31,.94);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
 .toast.show{transform:none;opacity:1}
-.skel{background:linear-gradient(90deg,#F1EBE2 25%,#F8F3EC 50%,#F1EBE2 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:22px}
+.skel{background:linear-gradient(90deg,rgba(255,255,255,.45) 25%,rgba(255,255,255,.85) 50%,rgba(255,255,255,.45) 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:22px}
 @keyframes sk{from{background-position:200% 0}to{background-position:-200% 0}}
 .bubble{max-width:82%;padding:10px 14px;border-radius:18px;line-height:1.4;white-space:pre-wrap;word-break:break-word}
-.bubble.me{align-self:flex-end;background:var(--ink);color:#fff;border-bottom-right-radius:6px}
-.bubble.them{align-self:flex-start;background:#fff;border:1px solid var(--line);border-bottom-left-radius:6px}
-.chatbar{position:fixed;left:0;right:0;bottom:0;background:var(--bg);padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;border-top:1px solid var(--line);z-index:30}
+.bubble.me{align-self:flex-end;background:var(--grad);color:#fff;border-bottom-right-radius:6px}
+.bubble.them{align-self:flex-start;background:rgba(255,255,255,.9);border:1px solid #fff;border-bottom-left-radius:6px;box-shadow:0 4px 12px rgba(196,74,110,.06)}
+.chatbar{position:fixed;left:0;right:0;bottom:0;background:rgba(251,247,243,.92);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);padding:10px 12px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;border-top:1px solid #fff;z-index:30}
 .chatbar textarea{min-height:44px;max-height:120px;resize:none;border-radius:22px}
-.ratebtn{width:36px;height:36px;border-radius:18px;border:1px solid var(--line2);background:#fff;cursor:pointer;font-weight:700;color:var(--accent)}
+.ratebtn{width:36px;height:36px;border-radius:18px;border:1px solid #fff;background:rgba(255,255,255,.85);cursor:pointer;font-weight:700;color:#B07A0B}
 .photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .photos img{width:100%;border-radius:14px;background:#F1EBE2;min-height:120px;object-fit:cover;cursor:zoom-in}
-.stepedit{border:1px solid var(--line);border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:8px;background:#FFFCF8}
+.stepedit{border:1px solid #fff;border-radius:18px;padding:12px;display:flex;flex-direction:column;gap:8px;background:rgba(255,255,255,.78);box-shadow:var(--shadow)}
 .wiz{padding:16px;display:flex;flex-direction:column;gap:14px}
 body.has-wizbar .wiz{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
-.wizbar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:rgba(251,247,241,.97);border-top:1px solid var(--line)}
+.wizbar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr);gap:8px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));background:rgba(251,247,243,.92);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-top:1px solid #fff}
 .wizbar[hidden]{display:none}
 .wprog{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .wprog button{height:20px;border:0;padding:7px 0;background:none;cursor:pointer}.wprog button:disabled{cursor:default}
-.wprog button::before{content:'';display:block;height:6px;border-radius:3px;background:var(--line2)}
-.wprog button.done::before{background:var(--h3)}.wprog button.cur::before{background:var(--accent)}
-.pick{display:flex;gap:12px;align-items:center;width:100%;padding:14px;border-radius:22px;border:1px solid var(--line);background:#fff;text-align:left;cursor:pointer}
+.wprog button::before{content:'';display:block;height:6px;border-radius:3px;background:rgba(196,74,110,.14)}
+.wprog button.done::before{background:var(--grad)}.wprog button.cur::before{background:#F0A585}
+.pick{display:flex;gap:12px;align-items:center;width:100%;padding:14px;border-radius:22px;border:1px solid #fff;background:rgba(255,255,255,.8);text-align:left;cursor:pointer;box-shadow:var(--shadow)}
 .pick:active{background:var(--bg)}
 .f{display:flex;flex-direction:column;gap:6px;font-size:14px;font-weight:600}
 .hint{font-size:12px;font-weight:400;color:var(--mute);line-height:1.35}
@@ -120,16 +136,16 @@ body.has-wizbar .wiz{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 input[aria-invalid],textarea[aria-invalid]{border-color:var(--warn)}
 .chips.wrap{flex-wrap:wrap;margin:0;padding:0;overflow:visible}
 .chip.sm{height:36px;padding:0 14px;font-size:13.5px}
-.tip{background:#FFF8EF;border:1px solid var(--line2);border-radius:18px;padding:12px 14px;font-size:13.5px;line-height:1.45;color:var(--ink2)}
+.tip{background:rgba(255,255,255,.65);border:1px solid #fff;border-radius:18px;padding:12px 14px;font-size:13.5px;line-height:1.45;color:var(--ink2)}
 .tip.ok{background:var(--greenbg);border-color:#D3E8C5;color:#1F5A1C;font-weight:600}
-.fee{display:flex;flex-direction:column;gap:8px;background:var(--bg);border-radius:16px;padding:12px 14px;font-size:13.5px}
+.fee{display:flex;flex-direction:column;gap:8px;background:rgba(196,74,110,.05);border-radius:16px;padding:12px 14px;font-size:13.5px}
 .fee .row span{min-width:0}.fee b{white-space:nowrap}
 .qrow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.qrow .chip{padding:0;min-width:0}
 .wizbar .btn{white-space:nowrap;padding:0 12px}
 .proofs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
-.proofs button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:0;padding:10px 12px;border-radius:14px;border:1px solid var(--line2);background:#fff;cursor:pointer;text-align:left;font-size:14px}
+.proofs button{display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:0;padding:10px 12px;border-radius:14px;border:1px solid rgba(196,74,110,.14);background:rgba(255,255,255,.85);cursor:pointer;text-align:left;font-size:14px}
 .proofs button span{font-size:12px;color:var(--mute);font-weight:400}
-.proofs button.on{border:2px solid var(--ink);padding:9px 11px}
+.proofs button.on{border:2px solid transparent;background:linear-gradient(#fff,#fff) padding-box,var(--gradborder) border-box;padding:9px 11px}
 details.adv summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:12px;cursor:pointer}
 details.adv summary::-webkit-details-marker{display:none}
 details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.adv[open] .chev{transform:rotate(180deg)}
@@ -137,14 +153,14 @@ details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.
 .bars{display:flex;align-items:flex-end;gap:2px;height:120px}
 .bars div{flex:1;position:relative;height:100%;min-width:0}
 .bars i,.bars b{position:absolute;left:0;right:0;bottom:0;border-radius:3px 3px 0 0}
-.bars i{background:#EBD9C4}.bars b{background:var(--accent)}
+.bars i{background:#F2CBD5}.bars b{background:var(--grad)}
 .lg{width:10px;height:10px;border-radius:3px;display:inline-block}
-.meter{height:8px;border-radius:4px;background:#F1EBE2;overflow:hidden}.meter i{display:block;height:100%;background:var(--h3);border-radius:4px}
+.meter{height:8px;border-radius:4px;background:rgba(196,74,110,.10);overflow:hidden}.meter i{display:block;height:100%;background:var(--grad);border-radius:4px}
 .abtns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.abtns .btn{height:40px;font-size:13.5px;padding:0 8px;white-space:nowrap}
-.cal{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px}.cal i{aspect-ratio:1;border-radius:4px;background:#F1EBE2}.cal i.on{background:var(--h3)}
-.icon-btn{width:36px;height:36px;border-radius:18px;border:1px solid var(--line2);background:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.cal{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px}.cal i{aspect-ratio:1;border-radius:4px;background:rgba(196,74,110,.10)}.cal i.on{background:var(--grad)}
+.icon-btn{width:36px;height:36px;border-radius:18px;border:1px solid #fff;background:rgba(255,255,255,.85);cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .kpi{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.kpi .card{padding:14px}.kpi b{display:block;font-size:22px;font-weight:800;letter-spacing:-.5px;margin-top:4px}
+.kpi .card{padding:14px}.kpi b{display:block;font-family:'JetBrains Mono',monospace;font-size:21px;font-weight:700;letter-spacing:-.5px;margin-top:4px}
 .center{text-align:center;align-items:center}
 .empty{padding:28px 16px;text-align:center;color:var(--mute)}
 .lightbox{position:fixed;inset:0;background:rgba(20,20,20,.92);z-index:60;display:flex;align-items:center;justify-content:center;padding:16px}
@@ -183,8 +199,18 @@ const ERR = { busy: 'У тебя уже есть задание в работе'
   too_big_file: 'Файл больше 10 МБ', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
   short_text: 'Опиши подробнее', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
-const GLYPHS = [['*#*', '#FDE6D3', '#B4501F'], ['>_', '#E7E2F8', '#5B47B8'], ['?:?', '#E3F0DA', '#3D7A36'], ['[#]', '#FBE9B7', '#8A5A00'], ['@=@', '#DDEBF7', '#1B5E9A']];
-const glyphFor = (cat) => { let h = 0; for (const ch of String(cat)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return GLYPHS[h % GLYPHS.length]; };
+// Мягкие градиенты одной тёплой гаммы и иконка по смыслу категории
+const GLYPH_BG = ['linear-gradient(135deg,#FCE4EA,#FBEDE4)', 'linear-gradient(135deg,#FBE6DA,#FCF0E4)', 'linear-gradient(135deg,#F7E2EE,#FBEAF0)', 'linear-gradient(135deg,#FFF0D9,#FCE8DC)', 'linear-gradient(135deg,#F2E5F5,#FBE8EE)'];
+const CAT_ICONS = [
+  [/диз|лого|баннер/i, '<path d="M20.4 6.6 9 18l-5 1 1-5L16.4 2.6a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8z"/>'],
+  [/опрос|анкет/i, '<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 8h6M9 12h6M9 16h3"/>'],
+  [/ux|тест|сайт|прилож/i, '<path d="M4 4l7 17 2.5-7.5L21 11z"/>'],
+  [/мод|одеж|стил/i, '<path d="M8 3 3 6l2 4 2-1v12h10V9l2 1 2-4-5-3a4 4 0 0 1-8 0z"/>'],
+  [/видео|ролик/i, '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/>'],
+  [/размет|данн/i, '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>'],
+];
+const catIcon = (cat, size = 24) => { const m = CAT_ICONS.find(([re]) => re.test(String(cat))); return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${m ? m[1] : '<path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.3 6L12 16.4 6.6 19.4l1.3-6L3.4 9.3l6-.7z"/>'}</svg>`; };
+const glyphFor = (cat) => { let h = 0; for (const ch of String(cat)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return [catIcon(cat), GLYPH_BG[h % GLYPH_BG.length], 'var(--rose)']; };
 const starsTxt = (o) => o && o.rating ? `★ ${o.rating.toFixed(1)} <span class="muted">(${o.rating_count})</span>` : '<span class="muted">новый</span>';
 
 async function api(path, opts = {}) {
@@ -207,10 +233,7 @@ async function api(path, opts = {}) {
 }
 
 // ---------------------------------------------------------------- art
-const HILLS = (h = 120) => `<svg class="hills" viewBox="0 0 390 ${h}" preserveAspectRatio="none" aria-hidden="true">
-  <path d="M0 ${h * .45} C70 ${h * .1} 140 ${h * .18} 210 ${h * .36} C280 ${h * .55} 330 ${h * .18} 390 ${h * .06} L390 ${h} L0 ${h} Z" fill="var(--h1)"/>
-  <path d="M0 ${h * .7} C90 ${h * .45} 160 ${h * .6} 230 ${h * .72} C300 ${h * .84} 350 ${h * .58} 390 ${h * .5} L390 ${h} L0 ${h} Z" fill="var(--h2)"/>
-  <path d="M0 ${h * .92} C80 ${h * .74} 170 ${h * .84} 250 ${h * .93} C320 ${h} 360 ${h * .86} 390 ${h * .8} L390 ${h} L0 ${h} Z" fill="var(--h3)"/></svg>`;
+const HILLS = () => '';
 const ASCII_R = `                    .-=+*##@@@@@
             ..--==++**##@@@@@@@@@@@@
      ..--==++**###@@@@@@@@@@@@@@@@@@@
@@ -230,6 +253,8 @@ const ICON = {
   up: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>',
   down: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
   next: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6B5B4D" stroke-width="2.2" stroke-linecap="round" aria-hidden="true" style="flex-shrink:0"><path d="M9 6l6 6-6 6"/></svg>',
+  q: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9.4 9.2a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.4-2.6 3.9M12 17.6h.01"/></svg>',
+  check: '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   x: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
@@ -239,7 +264,8 @@ function setNav(active) {
   if (!state.me || active === null) { nav.hidden = true; return; }
   const items = [['#/', 'tasks', 'Задания', 'tasks'], ['#/wallet', 'wallet', 'Кошелёк', 'wallet'], ['#/friends', 'friends', 'Друзья', 'friends'], ['#/chats', 'chat', 'Чаты', 'chats']];
   if (state.me.is_staff) items.push(['#/staff', 'panel', 'Панель', 'staff']);
-  nav.innerHTML = items.map(([href, ic, lbl, key]) => `<a href="${href}" class="${key === active ? 'on' : ''}" aria-label="${lbl}">${ICON[ic]}<span class="lbl">${lbl}</span>${key === 'chats' && state.me.unread ? `<span class="badge">${state.me.unread}</span>` : ''}</a>`).join('');
+  nav.innerHTML = items.map(([href, ic, lbl, key]) => `<a href="${href}" class="${key === active ? 'on' : ''}" aria-label="${lbl}"${key === active ? ' aria-current="page"' : ''}>${key === 'tasks' ? `<span class="gr">${ICON[ic]}</span>` : ICON[ic]}<span class="lbl">${lbl}</span>${key === 'chats' && state.me.unread ? `<span class="badge">${state.me.unread}</span>` : ''}</a>`).join('');
+  nav.classList.toggle('five', items.length > 4);
   nav.hidden = false;
 }
 function backButton(show) {
@@ -273,25 +299,26 @@ async function viewHome() {
   const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
   const first = (me.user.name || '').split(' ')[0];
   const cur = me.current;
+  const avail = Math.max(0, me.balance - (me.locked_bonus || 0)), goal = me.min_withdraw, pct = Math.min(100, Math.round((avail / goal) * 100));
   render(`
-  <div class="hero">
-    <div class="glow" style="position:absolute;right:0;bottom:92px;text-align:right" aria-hidden="true">${ASCII_R}</div>
-    <div class="glow" style="position:absolute;left:0;bottom:44px;animation-delay:-2s" aria-hidden="true">${ASCII_L}</div>
-    <div class="content">
-      <div class="row between"><span class="brand">taskbot<b>.</b></span><div class="row"><a class="avatar" href="#/support" aria-label="Поддержка" style="background:rgba(255,255,255,.8);color:var(--ink)">?</a><a class="avatar" href="#/wallet" aria-label="Кошелёк">${esc((first || 'Я')[0])}</a></div></div>
-      <div class="col"><span style="color:#5A4A3C">${hello}${first ? ', ' + esc(first) : ''}</span>
-        <div class="row" style="align-items:baseline"><span class="big">${rub(me.balance).replace(' ₽', '')}</span><span style="font-size:24px;font-weight:700;color:#5A4A3C">₽ на балансе</span></div></div>
-      <div class="row wrap"><a class="btn" href="#/wallet">Вывести ${ICON.arrow}</a>
-        ${me.stats.pending ? `<span class="btn light">${me.stats.pending} на проверке · ${rub(me.stats.pending_sum)}</span>` : ''}</div>
-    </div>${HILLS(150)}
-  </div>
+  <div class="hero"><div class="content">
+    <div class="row between"><div class="col" style="gap:2px"><span class="small muted">${hello}</span><h1>${first ? esc(first) : 'Привет!'}</h1></div>
+      <div class="row"><a class="avatar" href="#/support" aria-label="Поддержка" style="background:rgba(255,255,255,.7);border:1px solid #fff;color:var(--ink)">${ICON.q}</a><a class="avatar" href="#/wallet" aria-label="Кошелёк и профиль">${esc((first || 'Я')[0])}</a></div></div>
+    <a class="dark col" href="#/wallet" style="gap:14px;text-decoration:none;padding:16px 18px">
+      <div class="col" style="gap:6px"><div class="row between"><span class="small muted">Мой баланс</span>${me.stats.pending ? `<span class="tag wait">${rub(me.stats.pending_sum)} на проверке</span>` : ''}</div>
+        <div class="row" style="gap:10px"><span class="big" style="font-size:34px">${rub(me.balance)}</span><span class="coin" style="width:28px;height:28px"></span></div></div>
+      ${avail >= goal ? `<span class="btn" style="height:46px">Вывести ${rub(avail)} ${ICON.arrow}</span>`
+        : `<div class="col" style="gap:6px"><div class="row between small"><span class="muted">Цель: вывод от ${rub(goal)}</span><b>ещё ${rub(goal - avail)}</b></div><div class="bar"><i style="width:${pct}%"></i></div></div>`}
+    </a>
+  </div></div>
   <div class="sheet">
     ${cur ? `<a class="dark row between" href="#/work" style="text-decoration:none;padding:16px 18px;border-radius:22px">
-      <div class="col" style="gap:2px"><span class="small" style="color:#D9CBBB">Задание в работе · этап ${cur.step_index + 1} из ${cur.task.steps_count}</span><b>${esc(cur.task.title)}</b></div>
-      <span class="btn" style="background:var(--sky1);color:var(--ink);height:40px">Продолжить</span></a>` : ''}
+      <div class="col" style="gap:2px"><span class="small" style="color:var(--mute)">Задание в работе · этап ${cur.step_index + 1} из ${cur.task.steps_count}</span><b>${esc(cur.task.title)}</b></div>
+      <span class="btn" style="height:40px">Продолжить</span></a>` : ''}
     ${!me.gender ? `<div class="banner"><b>Укажи пол в профиле</b><span class="small" style="color:var(--ink2)">${me.gender_hidden ? `Ещё ${me.gender_hidden} ${plural(me.gender_hidden, 'задание доступно', 'задания доступны', 'заданий доступны')} только по полу, например оценка одежды.` : 'Некоторые задания будут только для женщин или только для мужчин.'}</span>
       <div class="kpi"><button class="btn ghost" data-action="gender" data-g="female">Женщина</button><button class="btn ghost" data-action="gender" data-g="male">Мужчина</button></div></div>` : ''}
-    <div class="row between"><h1>Задания</h1><span class="muted small" id="count"></span></div>
+    ${!me.city && me.city_hidden ? `<div class="banner"><b>Есть задания для отдельных городов</b><span class="small" style="color:var(--ink2)">Ещё ${me.city_hidden} ${plural(me.city_hidden, 'задание доступно', 'задания доступны', 'заданий доступны')} только жителям определённых городов. Укажи свой, если хочешь их видеть.</span>${cityForm(me, 'Готово')}</div>` : ''}
+    <div class="row between"><h2 style="font-size:20px">Задания</h2><span class="muted small" id="count"></span></div>
     <div class="chips" id="chips"></div>
     <div class="col" style="gap:10px" id="list"></div>
   </div>`, 'tasks');
@@ -306,12 +333,11 @@ function drawTaskList() {
   document.getElementById('count').textContent = tasks.length ? `${tasks.length} ${plural(tasks.length, 'доступно', 'доступно', 'доступно')}` : '';
   document.getElementById('list').innerHTML = tasks.length ? tasks.map((t) => {
     const [g, bg, fg] = glyphFor(t.category);
-    return `<a class="card task" href="#/task/${t.id}">
-      <div class="glyph" style="background:${bg};color:${fg}">${esc(g)}</div>
-      <div class="col" style="flex:1;min-width:0;gap:3px"><span class="t-title">${esc(t.title)}</span>
-        <span class="small muted">${esc(t.category)} · ${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')} · ~${t.duration} мин${t.gender !== 'any' ? ' · ' + (t.gender === 'female' ? 'для женщин' : 'для мужчин') : ''}</span>
-        <span class="tiny muted">${esc(t.owner.name)} · <span class="stars">${starsTxt(t.owner)}</span></span></div>
-      <span class="price">+${rub(t.price)}</span></a>`;
+    return `<a class="card task" href="#/task/${t.id}" style="align-items:flex-start">
+      <div class="glyph" style="background:${bg};color:${fg}">${g}</div>
+      <div class="col" style="flex:1;min-width:0;gap:4px"><span class="t-title">${esc(t.title)}</span>
+        <span class="small muted">${esc(t.category)} · ${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')} · ~${t.duration} мин${t.gender !== 'any' ? ' · ' + (t.gender === 'female' ? 'для женщин' : 'для мужчин') : ''}${t.city ? ' · ' + esc(t.city) : ''}</span>
+        <div class="row between" style="margin-top:2px"><span class="tiny muted" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.owner.name)} · <span class="stars">${starsTxt(t.owner)}</span></span><span class="price">+${rub(t.price)}</span></div></div></a>`;
   }).join('') : `<div class="card empty">Сейчас заданий нет. Загляни позже: бот напомнит, когда появятся новые.</div>`;
 }
 
@@ -321,22 +347,25 @@ async function viewTask(id) {
   const { task: t, timeout_min } = await api('/api/tasks/' + id);
   const o = t.owner;
   render(`
-  <div class="hero"><div class="glow" style="position:absolute;right:0;bottom:70px;text-align:right" aria-hidden="true">${ASCII_R.split('\n').slice(2).join('\n')}</div>
-    <div class="content" style="padding-bottom:100px">
-      <span class="small" style="font-weight:600;color:#5A4A3C">${esc(t.category)} · ~${t.duration} мин</span>
-      <h1 style="font-size:28px;line-height:1.12;max-width:320px">${esc(t.title)}</h1>
-      <div class="row wrap"><span class="price dark">+${rub(t.price)}</span><span class="btn light" style="height:34px">${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')}</span>
-        ${t.per_user_limit ? `<span class="btn light" style="height:34px">${t.per_user_limit === 1 ? 'один раз' : 'до ' + t.per_user_limit + ' раз'}</span>` : ''}${t.gender !== 'any' ? `<span class="btn light" style="height:34px">${t.gender === 'female' ? 'для женщин' : 'для мужчин'}</span>` : ''}</div>
-    </div>${HILLS(110)}</div>
+  <div class="hero"><div class="content">
+    <div class="dark col" style="gap:14px">
+      <div class="row" style="gap:12px"><div class="tile" style="width:56px;height:56px;border-radius:18px">${catIcon(t.category, 28)}</div>
+        <div class="col" style="gap:2px;min-width:0"><span class="small muted">${esc(t.category)}</span><h1 style="font-size:22px;line-height:1.2;overflow-wrap:anywhere">${esc(t.title)}</h1></div></div>
+      <div class="row between" style="background:linear-gradient(120deg,#FFF5E0,#FDE9D8);border-radius:18px;padding:12px 14px">
+        <div class="col" style="gap:2px"><span class="tiny" style="color:#6E4300">Получишь после проверки</span><span class="mono" style="font-size:26px;font-weight:700">+${rub(t.price)}</span></div><span class="coin coin-lg" style="width:44px;height:44px"></span></div>
+      <div class="row wrap" style="gap:6px"><span class="tag">${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')}</span><span class="tag">~${t.duration} мин</span>
+        ${t.per_user_limit ? `<span class="tag">${t.per_user_limit === 1 ? 'один раз' : 'до ' + t.per_user_limit + ' раз'}</span>` : ''}${t.gender !== 'any' ? `<span class="tag">${t.gender === 'female' ? 'для женщин' : 'для мужчин'}</span>` : ''}${t.city ? `<span class="tag">${esc(t.city)}</span>` : ''}</div>
+    </div>
+  </div></div>
   <div class="sheet">
     ${t.description ? `<p class="pre" style="margin:0;color:var(--ink2)">${linkify(t.description)}</p>` : ''}
     <div class="card row between"><div class="col" style="gap:2px"><span class="small muted">Менеджер задания</span><b>${esc(o.name)}</b>
       <span class="small"><span class="stars">${starsTxt(o)}</span>${o.approve_rate != null ? ` · принимает ${o.approve_rate}%` : ''}</span></div>
       <a class="btn ghost" style="height:40px" href="#/chat/${t.id}/${state.me.user.id}">Написать</a></div>
-    <div class="card steps"><h2>Этапы</h2>
-      ${t.steps.map((s, i) => `<div class="step"><span class="n">${String(i + 1).padStart(2, '0')}</span><div class="col" style="gap:4px">
+    <div class="card steps"><div class="row between"><h2>Этапы</h2><button class="qbtn" data-action="info" data-k="steps" aria-label="Как работают этапы">${ICON.q}</button></div>
+      ${t.steps.map((s, i) => `<div class="step"><span class="n">${i + 1}</span><div class="col" style="gap:4px">
         <b>${esc(s.title)}</b>${s.instruction ? `<span class="pre small" style="color:var(--ink2)">${linkify(s.instruction)}</span>` : ''}
-        <span class="tag" style="align-self:flex-start">Подтверждение: ${PROOF[s.proof]}</span></div></div>`).join('')}
+        <span class="tag" style="align-self:flex-start">${s.proof === 'none' ? 'отчёт не нужен' : 'пришлёшь: ' + PROOF[s.proof]}</span></div></div>`).join('')}
     </div>
     <span class="small muted" style="padding:0 4px">После старта есть ${timeout_min} мин. Проверка до ${state.me.review_days} дн.</span>
     <button class="btn wide" data-action="start" data-id="${t.id}">Начать задание</button>
@@ -356,10 +385,10 @@ async function viewWork() {
   render(`<div style="padding:16px;display:flex;flex-direction:column;gap:14px">
     <div class="dark col" style="gap:12px">
       <div class="glow green" style="position:absolute;right:-4px;bottom:-12px;text-align:right;opacity:.75" aria-hidden="true">${ASCII_R.split('\n').slice(2).join('\n')}</div>
-      <div class="row between" style="position:relative"><span class="small" style="color:#D9CBBB">${esc(t.title)}</span><span class="price" style="background:#2A2520;color:#C9DDB2">+${rub(cur.reward)}</span></div>
-      <div class="row between" style="position:relative;align-items:flex-end"><div class="col" style="gap:0"><span class="small" style="color:#D9CBBB">Осталось</span>
+      <div class="row between" style="position:relative"><span class="small" style="color:var(--mute)">${esc(t.title)}</span><span class="price">+${rub(cur.reward)}</span></div>
+      <div class="row between" style="position:relative;align-items:flex-end"><div class="col" style="gap:0"><span class="small" style="color:var(--mute)">Осталось</span>
         <span class="mono" style="font-size:30px;font-weight:500" id="timer">--:--</span></div>
-        <span class="small" style="color:#D9CBBB">этап ${idx + 1} из ${t.steps.length}</span></div>
+        <span class="small" style="color:var(--mute)">этап ${idx + 1} из ${t.steps.length}</span></div>
       <div class="progress" style="position:relative">${t.steps.map((_, i) => `<i class="${i < idx ? 'done' : i === idx ? 'cur' : ''}"></i>`).join('')}</div>
     </div>
     <div class="card col" style="gap:10px"><span class="tag" style="align-self:flex-start">Этап ${idx + 1}</span><h2>${esc(st.title)}</h2>
@@ -398,7 +427,7 @@ async function sendStep(btn) {
 function viewDone() {
   const r = state.done || { reward: 0, review_days: 3 };
   render(`<div class="hero" style="min-height:100vh"><div class="content center" style="padding-top:90px;gap:16px">
-    <div class="glow" style="font-size:16px;line-height:17px;background-image:linear-gradient(100deg,#93BC7C 20%,#1F5A1C 45%,#F26B1D 50%,#1F5A1C 55%,#93BC7C 80%)" aria-hidden="true">      @@\n     @@\n@@  @@\n @@@@</div>
+    <div style="width:88px;height:88px;border-radius:44px;background:linear-gradient(135deg,#43B864 0%,#23874A 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 14px 34px rgba(35,135,74,.3)">${ICON.check}</div>
     <h1 style="font-size:28px">Отчёт отправлен</h1>
     <p style="margin:0;line-height:1.5;color:var(--ink2);max-width:300px">Проверим до ${r.review_days} дн. После проверки на баланс придут <b>${rub(r.reward)}</b>, а бот пришлёт уведомление.</p>
     <a class="btn wide" href="#/">К заданиям</a></div>${HILLS(200)}</div>`, null);
@@ -411,12 +440,12 @@ async function viewWallet() {
   const hist = await api('/api/history?kind=' + state.histKind);
   const s = me.stats;
   render(`<div style="padding:18px 16px;display:flex;flex-direction:column;gap:14px">
-    <div class="row between"><h1 style="font-size:26px">Кошелёк</h1><span class="small muted">ID ${me.user.id}</span></div>
+    <div class="row between"><div class="col" style="gap:2px"><h1 style="font-size:26px">Кошелёк</h1><span class="small muted">ID ${me.user.id}</span></div><button class="qbtn" style="width:40px;height:40px;border-radius:20px" data-action="info" data-k="withdraw" aria-label="Как работает вывод">${ICON.q}</button></div>
     <div class="dark col" style="gap:18px">
       <div class="glow green" style="position:absolute;right:-6px;bottom:6px;text-align:right" aria-hidden="true">${ASCII_R}</div>
-      <div class="col" style="position:relative;gap:4px"><span class="small" style="color:#D9CBBB">Доступно к выводу</span>
-        <div class="row" style="align-items:baseline;gap:6px"><span style="font-size:48px;font-weight:800;letter-spacing:-1.8px;line-height:1">${rub(me.balance).replace(' ₽', '')}</span><span style="font-size:24px;font-weight:700;color:#D9CBBB">₽</span></div></div>
-      <div class="row wrap small" style="position:relative;gap:16px;color:#D9CBBB"><span>Заработано <b style="color:#FFF8EF">${rub(s.earned)}</b></span><span>С друзей <b style="color:#FFF8EF">${rub(s.earned_refs)}</b></span><span>Выведено <b style="color:#FFF8EF">${rub(s.withdrawn)}</b></span></div>
+      <div class="col" style="position:relative;gap:4px"><span class="small" style="color:var(--mute)">Доступно к выводу</span>
+        <div class="row between"><span class="big">${rub(me.balance)}</span><span class="coin coin-lg"></span></div></div>
+      <div class="row wrap small" style="position:relative;gap:16px;color:var(--mute)"><span>Заработано <b style="color:var(--ink)">${rub(s.earned)}</b></span><span>С друзей <b style="color:var(--ink)">${rub(s.earned_refs)}</b></span><span>Выведено <b style="color:var(--ink)">${rub(s.withdrawn)}</b></span></div>
     </div>
     ${me.pending_withdrawal ? `<div class="card row between"><span>Заявка на вывод в обработке</span><b>${rub(me.pending_withdrawal)}</b></div>` : withdrawForm(me)}
     <div class="card col" style="gap:10px;padding:12px 16px 4px">
@@ -437,18 +466,22 @@ function withdrawForm(me) {
       <span class="ic" style="background:${icon[m.id][1]}">${icon[m.id][0]}</span><span class="col" style="flex:1;gap:2px"><b>${esc(m.name)}</b><span class="tiny muted">${m.live ? 'обычно 1–3 дня' : 'в разработке'}</span></span>
       ${m.live ? (state.method === m.id ? '<span class="tiny" style="color:var(--green);font-weight:700">выбрано</span>' : '') : '<span class="tag">скоро</span>'}</button>`).join('')}</div>
     <label class="f" for="amount">Сумма</label>
-    <div class="amount"><input id="amount" inputmode="decimal" placeholder="0" data-min="${me.min_withdraw}" data-max="${avail}"><span style="font-size:24px;font-weight:700;color:#A89785">₽</span></div>
+    <div class="amount"><input id="amount" inputmode="decimal" placeholder="0" data-min="${me.min_withdraw}" data-max="${avail}"><span style="font-size:24px;font-weight:700;color:var(--mute)">₽</span></div>
     <div class="row">${[me.min_withdraw, me.min_withdraw * 2].filter((v) => v <= avail).map((v) => `<button class="chip" style="flex:1" data-action="amount" data-v="${v}">${rub(v)}</button>`).join('')}${avail >= me.min_withdraw ? `<button class="chip" style="flex:1" data-action="amount" data-v="${avail}">Всё</button>` : ''}</div>
     <span class="small muted" id="amountHint">Минимум ${rub(me.min_withdraw)} · обычно 1–3 дня</span>
     ${me.locked_bonus ? `<span class="small" style="color:#7A4700">Приветственный бонус ${rub(me.locked_bonus)} откроется после первого принятого задания</span>` : ''}
-    <div class="row between" style="border-top:1px solid var(--line);padding-top:10px"><span class="small muted" style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(me.details)}</span><button class="btn link" style="color:#B4501F;height:40px" data-action="edit-details">Изменить</button></div>
+    <div class="row between" style="border-top:1px solid var(--line);padding-top:10px"><span class="small muted" style="flex:1;min-width:0;overflow-wrap:anywhere">${esc(me.details)}</span><button class="btn link" style="color:var(--accent);height:40px" data-action="edit-details">Изменить</button></div>
     <button class="btn wide" id="wbtn" data-action="withdraw" disabled>Вывести</button></div>`;
 }
+const cityForm = (me, btn = 'Сохранить') => `<div class="row"><input type="text" id="cityInp" list="cityList" maxlength="64" autocomplete="off" value="${esc(me.city || '')}" placeholder="Твой город" aria-label="Город"><button class="btn" style="height:46px;flex-shrink:0" data-action="save-city">${btn}</button></div>
+  <datalist id="cityList">${(me.cities || []).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
 function profileCard(me) {
   return `<div class="card col" style="gap:10px"><h2>Профиль</h2>
     <div class="row between small"><span class="muted">Имя в Telegram</span><b>${esc(me.user.name || '—')}${me.user.username ? ' · @' + esc(me.user.username) : ''}</b></div>
     <span class="small muted">Пол (для заданий вроде оценки одежды)</span>
-    <div class="seg three">${[['female', 'Женщина'], ['male', 'Мужчина'], ['', 'Не указан']].map(([k, l]) => `<button class="${(me.gender || '') === k ? 'on' : ''}" data-action="gender" data-g="${k}">${l}</button>`).join('')}</div></div>
+    <div class="seg three">${[['female', 'Женщина'], ['male', 'Мужчина'], ['', 'Не указан']].map(([k, l]) => `<button class="${(me.gender || '') === k ? 'on' : ''}" data-action="gender" data-g="${k}">${l}</button>`).join('')}</div>
+    <span class="small muted" style="margin-top:4px">Город, по желанию. Нужен для заданий в твоём городе, адрес не спрашиваем</span>
+    ${cityForm(me)}</div>
     <a class="card row between" href="#/support" style="text-decoration:none"><div class="col" style="gap:2px"><b>Поддержка</b><span class="small muted">Баг, вопрос или жалоба на менеджера</span></div>${me.open_tickets ? `<span class="badge" style="position:static">${me.open_tickets}</span>` : '<span class="muted">›</span>'}</a>`;
 }
 function histRow(i) {
@@ -459,7 +492,7 @@ function histRow(i) {
   }
   const [lbl, cls] = STATUS[i.status] || [i.status, ''];
   return `<div class="col" style="gap:6px"><div class="row between"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(i.title)}</span><span class="tag ${cls}">${lbl}</span></div>
-    <div class="row between tiny muted"><span>${when(i.date)} · ${rub(i.reward)}</span><a href="#/chat/${i.task_id}/${state.me.user.id}" style="color:#B4501F">Написать менеджеру</a></div>
+    <div class="row between tiny muted"><span>${when(i.date)} · ${rub(i.reward)}</span><a href="#/chat/${i.task_id}/${state.me.user.id}" style="color:var(--accent)">Написать менеджеру</a></div>
     ${i.reason ? `<span class="tiny" style="color:var(--warn)">Причина: ${esc(i.reason)}</span>` : ''}
     ${i.can_rate ? `<div class="row"><span class="tiny muted">Оцени менеджера:</span>${[1, 2, 3, 4, 5].map((n) => `<button class="ratebtn" data-action="rate" data-sub="${i.id}" data-stars="${n}" aria-label="${n} из 5">${n}★</button>`).join('')}</div>` : i.rating ? `<span class="tiny muted">Твоя оценка: <span class="stars">${'★'.repeat(i.rating)}</span></span>` : ''}</div>`;
 }
@@ -471,15 +504,14 @@ async function viewFriends() {
   const { friends } = await api('/api/friends');
   const income = me.stats.earned_refs;
   render(`<div style="padding:18px 16px;display:flex;flex-direction:column;gap:14px">
-    <div class="hero" style="border-radius:28px;padding:20px 20px 96px"><div class="glow" style="position:absolute;right:0;bottom:30px;text-align:right" aria-hidden="true">${ASCII_R.split('\n').slice(2).join('\n')}</div>
-      <h1 style="position:relative;font-size:28px;line-height:1.1">Зови друзей,<br>получай процент</h1>
-      <p style="position:relative;margin:8px 0 0;line-height:1.45;color:var(--ink2);max-width:270px">Начисляем сверху с их заданий. У друзей ничего не вычитается.</p>${HILLS(110)}</div>
-    <div class="kpi"><div class="dark" style="border-radius:22px;padding:16px"><span style="font-size:34px;font-weight:800">${me.ref.l1}%</span><div class="small" style="color:#D9CBBB">с друга по твоей ссылке</div></div>
-      <div class="card"><span style="font-size:34px;font-weight:800">${me.ref.l2}%</span><div class="small muted">с друзей твоих друзей</div></div></div>
+    <div class="dark col" style="gap:8px"><div class="row between" style="align-items:flex-start"><h1 style="font-size:26px;line-height:1.15">Зови друзей,<br>получай процент</h1><button class="qbtn" style="width:40px;height:40px;border-radius:20px" data-action="info" data-k="refs" aria-label="Как работают приглашения">${ICON.q}</button></div>
+      <p style="margin:0;line-height:1.45;color:var(--ink2);max-width:290px">Начисляем сверху с их заданий. У друзей ничего не вычитается.</p></div>
+    <div class="kpi"><div class="card" style="background:var(--grad);border:0;color:#fff"><span class="mono" style="font-size:32px;font-weight:700">${me.ref.l1}%</span><div class="small" style="color:#fff">с друга по твоей ссылке</div></div>
+      <div class="card"><span class="mono" style="font-size:32px;font-weight:700">${me.ref.l2}%</span><div class="small muted">с друзей твоих друзей</div></div></div>
     <div class="card col" style="gap:12px"><b>Твоя ссылка</b><div class="mono small" style="background:var(--bg);border-radius:14px;padding:12px 14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(me.ref.link)}</div>
       <div class="kpi" style="gap:8px"><button class="btn" data-action="copy" data-text="${esc(me.ref.link)}">Скопировать</button><button class="btn ghost" data-action="share" data-text="${esc(me.ref.link)}">Поделиться</button></div></div>
     <div class="card col" style="padding:6px 16px"><div class="row between" style="padding:12px 0 4px"><b>Приглашённые · ${me.stats.ref_l1 + me.stats.ref_l2}</b><b style="color:var(--green)">+${rub(income)}</b></div>
-      <div class="list">${friends.length ? friends.map((f) => `<div class="row"><div class="avatar" style="width:40px;height:40px;background:${glyphFor(f.name)[1]};color:var(--ink)">${esc((f.name || '?')[0])}</div>
+      <div class="list">${friends.length ? friends.map((f) => `<div class="row"><div class="avatar" style="width:40px;height:40px;background:${glyphFor(f.name)[1]}">${esc((f.name || '?')[0])}</div>
         <div class="col" style="flex:1;gap:2px"><span>${esc(f.name)}</span><span class="tiny muted">${f.level} уровень${f.via ? ' · от ' + esc(f.via) : ''} · ${f.tasks} ${plural(f.tasks, 'задание', 'задания', 'заданий')}</span></div>
         <b style="color:var(--green)">+${rub(f.earned)}</b></div>`).join('') : '<div class="empty">Пока никого. Поделись ссылкой с друзьями.</div>'}</div></div>
   </div>`, 'friends');
@@ -492,7 +524,7 @@ async function viewChats() {
   const mine = await api('/api/threads');
   const staff = state.me.is_staff ? await api('/api/threads?as=staff') : { threads: [] };
   const item = (t, staffSide) => `<a class="row" href="#/chat/${t.task_id}/${t.worker_id}${staffSide ? '/staff' : ''}" style="text-decoration:none">
-    <div class="avatar" style="width:44px;height:44px;background:${glyphFor(t.task_title)[1]};color:var(--ink)">${esc((staffSide ? t.worker_name : t.task_title)[0] || '?')}</div>
+    <div class="avatar" style="width:44px;height:44px;background:${glyphFor(t.task_title)[1]}">${esc((staffSide ? t.worker_name : t.task_title)[0] || '?')}</div>
     <div class="col" style="flex:1;min-width:0;gap:2px"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(staffSide ? t.worker_name : t.task_title)}</b>
       <span class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${staffSide ? esc(t.task_title) + ' · ' : ''}${esc(t.last_text)}</span></div>
     <div class="col" style="align-items:flex-end;gap:4px"><span class="tiny muted">${when(t.last_at)}</span>${t.unread ? `<span class="badge" style="position:static">${t.unread}</span>` : ''}</div></a>`;
@@ -510,7 +542,7 @@ async function viewChat(taskId, workerId, asStaff) {
     if (first) {
       const p = d.peer;
       render(`<div style="padding:12px 12px 96px;display:flex;flex-direction:column;gap:10px">
-        <div class="card row" style="gap:12px;padding:12px 14px"><div class="avatar" style="background:${glyphFor(p.name || '?')[1]};color:var(--ink)">${esc((p.name || '?')[0])}</div>
+        <div class="card row" style="gap:12px;padding:12px 14px"><div class="avatar" style="background:${glyphFor(p.name || '?')[1]}">${esc((p.name || '?')[0])}</div>
           <div class="col" style="gap:2px;min-width:0"><b>${esc(p.name)} · ${esc(p.role)}</b><span class="small muted" style="overflow-wrap:anywhere">${p.username ? '@' + esc(p.username) + ' · ' : ''}${p.rating ? '★ ' + p.rating.toFixed(1) + ' · ' : ''}«${esc(d.task.title)}»</span></div></div>
         <div class="col" id="msgs" style="gap:10px"></div></div>
         <div class="chatbar"><textarea id="msg" rows="1" placeholder="Сообщение" aria-label="Сообщение"></textarea><button class="btn" style="width:48px;padding:0" data-action="send-msg" data-t="${taskId}" data-w="${workerId}" data-staff="${asStaff ? 1 : ''}" aria-label="Отправить">${ICON.arrow}</button></div>`, null, true);
@@ -569,7 +601,7 @@ async function staffUsers() {
   const { users } = await api('/api/staff/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
   return `<div class="row"><input type="text" id="uq" value="${esc(q)}" placeholder="@username, имя или ID" aria-label="Поиск пользователя"><button class="btn" style="height:44px" data-action="user-search">Найти</button></div>
     <span class="tiny muted">${q ? 'Результаты поиска' : 'Последние зарегистрированные'}</span>` + (users.length ? users.map((u) => `<div class="card col" style="gap:10px">
-      <div class="row"><div class="avatar" style="background:${glyphFor(u.name || '?')[1]};color:var(--ink)">${esc((u.name || '?')[0])}</div><div class="col" style="gap:2px;min-width:0;flex:1"><b>${esc(u.name || 'Без имени')}</b>${u.role === 'user' ? `<a class="tiny" href="#/staff/worker/${u.id}" style="color:#B4501F;font-weight:600;text-decoration:none">Аналитика →</a>` : ''}
+      <div class="row"><div class="avatar" style="background:${glyphFor(u.name || '?')[1]}">${esc((u.name || '?')[0])}</div><div class="col" style="gap:2px;min-width:0;flex:1"><b>${esc(u.name || 'Без имени')}</b>${u.role === 'user' ? `<a class="tiny" href="#/staff/worker/${u.id}" style="color:var(--accent);font-weight:600;text-decoration:none">Аналитика →</a>` : ''}
         <span class="tiny muted" style="overflow-wrap:anywhere">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${u.id}${u.gender ? ' · ' + (u.gender === 'female' ? 'ж' : 'м') : ''}${u.is_banned ? ' · заблокирован' : ''}${u.bot_blocked ? ' · бот заблокирован' : ''}</span></div></div>
       <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="col" style="gap:0"><span class="tiny muted">Баланс</span><b>${rub(u.balance)}</b></div><div class="col" style="gap:0"><span class="tiny muted">Принято</span><b>${u.approved}</b></div><div class="col" style="gap:0"><span class="tiny muted">Жалоб</span><b>${u.complaints}</b></div></div>
       ${u.is_root_admin ? '<span class="tag">главный админ</span>' : `<div class="seg"><button class="${u.role === 'user' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="user">Исполнитель</button><button class="${u.role === 'manager' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="manager">Менеджер</button></div>`}
@@ -597,8 +629,8 @@ async function staffSupport() {
 }
 async function staffFinance() {
   const f = await api('/api/staff/finance');
-  return `<div class="dark col" style="gap:6px"><span class="small" style="color:#D9CBBB">Комиссия платформы к получению</span><span style="font-size:34px;font-weight:800;letter-spacing:-1px">${rub(f.total_fee)}</span>
-      <span class="small" style="color:#D9CBBB">с выплат исполнителям на ${rub(f.total_paid)}</span></div>
+  return `<div class="dark col" style="gap:6px"><span class="small" style="color:var(--mute)">Комиссия платформы к получению</span><span style="font-size:34px;font-weight:800;letter-spacing:-1px">${rub(f.total_fee)}</span>
+      <span class="small" style="color:var(--mute)">с выплат исполнителям на ${rub(f.total_paid)}</span></div>
     <div class="card col" style="gap:8px"><h2>Правило</h2><span class="small" style="color:var(--ink2)">${f.fee_percent}% от выплаты исполнителю, но не меньше ${rub(f.fee_min)} за принятое задание. Меняется во вкладке «Настройки».</span>
       <span class="small muted">Пример: задание за 130 ₽ → ${rub(Math.max(130 * f.fee_percent / 100, f.fee_min))}; за 40 ₽ → ${rub(Math.max(40 * f.fee_percent / 100, f.fee_min))}.</span></div>` +
     (f.managers.length ? `<div class="card col" style="padding:6px 16px"><div class="list">${f.managers.map((m) => `<div class="row between"><div class="col" style="gap:2px"><b>${esc(m.name || 'Без имени')}</b><span class="tiny muted">${m.approved} принято · выплачено ${rub(m.paid)}${m.rating ? ' · ★ ' + m.rating.toFixed(1) : ''}</span></div><b>${rub(m.fee)}</b></div>`).join('')}</div></div>` : '');
@@ -611,7 +643,7 @@ async function staffSettings() {
 async function staffOverview(me) {
   const s = await api('/api/staff/summary'); const m = s.me;
   return `<div class="kpi">
-    <a class="dark" style="border-radius:22px;padding:16px;text-decoration:none" href="#/staff" data-action="stab" data-tab="reviews"><span class="small" style="color:#D9CBBB">Ждут проверки</span><b style="font-size:30px;display:block">${s.pending_reviews}</b></a>
+    <a class="dark" style="border-radius:22px;padding:16px;text-decoration:none" href="#/staff" data-action="stab" data-tab="reviews"><span class="small" style="color:var(--mute)">Ждут проверки</span><b style="font-size:30px;display:block">${s.pending_reviews}</b></a>
     <div class="card"><span class="small muted">Активных заданий</span><b>${s.active_tasks}</b></div>
     <a class="card" href="#/chats" style="text-decoration:none"><span class="small muted">Непрочитанных</span><b>${s.unread}</b></a>
     ${me.is_admin ? `<a class="card" href="#/staff" data-action="stab" data-tab="payouts" style="text-decoration:none"><span class="small muted">Заявок на вывод</span><b>${s.pending_withdrawals}</b></a>` : `<div class="card"><span class="small muted">Мой рейтинг</span><b class="stars">${m.rating ? '★ ' + m.rating.toFixed(1) : '—'}</b></div>`}
@@ -646,7 +678,7 @@ async function staffReviews() {
     return `<div class="card col" style="gap:10px">
       <div class="row between"><b>${esc(r.task.title)}</b><span class="price">${rub(r.reward)}</span></div>
       <span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · принято ${r.worker.approved}, отклонено ${r.worker.rejected} · ${when(r.submitted_at)}</span>
-      ${r.steps.map((s) => `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:8px"><span class="small"><span class="mono" style="color:#B4501F">${String(s.position + 1).padStart(2, '0')}</span> <b>${esc(s.title)}</b></span>
+      ${r.steps.map((s) => `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:8px"><span class="small"><span class="mono" style="color:var(--accent)">${String(s.position + 1).padStart(2, '0')}</span> <b>${esc(s.title)}</b></span>
         ${s.has_photo ? `<img data-photo="${s.id}" alt="Скриншот этапа ${s.position + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:140px;background:#F1EBE2;object-fit:cover">` : ''}
         ${s.text ? `<div class="pre small" style="background:var(--bg);border-radius:12px;padding:10px">${linkify(s.text)}</div>` : ''}
         ${!s.has_photo && !s.text ? '<span class="tiny muted">без отчёта</span>' : ''}</div>`).join('')}
@@ -718,6 +750,7 @@ function anOverview(d, period) {
   <div class="card col" style="gap:10px"><h2>Возвращаются</h2>
     <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${o.retention.map((r) => stat(r.day === 1 ? 'На след. день' : r.day === 7 ? 'Через неделю' : 'Через месяц', pct(r.pct), r.base ? `${r.back} из ${r.base}` : 'пока рано')).join('')}</div>
     <span class="tiny muted">Из пришедших ${label}: сколько зашли снова спустя 1, 7 и 30 дней</span></div>
+  ${anCities(d.cities)}
   <div class="card col" style="gap:10px"><h2>Деньги ${label}</h2>
     <div class="list small">
       <div class="row between"><span>Взяли заданий / принято</span><b>${o.taken} / ${o.approved}</b></div>
@@ -728,6 +761,14 @@ function anOverview(d, period) {
     <span class="tiny muted">Прибыль = комиссия ${d.fee.percent}% (не меньше ${rub(d.fee.min)}) с принятых заданий минус приветственные бонусы, бонусы за попытку и выплаты пригласившим</span></div>`;
 }
 
+function anCities(c) {
+  if (!c || !c.total) return '';
+  const max = Math.max(1, ...c.rows.map((r) => r.users));
+  return `<div class="card col" style="gap:10px"><div class="row between"><h2>Города</h2><span class="tiny muted">все исполнители</span></div>
+    ${c.rows.length ? c.rows.map((r) => `<div class="col" style="gap:4px"><div class="row between small"><span${r.other ? ' class="muted"' : ''}>${esc(r.name)}</span><b>${r.users}</b></div><div class="meter"><i style="width:${Math.round((r.users / max) * 100)}%"></i></div><span class="tiny muted">${r.active_7} заходили за неделю · ${r.activated} получили оплату</span></div>`).join('')
+      : '<span class="small muted">Пока никто не указал город</span>'}
+    <span class="tiny muted">Не указали город: ${c.unknown} из ${c.total}. Город необязательный, его спрашиваем в профиле</span></div>`;
+}
 function anSources(d) {
   const list = d.sources.slice().sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0));
   return `<div class="card col" style="gap:10px"><h2>Новая ссылка</h2><span class="small muted" style="margin-top:-4px">Дай отдельную ссылку каждому каналу, блогеру или объявлению, и будет видно, кто приводит людей, которые реально работают.</span>
@@ -764,7 +805,7 @@ async function anWorkers() {
 function anRow(w) {
   return `<a class="card col" style="gap:8px;text-decoration:none" href="#/staff/worker/${w.id}">
     <div class="row between" style="align-items:flex-start"><div class="col" style="gap:2px;min-width:0"><b style="overflow-wrap:anywhere">${esc(w.name)}${w.banned ? ' <span class="tag bad">бан</span>' : ''}</b>
-      <span class="tiny muted" style="overflow-wrap:anywhere">${w.username ? '@' + esc(w.username) + ' · ' : ''}${esc(w.source_name)} · пришёл ${dshort(w.created_at)}</span></div>
+      <span class="tiny muted" style="overflow-wrap:anywhere">${w.username ? '@' + esc(w.username) + ' · ' : ''}${esc(w.source_name)}${w.city ? ' · ' + esc(w.city) : ''} · пришёл ${dshort(w.created_at)}</span></div>
       <div class="col" style="gap:0;align-items:flex-end;flex-shrink:0">${signed(w.profit)}<span class="tiny muted">прибыль</span></div></div>
     <div class="row wrap tiny" style="gap:4px 12px;color:var(--ink2)"><span>Принято <b>${w.approved}</b> из ${w.taken}</span><span>Был ${daysAgo(w.last_active_at)}</span><span>${w.days_30} ${plural(w.days_30, 'день', 'дня', 'дней')} из 30</span><span>${gapTxt(w.avg_gap)}</span></div></a>`;
 }
@@ -778,7 +819,8 @@ async function viewWorker(id) {
       <div class="col" style="gap:2px;min-width:0"><h1 style="font-size:22px;overflow-wrap:anywhere">${esc(w.name)}</h1><span class="tiny muted">${w.username ? '@' + esc(w.username) + ' · ' : ''}ID ${w.id}${w.banned ? ' · заблокирован' : ''}</span></div></div>
     <div class="card col" style="gap:10px"><h2>Откуда</h2><div class="list small">
       <div class="row between"><span>Источник</span><b style="text-align:right">${esc(w.source_name)}</b></div>
-      ${w.referrer ? `<div class="row between"><span>Пригласил</span><a href="#/staff/worker/${w.referrer.id}" style="color:#B4501F;font-weight:600">${esc(w.referrer.name)}</a></div>` : ''}
+      ${w.referrer ? `<div class="row between"><span>Пригласил</span><a href="#/staff/worker/${w.referrer.id}" style="color:var(--accent);font-weight:600">${esc(w.referrer.name)}</a></div>` : ''}
+      <div class="row between"><span>Город</span><b>${w.city ? esc(w.city) : '<span class="muted" style="font-weight:500">не указан</span>'}</b></div>
       <div class="row between"><span>Пришёл</span><b>${dshort(w.created_at)}</b></div>
       <div class="row between"><span>Пригласил друзей</span><b>${w.invited}</b></div></div></div>
     <div class="card col" style="gap:10px"><div class="row between"><h2>Заходит</h2><span class="small muted">был ${daysAgo(w.last_active_at)}</span></div>
@@ -839,7 +881,7 @@ async function viewTaskEditor(id, tplData, startStep) {
   const num = (k, label, hint) => `<label class="f">${label}<input type="number" inputmode="numeric" id="f_${k}" value="${esc(t[k])}" min="0"><span class="hint">${hint}</span></label>`;
   const tplRow = (x, i) => {
     const [g, bg, fg] = glyphFor(x.data.category || x.name); const n = (x.data.steps || []).length;
-    return `<button class="pick" data-action="use-tpl" data-i="${i}"><div class="glyph" style="background:${bg};color:${fg}">${esc(g)}</div>
+    return `<button class="pick" data-action="use-tpl" data-i="${i}"><div class="glyph" style="background:${bg};color:${fg}">${g}</div>
       <div class="col" style="flex:1;min-width:0;gap:2px"><b>${esc(x.name)}${x.builtin ? '' : ` <span class="tag" style="vertical-align:2px">${x.shared ? 'общий' : 'мой'}</span>`}</b>
       ${x.hint ? `<span class="small muted">${esc(x.hint)}</span>` : ''}
       <span class="tiny muted">${n} ${plural(n, 'этап', 'этапа', 'этапов')}${x.data.price ? ' · ' + rub(x.data.price) : ''}${x.data.duration_min ? ' · ~' + x.data.duration_min + ' мин' : ''}</span></div>${ICON.next}</button>`;
@@ -858,7 +900,7 @@ async function viewTaskEditor(id, tplData, startStep) {
         <div class="step"><span class="n">02</span><div class="col" style="gap:2px"><b class="small">Разбей на этапы</b><span class="small muted">После каждого этапа человек присылает скриншот или текст.</span></div></div>
         <div class="step"><span class="n">03</span><div class="col" style="gap:2px"><b class="small">Проверь отчёт</b><span class="small muted">Нажми «Принять», и деньги сами придут исполнителю.</span></div></div></div></div>` : ''}
       <h2 style="padding:0 2px">С чего начнём?</h2>
-      <button class="pick" data-action="wiz-blank"><div class="glyph" style="background:var(--ink);color:#fff;font-size:22px">+</div>
+      <button class="pick" data-action="wiz-blank"><div class="glyph" style="background:var(--grad);color:#fff;font-size:24px;font-weight:600">+</div>
         <div class="col" style="flex:1;min-width:0;gap:2px"><b>С чистого листа</b><span class="small muted">Сам опишешь задание и этапы</span></div>${ICON.next}</button>
       <span class="tiny muted" style="padding:6px 2px 0;letter-spacing:.4px">ГОТОВЫЕ ШАБЛОНЫ · ВСЁ МОЖНО ПОМЕНЯТЬ</span>
       ${tpls.templates.map(tplRow).join('')}
@@ -899,6 +941,9 @@ async function viewTaskEditor(id, tplData, startStep) {
       </div>
       <div class="card col" style="gap:14px"><h2>Кто увидит</h2>
         <div class="seg three" id="genderSeg">${Object.entries(GENDER).map(([k, l]) => `<button class="${state.edit.gender === k ? 'on' : ''}" data-action="egender" data-g="${k}">${l}</button>`).join('')}</div>
+        <label class="f" style="border-top:1px solid var(--line);padding-top:14px">Город<input type="text" id="f_city" list="wizCities" maxlength="64" autocomplete="off" value="${esc(t.city || '')}" placeholder="Любой город">
+          <span class="hint">Оставь пустым, чтобы видели все. С городом задание увидят только те, кто указал его в профиле</span></label>
+        <datalist id="wizCities">${((state.me && state.me.cities) || []).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
         <div class="row between" style="gap:12px;border-top:1px solid var(--line);padding-top:14px"><div class="col" style="gap:2px"><span class="small" style="font-weight:600">Сколько раз один человек</span><span class="tiny muted" id="perHint"></span></div>
           <div class="stepper"><button data-action="per" data-d="-1" aria-label="Меньше">−</button><b id="perVal"></b><button data-action="per" data-d="1" aria-label="Больше">+</button></div></div>
       </div>
@@ -994,18 +1039,19 @@ function drawFee() {
 function drawPreview() {
   const d = collectTask(), [g, bg, fg] = glyphFor(d.category), n = d.steps.length;
   document.getElementById('preview').innerHTML = `<div class="card task" style="cursor:default">
-      <div class="glyph" style="background:${bg};color:${fg}">${esc(g)}</div>
+      <div class="glyph" style="background:${bg};color:${fg}">${g}</div>
       <div class="col" style="flex:1;min-width:0;gap:3px"><span class="t-title">${esc(d.title || 'Без названия')}</span>
-        <span class="small muted">${esc(d.category)} · ${n} ${plural(n, 'этап', 'этапа', 'этапов')} · ~${d.duration_min} мин${d.gender !== 'any' ? ' · ' + (d.gender === 'female' ? 'для женщин' : 'для мужчин') : ''}</span></div>
+        <span class="small muted">${esc(d.category)} · ${n} ${plural(n, 'этап', 'этапа', 'этапов')} · ~${d.duration_min} мин${d.gender !== 'any' ? ' · ' + (d.gender === 'female' ? 'для женщин' : 'для мужчин') : ''}${d.city ? ' · ' + esc(d.city) : ''}</span></div>
       <span class="price">+${rub(d.price)}</span></div>
     ${d.description.trim() ? `<div class="card pre small">${esc(d.description)}</div>` : ''}
     <div class="card col" style="gap:12px"><div class="steps">${d.steps.map((s, i) => `<div class="step"><span class="n">${String(i + 1).padStart(2, '0')}</span>
       <div class="col" style="gap:3px;min-width:0"><b class="small">${esc(s.title)}</b>${s.instruction.trim() ? `<span class="small muted pre">${linkify(s.instruction)}</span>` : ''}
-      <span class="tiny" style="color:#B4501F">Подтверждение: ${PROOF[s.proof]}</span></div></div>`).join('')}</div></div>`;
+      <span class="tiny" style="color:var(--accent)">Подтверждение: ${PROOF[s.proof]}</span></div></div>`).join('')}</div></div>`;
   const w = [];
   d.steps.forEach((s, i) => { if (!s.instruction.trim()) w.push(`У этапа ${String(i + 1).padStart(2, '0')} нет инструкции. Исполнитель может не понять, что делать`); });
   if (d.steps.every((s) => s.proof === 'none')) w.push('Ни один этап не просит отчёт, проверить выполнение не получится');
   if (!d.description.trim()) w.push('Нет описания: в карточке будет только название');
+  if (d.city) w.push(`Задание увидят только те, кто указал город «${d.city}» в профиле. Если людей мало, оставь поле пустым`);
   if (d.min_seconds > d.duration_min * 60) w.push(`Минимальное время (${d.min_seconds} с) больше длительности задания (${d.duration_min} мин)`);
   if (d.per_user_limit !== 1 && !d.repeat_hours) w.push('Один человек сможет повторять задание сразу же. Если нужно, поставь паузу в разделе «Дополнительно»');
   document.getElementById('warns').innerHTML = w.length
@@ -1017,12 +1063,12 @@ function collectTask() {
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, gender: state.edit.gender, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
+    per_user_limit: state.edit.per, gender: state.edit.gender, city: v('city').trim(), status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
   document.getElementById('steps').innerHTML = s.map((st, i) => `<div class="stepedit">
-    <div class="row between"><span class="mono small" style="color:#B4501F">Этап ${String(i + 1).padStart(2, '0')}${s.length > 1 ? ` из ${String(s.length).padStart(2, '0')}` : ''}</span>
+    <div class="row between"><span class="mono small" style="color:var(--accent)">Этап ${String(i + 1).padStart(2, '0')}${s.length > 1 ? ` из ${String(s.length).padStart(2, '0')}` : ''}</span>
       <div class="row" style="gap:4px">${s.length > 1 ? `<button class="icon-btn" data-action="step-up" data-i="${i}" aria-label="Поднять этап ${i + 1}" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button><button class="icon-btn" data-action="step-down" data-i="${i}" aria-label="Опустить этап ${i + 1}" ${i === s.length - 1 ? 'disabled' : ''}>${ICON.down}</button><button class="icon-btn" data-action="step-del" data-i="${i}" aria-label="Удалить этап ${i + 1}">${ICON.x}</button>` : ''}</div></div>
     <label class="f">Название этапа<input type="text" data-step="${i}" data-k="title" value="${esc(st.title)}" maxlength="128" placeholder="Например: пройти опрос"><span class="err" data-err="step${i}"></span></label>
     <label class="f">Что сделать<textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Открой ссылку https://… и ответь на все вопросы">${esc(st.instruction)}</textarea><span class="hint">Пиши по шагам. Ссылки станут кликабельными</span></label>
@@ -1094,6 +1140,8 @@ document.addEventListener('click', async (e) => {
     }
     else if (act === 'ticket-more') { const i = document.getElementById('tr' + el.dataset.id); if (!i.value.trim()) return; await api('/api/support/' + el.dataset.id, { body: { text: i.value.trim() } }); toast('Отправлено'); viewSupport(); }
     else if (act === 'use-tpl') { const x = state.templates[+el.dataset.i]; haptic(); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo' })) }, 1); }
+    else if (act === 'info') infoSheet(el.dataset.k);
+    else if (act === 'save-city') { const v = document.getElementById('cityInp').value.trim(); el.disabled = true; try { const r = await api('/api/profile', { body: { city: v } }); haptic('ok'); toast(r.city ? `Город: ${r.city}` : 'Город убран'); state.me = null; route(); } catch (err) { el.disabled = false; } }
     else if (act === 'anview') { state.anView = el.dataset.v; haptic(); viewStaff(); }
     else if (act === 'anperiod') { state.anPeriod = el.dataset.v; haptic(); viewStaff(); }
     else if (act === 'ansort') { state.anW.sort = el.dataset.v; state.anW.offset = 0; haptic(); viewStaff(); }
@@ -1152,6 +1200,31 @@ document.addEventListener('input', (e) => {
   btn.disabled = !ok; btn.textContent = ok ? `Вывести ${rub(n)}` : 'Вывести';
 });
 function syncSupportDraft() { const sel = document.getElementById('stask'); if (sel) state.support.task = sel.value; }
+// ---------------------------------------------------------------- подсказки «?»
+function infoContent(k) {
+  const me = state.me || {}, I = (d) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const IC = { photo: I('<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/>'), text: I('<path d="M5 6h14M5 11h14M5 16h9"/>'), done: I('<path d="M5 12.5l4.5 4.5L19 7.5"/>'), coin: I('<circle cx="12" cy="12" r="9"/><path d="M10 8h3a2 2 0 0 1 0 4h-3v5M9 14h5"/>'), clock: I('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'), gift: I('<rect x="3" y="9" width="18" height="12" rx="2"/><path d="M12 9v12M3 13h18M12 9S10 4 7.5 5.5 9 9 12 9zM12 9s2-5 4.5-3.5S15 9 12 9z"/>'), link: I('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'), pct: I('<path d="M19 5 5 19"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>'), users: I('<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14.5a6.5 6.5 0 0 1 3.5 5.5"/>') };
+  const row = (t, d, ic) => `<div class="row" style="gap:12px;align-items:flex-start"><span class="tile" style="width:36px;height:36px;border-radius:12px">${IC[ic]}</span><div class="col" style="gap:2px"><b class="small">${t}</b><span class="small muted" style="line-height:1.45">${d}</span></div></div>`;
+  if (k === 'steps') return ['Как проходить задание', `<span class="small muted" style="line-height:1.5">Задание разбито на этапы. Идёшь по порядку: следующий этап откроется, когда пришлёшь подтверждение по текущему.</span>
+    ${row('Скриншот', 'Фото экрана из галереи, как просит инструкция.', 'photo')}${row('Текст', 'Ответ своими словами, обычно 2–3 предложения.', 'text')}${row('Без отчёта', 'Просто сделай, что написано, и нажми «Готово».', 'done')}
+    <div class="banner small" style="line-height:1.45">Менеджер проверит отчёт до ${me.review_days || 3} дн. Деньги придут на баланс сразу после проверки, бот пришлёт уведомление.</div>`];
+  if (k === 'withdraw') return ['Как вывести деньги', `${row('От ' + rub(me.min_withdraw || 0), 'Это минимальная сумма заявки. Пока меньше, копи на заданиях.', 'coin')}
+    ${row('1–3 дня', 'Столько обычно занимает перевод. Статус заявки видно здесь же.', 'clock')}${row('Приветственный бонус', 'Выводится вместе с остальными деньгами после первого принятого задания.', 'gift')}
+    <span class="small muted" style="line-height:1.5">Комиссии за вывод нет. Деньги за задание приходят на баланс после проверки менеджером.</span>`];
+  if (k === 'refs') return ['Как работают приглашения', `${row('Твоя ссылка', 'Отправь её другу. Он запускает бота по ней и становится твоим приглашённым.', 'link')}
+    ${row(me.ref ? me.ref.l1 + '% с друга' : 'Процент с друга', 'Когда друг получает оплату за задание, тебе сверху начисляется этот процент.', 'pct')}${row(me.ref ? me.ref.l2 + '% с друзей друга' : 'Второй уровень', 'Если твой друг тоже кого-то пригласит, процент идёт и с них.', 'users')}
+    <span class="small muted" style="line-height:1.5">У друзей ничего не вычитается: процент платит сервис.</span>`];
+  return ['Подсказка', ''];
+}
+function infoSheet(k) {
+  const [title, body] = infoContent(k), prev = document.activeElement;
+  const el = document.createElement('div'); el.className = 'isheet';
+  el.innerHTML = `<div role="dialog" aria-modal="true" aria-label="${esc(title)}"><span class="grip" aria-hidden="true"></span><h2 style="font-size:20px">${esc(title)}</h2>${body}<button class="btn wide" data-x="1">Понятно</button></div>`;
+  const close = () => { el.remove(); if (prev && prev.focus) prev.focus(); };
+  el.addEventListener('click', (ev) => { ev.stopPropagation(); if (ev.target === el || ev.target.closest('[data-x]')) close(); });
+  el.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') close(); });
+  document.body.appendChild(el); haptic(); el.querySelector('[data-x]').focus();
+}
 function promptInput(title, placeholder) {
   return new Promise((res) => {
     const lb = document.createElement('div'); lb.className = 'lightbox'; lb.style.alignItems = 'flex-end'; lb.style.padding = '0';
@@ -1207,7 +1280,7 @@ async function route() {
 window.addEventListener('hashchange', route);
 if (tg) {
   tg.ready(); tg.expand();
-  try { tg.setHeaderColor('#FFF8EF'); tg.setBackgroundColor('#FBF7F1'); } catch (e) {}
+  try { tg.setHeaderColor('#F7DCE2'); tg.setBackgroundColor('#FBF7F3'); } catch (e) {}
   tg.BackButton.onClick(() => { const e = state.edit; if (e && e.isNew && e.step > 0 && location.hash.startsWith('#/staff/task/')) { wizGo(e.step - 1); return; } history.length > 1 ? history.back() : (location.hash = '#/'); });
   const sp = tg.initDataUnsafe && tg.initDataUnsafe.start_param;
   if (sp && /^task_\d+$/.test(sp) && !location.hash) location.hash = '#/task/' + sp.slice(5);

@@ -266,9 +266,11 @@ async def _count(session: AsyncSession, *conds) -> int:
 async def task_available(session: AsyncSession, task: Task, user_id: int) -> bool:
     if task.status != "active":
         return False
-    if task.gender in ("male", "female"):
+    if task.gender in ("male", "female") or task.city:
         u = await session.get(User, user_id)
-        if not u or u.gender != task.gender:
+        if not u or (task.gender in ("male", "female") and u.gender != task.gender):
+            return False
+        if task.city and normalize_city(u.city).lower() != task.city.lower():
             return False
     if await session.get(HiddenTask, (user_id, task.id)):
         return False
@@ -306,6 +308,29 @@ async def gender_hidden_count(session: AsyncSession, user: User) -> int:
         return 0
     return (await session.execute(
         select(func.count(Task.id)).where(Task.status == "active", Task.gender.in_(("male", "female")))
+    )).scalar_one()
+
+
+POPULAR_CITIES = ["Москва", "Санкт-Петербург", "Новосибирск", "Екатеринбург", "Казань", "Нижний Новгород",
+                  "Красноярск", "Челябинск", "Самара", "Уфа", "Ростов-на-Дону", "Краснодар", "Омск", "Воронеж",
+                  "Пермь", "Волгоград", "Минск", "Алматы", "Астана", "Ташкент"]
+
+
+def normalize_city(value: str | None) -> str:
+    """«  санкт-петербург » → «Санкт-петербург»: пробелы схлопнуты, первая буква заглавная, ё сохраняется."""
+    v = " ".join(str(value or "").split())[:64]
+    for c in POPULAR_CITIES:
+        if c.lower() == v.lower():
+            return c
+    return v[:1].upper() + v[1:]
+
+
+async def city_hidden_count(session: AsyncSession, user: User) -> int:
+    """Сколько активных заданий привязано к городу, пока сам город не указан."""
+    if user.city:
+        return 0
+    return (await session.execute(
+        select(func.count(Task.id)).where(Task.status == "active", Task.city.is_not(None))
     )).scalar_one()
 
 
@@ -860,7 +885,7 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "steps")
 
 BUILTIN_TEMPLATES = [
     {"name": "Оценка дизайна", "hint": "Сравнить варианты логотипа, баннера или экрана", "data": {"description": "Покажи 2–4 варианта и узнай, какой нравится людям и почему.", "title": "Выбрать лучший вариант дизайна", "category": "Дизайн", "price": "100",

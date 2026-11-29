@@ -142,6 +142,7 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
         "owner": owner_cache[key],
         "description": t.description if full else t.description[:160],
         "gender": t.gender,
+        "city": t.city,
         "per_user_limit": t.per_user_limit,
     }
     if full:
@@ -208,6 +209,9 @@ async def me(request: web.Request) -> web.Response:
         "unread": await S.unread_count(session, user, settings.admin_ids),
         "current": await current_json(session, user.id),
         "gender": user.gender,
+        "city": user.city,
+        "city_hidden": await S.city_hidden_count(session, user),
+        "cities": S.POPULAR_CITIES,
         "gender_hidden": await S.gender_hidden_count(session, user),
         "locked_bonus": money(await S.locked_bonus(session, user.id)),
         "payout_methods": [{"id": k, "name": v, "live": k in S.PAYOUT_LIVE} for k, v in S.PAYOUT_METHODS.items()],
@@ -217,12 +221,19 @@ async def me(request: web.Request) -> web.Response:
 
 
 async def set_profile(request: web.Request) -> web.Response:
+    """Меняет только присланные поля: пол и/или город (пустая строка или null — не указан)."""
     data = await body(request)
-    gender = data.get("gender")
-    if gender not in ("male", "female", None):
-        raise ApiError("bad_field", 400, field="gender")
-    request["user"].gender = gender
-    return web.json_response({"ok": True, "gender": gender})
+    user = request["user"]
+    if "gender" in data:
+        if data["gender"] not in ("male", "female", None, ""):
+            raise ApiError("bad_field", 400, field="gender")
+        user.gender = data["gender"] or None
+    if "city" in data:
+        city = S.normalize_city(data["city"])
+        if city and len(city) < 2:
+            raise ApiError("bad_field", 400, field="city")
+        user.city = city or None
+    return web.json_response({"ok": True, "gender": user.gender, "city": user.city})
 
 
 async def check_sub(request: web.Request) -> web.Response:
@@ -491,7 +502,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "id": t.id, "title": t.title, "category": t.category, "description": t.description,
         "price": money(t.price), "duration_min": t.duration_min, "daily_limit": t.daily_limit,
         "total_limit": t.total_limit, "repeat_hours": t.repeat_hours, "min_seconds": t.min_seconds,
-        "per_user_limit": t.per_user_limit, "gender": t.gender,
+        "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city,
         "status": t.status, "owner": {"id": owner.id, "name": owner.full_name} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
     }
@@ -568,6 +579,8 @@ def _validate_task(data: dict, partial: bool) -> dict:
         if data["gender"] not in ("any", "male", "female"):
             raise ApiError("bad_field", 400, field="gender")
         out["gender"] = data["gender"]
+    if "city" in data:
+        out["city"] = S.normalize_city(data["city"]) or None
     if "status" in data:
         if data["status"] not in ("draft", "active", "archived"):
             raise ApiError("bad_field", 400, field="status")
@@ -1001,6 +1014,7 @@ async def staff_analytics(request: web.Request) -> web.Response:
     return web.json_response({
         "overview": await A.overview(session, days),
         "sources": await A.sources_report(session, me_bot.username),
+        "cities": await A.cities_report(session),
         "fee": {"percent": float(await S.get_num(session, "fee_percent")), "min": float(await S.get_num(session, "fee_min"))},
     })
 
