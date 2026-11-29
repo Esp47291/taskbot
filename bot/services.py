@@ -9,6 +9,8 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import json
@@ -25,8 +27,10 @@ from .db import (
     Submission,
     Task,
     Ticket,
+    TrafficSource,
     Transaction,
     User,
+    UserDay,
     Withdrawal,
     utcnow,
 )
@@ -170,32 +174,51 @@ async def get_or_create_user(
     admin_ids: set[int] | None = None,
 ) -> tuple[User, bool]:
     user = await session.get(User, tg_id)
+    now = utcnow()
     if user:
         user.username = username
         user.full_name = full_name[:256]
-        user.last_active_at = utcnow()
+        if user.last_active_at is None or to_local(user.last_active_at).date() != to_local(now).date():
+            await mark_active_day(session, user.id, now)
+        user.last_active_at = now
         if user.bot_blocked:
             user.bot_blocked = False
         return user, False
 
-    referrer_id = None
+    referrer_id, source = None, None
     if ref_arg and ref_arg.isdigit() and int(ref_arg) != tg_id:
         if await session.get(User, int(ref_arg)):
-            referrer_id = int(ref_arg)
+            referrer_id, source = int(ref_arg), "ref"
+    elif ref_arg and ref_arg.startswith(SOURCE_PREFIX):
+        code = ref_arg[len(SOURCE_PREFIX):].lower()
+        if await session.scalar(select(TrafficSource.id).where(TrafficSource.code == code)):
+            source = code
     user = User(
         id=tg_id,
         username=username,
         full_name=full_name[:256],
         referrer_id=referrer_id,
+        source=source,
         role="admin" if admin_ids and tg_id in admin_ids else "user",
         balance=Decimal("0"),
     )
     session.add(user)
     await session.flush()
+    await mark_active_day(session, user.id, now)
     bonus = await get_num(session, "welcome_bonus")
     if bonus > 0:
         await change_balance(session, user.id, bonus.quantize(CENT), "welcome", "Приветственный бонус")
     return user, True
+
+
+SOURCE_PREFIX = "src_"
+
+
+async def mark_active_day(session: AsyncSession, user_id: int, now: datetime | None = None) -> None:
+    """Отметить, что пользователь заходил сегодня (по TZ). Повторная отметка за день ничего не делает."""
+    day = to_local(now or utcnow()).date()
+    ins = pg_insert if session.bind.dialect.name == "postgresql" else sqlite_insert
+    await session.execute(ins(UserDay).values(user_id=user_id, day=day).on_conflict_do_nothing())
 
 
 async def find_user(session: AsyncSession, query: str) -> User | None:

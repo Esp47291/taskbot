@@ -46,6 +46,8 @@ class User(Base):
     bot_blocked: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     last_active_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    # откуда пришёл: код рекламной ссылки (traffic_sources.code), "ref" — по приглашению, None — сам
+    source: Mapped[str | None] = mapped_column(String(32), index=True)
 
 
 class Task(Base):
@@ -242,6 +244,29 @@ class TaskTemplate(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class TrafficSource(Base):
+    """Отслеживаемая ссылка t.me/<bot>?start=src_<code> — канал, реклама, блогер."""
+
+    __tablename__ = "traffic_sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True)
+    name: Mapped[str] = mapped_column(String(64))
+    cost: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))  # сколько потрачено на этот источник
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class UserDay(Base):
+    """День, в который пользователь заходил в бота или Mini App (по местному времени)."""
+
+    __tablename__ = "user_days"
+    __table_args__ = (Index("ix_user_days_day", "day"),)
+
+    user_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+
+
 def make_engine(url: str) -> AsyncEngine:
     kwargs = {}
     if url.startswith("postgresql"):
@@ -264,7 +289,24 @@ MIGRATIONS_PG = [
     "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS task_id INTEGER",
     "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS target_user_id BIGINT",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS from_staff BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS source VARCHAR(32)",
+    "CREATE INDEX IF NOT EXISTS ix_users_source ON users (source)",
+    "UPDATE users SET source = 'ref' WHERE source IS NULL AND referrer_id IS NOT NULL",
 ]
+
+# История посещений до появления user_days: восстанавливаем по действиям (один раз, пока таблица пустая).
+# Дни считаются по Москве, как и новые записи (TZ по умолчанию).
+BACKFILL_DAYS_PG = """
+INSERT INTO user_days (user_id, day)
+SELECT DISTINCT user_id, CAST((ts AT TIME ZONE 'UTC') AT TIME ZONE :tz AS DATE) FROM (
+    SELECT user_id, created_at AS ts FROM events
+    UNION ALL SELECT user_id, started_at FROM submissions
+    UNION ALL SELECT user_id, submitted_at FROM submissions WHERE submitted_at IS NOT NULL
+    UNION ALL SELECT id, created_at FROM users
+    UNION ALL SELECT id, last_active_at FROM users
+) t
+ON CONFLICT DO NOTHING
+"""
 
 
 async def init_db(engine: AsyncEngine) -> None:
@@ -283,6 +325,9 @@ async def init_db(engine: AsyncEngine) -> None:
             if not has:
                 await conn.execute(text("ALTER TABLE tasks ADD COLUMN per_user_limit INTEGER NOT NULL DEFAULT 1"))
                 await conn.execute(text("UPDATE tasks SET per_user_limit = 0 WHERE repeat_hours > 0"))
+            if not (await conn.execute(text("SELECT 1 FROM user_days LIMIT 1"))).first():
+                import os
+                await conn.execute(text(BACKFILL_DAYS_PG), {"tz": os.getenv("TZ", "Europe/Moscow")})
             # старые сообщения: сторона по отправителю
             await conn.execute(text(
                 "UPDATE messages SET from_staff = TRUE WHERE from_staff = FALSE AND sender_id <> worker_id"

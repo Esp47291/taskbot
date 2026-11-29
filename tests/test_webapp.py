@@ -26,12 +26,14 @@ TOKEN = "123456:TEST"
 ADMIN, MANAGER, OTHER, WORKER = 1, 300, 301, 500
 
 
-def init_data(uid: int, token: str = TOKEN, age: int = 0) -> str:
+def init_data(uid: int, token: str = TOKEN, age: int = 0, start: str | None = None) -> str:
     fields = {
         "auth_date": str(int(time.time()) - age),
         "query_id": "AAA",
         "user": json.dumps({"id": uid, "first_name": f"User{uid}", "username": f"u{uid}"}, separators=(",", ":")),
     }
+    if start:
+        fields["start_param"] = start
     check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
     secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
     fields["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()

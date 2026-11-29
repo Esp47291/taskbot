@@ -134,6 +134,14 @@ details.adv summary{list-style:none;display:flex;justify-content:space-between;a
 details.adv summary::-webkit-details-marker{display:none}
 details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.adv[open] .chev{transform:rotate(180deg)}
 @media (prefers-reduced-motion:reduce){details.adv .chev{transition:none}}
+.bars{display:flex;align-items:flex-end;gap:2px;height:120px}
+.bars div{flex:1;position:relative;height:100%;min-width:0}
+.bars i,.bars b{position:absolute;left:0;right:0;bottom:0;border-radius:3px 3px 0 0}
+.bars i{background:#EBD9C4}.bars b{background:var(--accent)}
+.lg{width:10px;height:10px;border-radius:3px;display:inline-block}
+.meter{height:8px;border-radius:4px;background:#F1EBE2;overflow:hidden}.meter i{display:block;height:100%;background:var(--h3);border-radius:4px}
+.abtns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.abtns .btn{height:40px;font-size:13.5px;padding:0 8px;white-space:nowrap}
+.cal{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px}.cal i{aspect-ratio:1;border-radius:4px;background:#F1EBE2}.cal i.on{background:var(--h3)}
 .icon-btn{width:36px;height:36px;border-radius:18px;border:1px solid var(--line2);background:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .kpi{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .kpi .card{padding:14px}.kpi b{display:block;font-size:22px;font-weight:800;letter-spacing:-.5px;margin-top:4px}
@@ -545,11 +553,12 @@ async function viewStaff() {
   const me = await loadMe();
   if (!me.is_staff) { location.hash = '#/'; return; }
   const tabs = [['overview', 'Обзор'], ['tasks', 'Задания'], ['reviews', 'Проверка']];
+  if (me.is_admin) tabs.splice(1, 0, ['analytics', 'Аналитика']);
   if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['settings', 'Настройки']);
   if (!tabs.some(([k]) => k === state.staffTab)) state.staffTab = 'overview';
   const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="tag">${me.is_admin ? 'админ' : 'менеджер'}</span></div>
     <div class="chips">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
-  const fn = { overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, payouts: staffPayouts, support: staffSupport, finance: staffFinance, settings: staffSettings }[state.staffTab];
+  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, payouts: staffPayouts, support: staffSupport, finance: staffFinance, settings: staffSettings }[state.staffTab];
   const body = await fn();
   render(head + `<div style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
   document.querySelectorAll('img[data-photo]').forEach(loadPhoto);
@@ -560,7 +569,7 @@ async function staffUsers() {
   const { users } = await api('/api/staff/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
   return `<div class="row"><input type="text" id="uq" value="${esc(q)}" placeholder="@username, имя или ID" aria-label="Поиск пользователя"><button class="btn" style="height:44px" data-action="user-search">Найти</button></div>
     <span class="tiny muted">${q ? 'Результаты поиска' : 'Последние зарегистрированные'}</span>` + (users.length ? users.map((u) => `<div class="card col" style="gap:10px">
-      <div class="row"><div class="avatar" style="background:${glyphFor(u.name || '?')[1]};color:var(--ink)">${esc((u.name || '?')[0])}</div><div class="col" style="gap:2px;min-width:0;flex:1"><b>${esc(u.name || 'Без имени')}</b>
+      <div class="row"><div class="avatar" style="background:${glyphFor(u.name || '?')[1]};color:var(--ink)">${esc((u.name || '?')[0])}</div><div class="col" style="gap:2px;min-width:0;flex:1"><b>${esc(u.name || 'Без имени')}</b>${u.role === 'user' ? `<a class="tiny" href="#/staff/worker/${u.id}" style="color:#B4501F;font-weight:600;text-decoration:none">Аналитика →</a>` : ''}
         <span class="tiny muted" style="overflow-wrap:anywhere">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${u.id}${u.gender ? ' · ' + (u.gender === 'female' ? 'ж' : 'м') : ''}${u.is_banned ? ' · заблокирован' : ''}${u.bot_blocked ? ' · бот заблокирован' : ''}</span></div></div>
       <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="col" style="gap:0"><span class="tiny muted">Баланс</span><b>${rub(u.balance)}</b></div><div class="col" style="gap:0"><span class="tiny muted">Принято</span><b>${u.approved}</b></div><div class="col" style="gap:0"><span class="tiny muted">Жалоб</span><b>${u.complaints}</b></div></div>
       ${u.is_root_admin ? '<span class="tag">главный админ</span>' : `<div class="seg"><button class="${u.role === 'user' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="user">Исполнитель</button><button class="${u.role === 'manager' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="manager">Менеджер</button></div>`}
@@ -666,6 +675,128 @@ async function staffManagers() {
 }
 async function loadPhoto(img) {
   try { const res = await api('/api/staff/photo/' + img.dataset.photo, { raw: true }); if (!res.ok) return; const url = URL.createObjectURL(await res.blob()); state.blobs.push(url); img.src = url; } catch (e) {}
+}
+
+// ---------------------------------------------------------------- аналитика исполнителей (админ)
+const AN_PERIODS = [['7', '7 дней'], ['30', '30 дней'], ['90', '90 дней'], ['all', 'Всё']];
+const AN_SORTS = [['profit', 'Прибыль'], ['tasks', 'Задания'], ['recent', 'Заходили'], ['new', 'Новые'], ['days', 'Активность']];
+const dshort = (iso) => new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+const pct = (v) => (v == null ? '—' : v + '%');
+const signed = (v) => `<b style="color:${v > 0 ? 'var(--green)' : v < 0 ? 'var(--warn)' : 'inherit'}">${v > 0 ? '+' : v < 0 ? '−' : ''}${rub(Math.abs(v))}</b>`;
+const daysAgo = (iso) => { const d = Math.floor((Date.now() - new Date(iso)) / 864e5); return d <= 0 ? 'сегодня' : d === 1 ? 'вчера' : `${d} ${plural(d, 'день', 'дня', 'дней')} назад`; };
+const gapTxt = (g) => (g == null ? 'заходил один раз' : g <= 1.2 ? 'заходит каждый день' : `раз в ${String(g).replace('.', ',')} дн.`);
+const stat = (label, value, sub) => `<div class="col" style="gap:0;min-width:0"><span class="tiny muted">${label}</span><b>${value}</b>${sub ? `<span class="tiny muted">${sub}</span>` : ''}</div>`;
+
+async function staffAnalytics() {
+  const view = state.anView || 'overview';
+  const seg = `<div class="seg three">${[['overview', 'Обзор'], ['sources', 'Источники'], ['workers', 'Люди']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-action="anview" data-v="${k}">${l}</button>`).join('')}</div>`;
+  if (view === 'workers') return seg + await anWorkers();
+  const period = state.anPeriod || '30';
+  const d = await api('/api/staff/analytics?period=' + period);
+  return seg + (view === 'sources' ? anSources(d) : anOverview(d, period));
+}
+
+function anOverview(d, period) {
+  const o = d.overview, first = o.funnel[0].count || 0;
+  const max = Math.max(1, ...o.series.map((x) => x.active));
+  const label = period === 'all' ? 'за всё время' : `за ${period} дней`;
+  return `<div class="seg four">${AN_PERIODS.map(([k, l]) => `<button class="${period === k ? 'on' : ''}" data-action="anperiod" data-v="${k}">${l}</button>`).join('')}</div>
+  <div class="kpi">
+    <div class="card">${stat('Новых', o.new, label)}</div>
+    <div class="card">${stat('Заходили', o.active, `сегодня ${o.active_today} · за 7 дн. ${o.active_7}`)}</div>
+    <div class="card">${stat('Дошли до оплаты', pct(o.activation_pct), `${o.activated} из ${o.new} новых`)}</div>
+    <div class="card">${stat('Прибыль', signed(Math.round(o.profit)), o.per_active != null ? `${rub(Math.round(o.per_active))} с активного` : 'нет активных')}</div>
+  </div>
+  <div class="card col" style="gap:12px">
+    <div class="row between"><h2>По дням</h2><span class="row tiny muted" style="gap:10px"><span class="row" style="gap:4px"><i class="lg" style="background:#EBD9C4"></i>заходили</span><span class="row" style="gap:4px"><i class="lg" style="background:var(--accent)"></i>новые</span></span></div>
+    <div class="bars" role="img" aria-label="Активные и новые исполнители по дням: максимум ${max} в день">${o.series.map((x) => `<div title="${dshort(x.day)}: заходили ${x.active}, новых ${x.new}"><i style="height:${(x.active / max) * 100}%"></i><b style="height:${(Math.min(x.new, x.active || x.new) / max) * 100}%"></b></div>`).join('')}</div>
+    <div class="row between tiny muted"><span>${dshort(o.series[0].day)}</span><span>сегодня</span></div>
+  </div>
+  <div class="card col" style="gap:10px"><h2>Путь новичка</h2><span class="tiny muted" style="margin-top:-4px">Сколько из пришедших ${label} дошли до каждого шага</span>
+    ${o.funnel.map((f, i) => { const p = first ? Math.round((f.count / first) * 100) : 0; return `<div class="col" style="gap:4px"><div class="row between small"><span>${f.name}</span><span><b>${f.count}</b> <span class="muted">${i ? p + '%' : ''}</span></span></div><div class="meter"><i style="width:${first ? Math.max(p, f.count ? 2 : 0) : 0}%"></i></div></div>`; }).join('')}
+  </div>
+  <div class="card col" style="gap:10px"><h2>Возвращаются</h2>
+    <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${o.retention.map((r) => stat(r.day === 1 ? 'На след. день' : r.day === 7 ? 'Через неделю' : 'Через месяц', pct(r.pct), r.base ? `${r.back} из ${r.base}` : 'пока рано')).join('')}</div>
+    <span class="tiny muted">Из пришедших ${label}: сколько зашли снова спустя 1, 7 и 30 дней</span></div>
+  <div class="card col" style="gap:10px"><h2>Деньги ${label}</h2>
+    <div class="list small">
+      <div class="row between"><span>Взяли заданий / принято</span><b>${o.taken} / ${o.approved}</b></div>
+      <div class="row between"><span>Выплачено исполнителям</span><b>${rub(o.paid)}</b></div>
+      <div class="row between"><span>Комиссия платформы</span><b>${rub(o.fee)}</b></div>
+      <div class="row between"><span>Бонусы и реферальные</span><b>−${rub(o.cost)}</b></div>
+      <div class="row between"><span>Прибыль</span>${signed(o.profit)}</div></div>
+    <span class="tiny muted">Прибыль = комиссия ${d.fee.percent}% (не меньше ${rub(d.fee.min)}) с принятых заданий минус приветственные бонусы, бонусы за попытку и выплаты пригласившим</span></div>`;
+}
+
+function anSources(d) {
+  const list = d.sources.slice().sort((a, b) => (a.archived ? 1 : 0) - (b.archived ? 1 : 0));
+  return `<div class="card col" style="gap:10px"><h2>Новая ссылка</h2><span class="small muted" style="margin-top:-4px">Дай отдельную ссылку каждому каналу, блогеру или объявлению, и будет видно, кто приводит людей, которые реально работают.</span>
+    <label class="f">Где разместишь<input type="text" id="srcName" maxlength="64" placeholder="Например: Авито"></label>
+    <label class="f">Цена размещения, ₽<input type="number" inputmode="decimal" id="srcCost" min="0" placeholder="0, если бесплатно"></label>
+    <button class="btn" data-action="src-new">Создать ссылку</button></div>
+  <span class="tiny muted" style="padding:0 2px">Цифры за всё время. «Итог» = прибыль с этих людей минус затраты на рекламу</span>` +
+  list.map((s) => `<div class="card col" style="gap:10px;${s.archived ? 'opacity:.6' : ''}">
+    <div class="row between"><b>${esc(s.name)}</b>${s.archived ? '<span class="tag">архив</span>' : s.builtin ? '<span class="tag">без ссылки</span>' : ''}</div>
+    ${s.link ? `<div class="mono small" style="background:var(--bg);border-radius:12px;padding:10px 12px;overflow-wrap:anywhere">${esc(s.link)}</div>` : ''}
+    <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${stat('Пришли', s.users, `${s.active_7} за неделю`)}${stat('До оплаты', s.activated, pct(s.activation_pct))}${stat('Заданий', s.tasks)}</div>
+    <div class="list small">
+      <div class="row between"><span>Прибыль с этих людей</span>${signed(s.profit)}</div>
+      ${s.builtin ? '' : `<div class="row between"><span>Потрачено на рекламу</span><b>${rub(s.ad_cost)}</b></div>
+      ${s.per_activated != null ? `<div class="row between"><span>Цена одного работника</span><b>${rub(s.per_activated)}</b></div>` : ''}
+      <div class="row between"><span>Итог</span>${signed(s.result)}</div>`}</div>
+    <div class="abtns">${s.link ? `<button class="btn ghost" data-action="src-copy" data-v="${esc(s.link)}">Копировать</button>` : ''}${s.users ? `<button class="btn ghost" data-action="src-workers" data-v="${s.key == null ? '' : esc(s.key)}" data-n="${esc(s.name)}">Кто пришёл</button>` : ''}${s.id ? `<button class="btn ghost" data-action="src-cost" data-id="${s.id}">Затраты</button><button class="btn ghost" data-action="src-arch" data-id="${s.id}" data-a="${s.archived ? '' : '1'}">${s.archived ? 'Вернуть' : 'В архив'}</button>` : ''}</div>
+  </div>`).join('');
+}
+
+async function anWorkers() {
+  const f = state.anW || (state.anW = { sort: 'profit', q: '', source: null, sourceName: '', offset: 0 });
+  const qs = new URLSearchParams({ sort: f.sort, q: f.q, offset: 0, limit: f.offset + 30 });
+  if (f.source != null) qs.set('source', f.source);
+  const d = await api('/api/staff/analytics/workers?' + qs);
+  state.anRows = d.workers;
+  return `<div class="row"><input type="text" id="anq" value="${esc(f.q)}" placeholder="Имя, @ник или ID" aria-label="Поиск исполнителя"><button class="btn" style="height:44px" data-action="an-search">Найти</button></div>
+    <div class="chips">${AN_SORTS.map(([k, l]) => `<button class="chip sm ${f.sort === k ? 'on' : ''}" data-action="ansort" data-v="${k}">${l}</button>`).join('')}</div>
+    ${f.source != null ? `<div class="row between banner" style="flex-direction:row;padding:10px 14px"><span class="small">Источник: <b>${esc(f.sourceName)}</b></span><button class="btn link" style="height:36px" data-action="an-unsrc">Сбросить</button></div>` : ''}
+    <span class="tiny muted" style="padding:0 2px">${d.total} ${plural(d.total, 'исполнитель', 'исполнителя', 'исполнителей')}</span>
+    ${d.workers.length ? d.workers.map(anRow).join('') : '<div class="card empty">Никого не нашли</div>'}
+    ${d.total > d.workers.length ? `<button class="btn ghost" data-action="an-more">Показать ещё</button>` : ''}`;
+}
+function anRow(w) {
+  return `<a class="card col" style="gap:8px;text-decoration:none" href="#/staff/worker/${w.id}">
+    <div class="row between" style="align-items:flex-start"><div class="col" style="gap:2px;min-width:0"><b style="overflow-wrap:anywhere">${esc(w.name)}${w.banned ? ' <span class="tag bad">бан</span>' : ''}</b>
+      <span class="tiny muted" style="overflow-wrap:anywhere">${w.username ? '@' + esc(w.username) + ' · ' : ''}${esc(w.source_name)} · пришёл ${dshort(w.created_at)}</span></div>
+      <div class="col" style="gap:0;align-items:flex-end;flex-shrink:0">${signed(w.profit)}<span class="tiny muted">прибыль</span></div></div>
+    <div class="row wrap tiny" style="gap:4px 12px;color:var(--ink2)"><span>Принято <b>${w.approved}</b> из ${w.taken}</span><span>Был ${daysAgo(w.last_active_at)}</span><span>${w.days_30} ${plural(w.days_30, 'день', 'дня', 'дней')} из 30</span><span>${gapTxt(w.avg_gap)}</span></div></a>`;
+}
+
+async function viewWorker(id) {
+  render(skeleton(), null, true);
+  const { worker: w } = await api('/api/staff/analytics/workers/' + id);
+  const st = { approved: ['принято', 'ok'], rejected: ['отклонено', 'bad'], submitted: ['на проверке', 'wait'], in_progress: ['выполняет', 'wait'], cancelled: ['бросил', ''], expired: ['время вышло', ''] };
+  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px">
+    <div class="row" style="gap:12px"><div class="avatar" style="background:${glyphFor(w.name)[1]};color:var(--ink)">${esc(w.name[0] || '?')}</div>
+      <div class="col" style="gap:2px;min-width:0"><h1 style="font-size:22px;overflow-wrap:anywhere">${esc(w.name)}</h1><span class="tiny muted">${w.username ? '@' + esc(w.username) + ' · ' : ''}ID ${w.id}${w.banned ? ' · заблокирован' : ''}</span></div></div>
+    <div class="card col" style="gap:10px"><h2>Откуда</h2><div class="list small">
+      <div class="row between"><span>Источник</span><b style="text-align:right">${esc(w.source_name)}</b></div>
+      ${w.referrer ? `<div class="row between"><span>Пригласил</span><a href="#/staff/worker/${w.referrer.id}" style="color:#B4501F;font-weight:600">${esc(w.referrer.name)}</a></div>` : ''}
+      <div class="row between"><span>Пришёл</span><b>${dshort(w.created_at)}</b></div>
+      <div class="row between"><span>Пригласил друзей</span><b>${w.invited}</b></div></div></div>
+    <div class="card col" style="gap:10px"><div class="row between"><h2>Заходит</h2><span class="small muted">был ${daysAgo(w.last_active_at)}</span></div>
+      <div class="cal" role="img" aria-label="Заходил ${w.days_30} дней из последних 30">${w.calendar.map((on) => `<i class="${on ? 'on' : ''}"></i>`).join('')}</div>
+      <div class="row between tiny muted"><span>30 дней назад</span><span>сегодня</span></div>
+      <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${stat('За 30 дней', `${w.days_30} дн.`)}${stat('Всего', `${w.days_active} дн.`)}${stat('Интервал', w.avg_gap == null ? '—' : `${String(w.avg_gap).replace('.', ',')} дн.`)}</div></div>
+    <div class="card col" style="gap:10px"><h2>Задания</h2>
+      <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${stat('Взял', w.taken)}${stat('Принято', w.approved, pct(w.approve_rate) + ' принятых')}${stat('Отклонено', w.rejected)}${stat('Бросил', w.dropped)}${stat('На проверке', w.pending)}${stat('Выполняет', w.in_progress)}</div>
+      ${w.categories.length ? `<div class="row wrap" style="gap:6px">${w.categories.map((c) => `<span class="tag">${esc(c.name)} · ${c.count}</span>`).join('')}</div>` : ''}</div>
+    <div class="card col" style="gap:10px"><h2>Деньги</h2><div class="list small">
+      <div class="row between"><span>Заработал на заданиях</span><b>${rub(w.earned)}</b></div>
+      <div class="row between"><span>Вывел / на балансе</span><b>${rub(w.withdrawn)} / ${rub(w.balance)}</b></div>
+      <div class="row between"><span>Комиссия с его заданий</span><b>${rub(w.fee)}</b></div>
+      <div class="row between"><span>Бонусы и реферальные</span><b>−${rub(w.cost)}</b></div>
+      <div class="row between"><span>Прибыль платформы</span>${signed(w.profit)}</div></div></div>
+    ${w.history.length ? `<div class="card col" style="gap:4px"><h2>Последние задания</h2><div class="list small">${w.history.map((h) => { const [l, c] = st[h.status] || [h.status, '']; return `<div class="row between" style="gap:10px"><div class="col" style="gap:2px;min-width:0"><span style="overflow-wrap:anywhere">${esc(h.task)}</span><span class="tiny muted">${dshort(h.date)} · ${rub(h.reward)}</span></div><span class="tag ${c}">${l}</span></div>`; }).join('')}</div></div>` : ''}
+    <button class="btn ghost" data-action="umsg" data-id="${w.id}">Написать в бот</button>
+  </div>`, null, true);
 }
 
 // ---------------------------------------------------------------- мастер задания
@@ -963,6 +1094,17 @@ document.addEventListener('click', async (e) => {
     }
     else if (act === 'ticket-more') { const i = document.getElementById('tr' + el.dataset.id); if (!i.value.trim()) return; await api('/api/support/' + el.dataset.id, { body: { text: i.value.trim() } }); toast('Отправлено'); viewSupport(); }
     else if (act === 'use-tpl') { const x = state.templates[+el.dataset.i]; haptic(); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo' })) }, 1); }
+    else if (act === 'anview') { state.anView = el.dataset.v; haptic(); viewStaff(); }
+    else if (act === 'anperiod') { state.anPeriod = el.dataset.v; haptic(); viewStaff(); }
+    else if (act === 'ansort') { state.anW.sort = el.dataset.v; state.anW.offset = 0; haptic(); viewStaff(); }
+    else if (act === 'an-search') { state.anW.q = document.getElementById('anq').value.trim(); state.anW.offset = 0; viewStaff(); }
+    else if (act === 'an-unsrc') { state.anW.source = null; state.anW.offset = 0; viewStaff(); }
+    else if (act === 'an-more') { state.anW.offset += 30; const y = window.scrollY; await viewStaff(); window.scrollTo(0, y); }
+    else if (act === 'src-workers') { state.anView = 'workers'; state.anW = { sort: 'profit', q: '', source: el.dataset.v, sourceName: el.dataset.n, offset: 0 }; viewStaff(); }
+    else if (act === 'src-new') { const name = document.getElementById('srcName').value.trim(); if (!name) { toast('Напиши, где разместишь ссылку'); document.getElementById('srcName').focus(); return; } el.disabled = true; try { await api('/api/staff/sources', { body: { name, cost: document.getElementById('srcCost').value || '0' } }); haptic('ok'); toast('Ссылка готова, скопируй её ниже'); viewStaff(); } catch (err) { el.disabled = false; } }
+    else if (act === 'src-copy') { const v = el.dataset.v; let ok = false; try { await navigator.clipboard.writeText(v); ok = true; } catch (err) { const t = document.createElement('textarea'); t.value = v; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); try { ok = document.execCommand('copy'); } catch (e2) {} t.remove(); } haptic(ok ? 'ok' : 'err'); toast(ok ? 'Ссылка скопирована' : 'Не получилось, выдели ссылку пальцем'); }
+    else if (act === 'src-cost') { const v = await promptInput('Сколько всего потрачено на этот источник, ₽', 'Например: 1500'); if (v == null || v === '') return; await api('/api/staff/sources/' + el.dataset.id, { body: { cost: v.replace(',', '.') } }); toast('Сохранено'); viewStaff(); }
+    else if (act === 'src-arch') { await api('/api/staff/sources/' + el.dataset.id, { body: { archived: !!el.dataset.a } }); toast(el.dataset.a ? 'Убрано в архив. Ссылка продолжит работать' : 'Возвращено'); viewStaff(); }
     else if (act === 'wiz-blank') { haptic(); viewTaskEditor('new', null, 1); }
     else if (act === 'draft-go') { const d = draftLoad(); viewTaskEditor('new', d, d ? 1 : 0); }
     else if (act === 'draft-drop') { draftDrop(); el.closest('.banner').remove(); toast('Черновик удалён'); }
@@ -1057,6 +1199,7 @@ async function route() {
     else if (p[0] === 'chat') await viewChat(p[1], p[2], p[3] === 'staff');
     else if (p[0] === 'support') await viewSupport(p[1], p[2], p[3]);
     else if (p[0] === 'staff' && p[1] === 'task') await viewTaskEditor(p[2]);
+    else if (p[0] === 'staff' && p[1] === 'worker') await viewWorker(p[2]);
     else if (p[0] === 'staff') { if (p[1]) state.staffTab = p[1]; await viewStaff(); }
     else await viewHome();
   } catch (e) { if (!['subscribe', 'banned', 'unauth'].includes(e.message) && !$app.querySelector('.sheet,.card')) renderBlocked('Не удалось загрузить. Потяни вниз или открой заново.'); }

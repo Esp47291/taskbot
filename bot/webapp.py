@@ -19,11 +19,12 @@ from aiohttp import web
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from . import analytics as A
 from . import notify
 from . import services as S
 from . import texts as T
 from .config import settings
-from .db import Submission, SubmissionStep, Task, Ticket, Transaction, User, Withdrawal
+from .db import Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
 from .middlewares import is_subscribed, subscribe_link
 from .utils import h
 
@@ -989,6 +990,80 @@ async def staff_finance(request: web.Request) -> web.Response:
     })
 
 
+# ------------------------------------------------------------------ аналитика исполнителей (админ)
+
+
+async def staff_analytics(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    days = A.PERIODS.get(request.query.get("period", "30"), 30)
+    me_bot = await request.app[BOT].me()
+    return web.json_response({
+        "overview": await A.overview(session, days),
+        "sources": await A.sources_report(session, me_bot.username),
+        "fee": {"percent": float(await S.get_num(session, "fee_percent")), "min": float(await S.get_num(session, "fee_min"))},
+    })
+
+
+async def staff_analytics_workers(request: web.Request) -> web.Response:
+    require_admin(request)
+    q = request.query
+    try:
+        offset = max(0, int(q.get("offset", 0)))
+    except ValueError:
+        offset = 0
+    # source отсутствует — все; пустая строка — «сами нашли бота»; иначе код ссылки или "ref"
+    try:
+        limit = min(300, max(1, int(q.get("limit", 30))))
+    except ValueError:
+        limit = 30
+    data = await A.workers_list(request["session"], q.get("sort", "profit"), q.get("source"), q.get("q", ""), offset, limit)
+    return web.json_response(data)
+
+
+async def staff_analytics_worker(request: web.Request) -> web.Response:
+    require_admin(request)
+    w = await A.worker_detail(request["session"], int(request.match_info["user_id"]))
+    if w is None:
+        raise ApiError("not_found", 404)
+    return web.json_response({"worker": w})
+
+
+async def staff_source_create(request: web.Request) -> web.Response:
+    require_admin(request)
+    data = await request.json()
+    cost = S.parse_money(str(data.get("cost") or "0"))
+    if cost is None or cost < 0:
+        raise ApiError("bad_field", 400, field="cost")
+    try:
+        src = await A.create_source(request["session"], str(data.get("name", "")), cost, data.get("code"))
+    except ValueError as e:
+        raise ApiError(str(e) if str(e) == "code_taken" else "bad_field", 400, field=str(e))
+    return web.json_response({"ok": True, "id": src.id, "code": src.code})
+
+
+async def staff_source_update(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    src = await session.get(TrafficSource, int(request.match_info["src_id"]))
+    if src is None:
+        raise ApiError("not_found", 404)
+    data = await request.json()
+    if "name" in data:
+        name = str(data["name"]).strip()[:64]
+        if not name:
+            raise ApiError("bad_field", 400, field="name")
+        src.name = name
+    if "cost" in data:
+        cost = S.parse_money(str(data["cost"] or "0"))
+        if cost is None or cost < 0:
+            raise ApiError("bad_field", 400, field="cost")
+        src.cost = cost
+    if "archived" in data:
+        src.archived = bool(data["archived"])
+    return web.json_response({"ok": True})
+
+
 # ------------------------------------------------------------------ статика и сборка
 
 
@@ -1050,6 +1125,11 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/staff/settings", staff_settings)
     r.add_post("/api/staff/settings", staff_settings)
     r.add_get("/api/staff/finance", staff_finance)
+    r.add_get("/api/staff/analytics", staff_analytics)
+    r.add_get("/api/staff/analytics/workers", staff_analytics_workers)
+    r.add_get(r"/api/staff/analytics/workers/{user_id:\d+}", staff_analytics_worker)
+    r.add_post("/api/staff/sources", staff_source_create)
+    r.add_post(r"/api/staff/sources/{src_id:\d+}", staff_source_update)
     return app
 
 
