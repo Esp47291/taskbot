@@ -6,9 +6,12 @@
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import time
+from urllib.parse import urlencode
 from decimal import Decimal
 from pathlib import Path
 
@@ -83,6 +86,7 @@ async def api_middleware(request: web.Request, handler):
             return web.json_response({"error": "banned"}, status=403)
         request["session"] = session
         request["user"] = user
+        request["tg_first_name"] = tg.first_name or ""
         request["is_admin"] = S.is_admin(user, settings.admin_ids)
         request["is_staff"] = S.is_staff(user, settings.admin_ids)
         if request.path.startswith("/api/staff/") and not request["is_staff"]:
@@ -216,6 +220,7 @@ async def me(request: web.Request) -> web.Response:
         "current": await current_json(session, user.id),
         "gender": user.gender,
         "city": user.city,
+        "parser": bool(settings.PARSER_PORTAL_URL and settings.PARSER_PORTAL_SECRET),
         "level": {**await S.user_level(session, user.id), "price_gate": float(await S.get_num(session, "level_price"))},
         "city_hidden": await S.city_hidden_count(session, user),
         "cities": S.POPULAR_CITIES,
@@ -241,6 +246,25 @@ async def set_profile(request: web.Request) -> web.Response:
             raise ApiError("bad_field", 400, field="city")
         user.city = city or None
     return web.json_response({"ok": True, "gender": user.gender, "city": user.city})
+
+
+def parser_trial_link(tg_user_id: int, first_name: str = "", now: float | None = None) -> str:
+    """Одноразовая ссылка на портал парсера: HMAC-SHA256 от «uid|ts|name», живёт 10 минут (проверяет портал)."""
+    base, secret = settings.PARSER_PORTAL_URL.rstrip("/"), settings.PARSER_PORTAL_SECRET
+    if not base or not secret:
+        raise ApiError("parser_off", 404)
+    uid = str(int(tg_user_id))
+    ts = str(int(now if now is not None else time.time()))
+    name = first_name.strip()[:60]
+    sig = hmac.new(secret.encode(), f"{uid}|{ts}|{name}".encode(), hashlib.sha256).hexdigest()
+    return f"{base}/tg?" + urlencode({"uid": uid, "ts": ts, "name": name, "sig": sig})
+
+
+async def parser_link(request: web.Request) -> web.Response:
+    """Новая ссылка на каждое нажатие и только для владельца проверенного initData."""
+    user = request["user"]
+    await S.log_event(request["session"], user.id, "parser_link")
+    return web.json_response({"url": parser_trial_link(user.id, request["tg_first_name"])})
 
 
 async def check_sub(request: web.Request) -> web.Response:
@@ -1185,6 +1209,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/staff/managers", staff_managers)
     r.add_post("/api/staff/role", staff_set_role)
     r.add_post("/api/profile", set_profile)
+    r.add_post("/api/parser-link", parser_link)
     r.add_get("/api/support", support_list)
     r.add_post("/api/support", support_create)
     r.add_post(r"/api/support/{ticket_id:\d+}", support_reply_user)

@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     # Mini App: публичный HTTPS-адрес (пусто = Mini App выключен, работает только бот)
     WEBAPP_URL: str = ""
     WEBAPP_PORT: int = 8088
+    # Пробный доступ к парсеру: адрес портала и общий ключ подписи ссылок.
+    # Дописываются в .env командой на сервере; ключ никогда не уходит в Mini App.
+    PARSER_PORTAL_URL: str = ""
+    PARSER_PORTAL_SECRET: str = ""
 
     @field_validator("STAFF_CHAT_ID", mode="before")
     @classmethod
