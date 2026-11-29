@@ -123,8 +123,9 @@ async def withdraw_amount(message: Message, bot: Bot, session, user, state: FSMC
     w, err = await S.create_withdrawal(session, user.id, amount)
     if err:
         min_w = await S.get_num(session, "min_withdraw")
+        avail = user.balance - await S.locked_bonus(session, user.id)
         await message.answer(
-            T.WITHDRAW_ERRORS[err].format(min=S.fmt_money(min_w), balance=S.fmt_money(user.balance)),
+            T.WITHDRAW_ERRORS[err].format(min=S.fmt_money(min_w), balance=S.fmt_money(avail if err == "bonus_locked" else user.balance)),
             reply_markup=kb.cancel(),
         )
         if err in ("has_pending", "no_details"):
@@ -146,8 +147,8 @@ async def refs(message: Message, bot: Bot, session, user, state: FSMContext):
     st = await S.user_stats(session, user.id)
     await message.answer(
         T.REFS.format(
-            l1=(await S.get_num(session, "ref_l1_percent")).normalize(),
-            l2=(await S.get_num(session, "ref_l2_percent")).normalize(),
+            l1=format((await S.get_num(session, "ref_l1_percent")).normalize(), "f"),
+            l2=format((await S.get_num(session, "ref_l2_percent")).normalize(), "f"),
             link=f"https://t.me/{me.username}?start={user.id}",
             c1=st["ref_l1"],
             c2=st["ref_l2"],

@@ -103,7 +103,7 @@ async def review_result(bot: Bot, session, sessionmaker: async_sessionmaker, res
 
 async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg: Message, task: Task, sender: User) -> None:
     """Дублирует сообщение из переписки в Telegram получателю, с кнопкой «Ответить»."""
-    from_worker = msg.sender_id == msg.worker_id
+    from_worker = not msg.from_staff
     reply = kb.ib("✍️ Ответить", f"msg:r:{task.id}:{msg.worker_id}")
     open_chat = webapp_button("📱 Открыть чат", f"chat/{task.id}/{msg.worker_id}")
     markup = _kb([reply, open_chat])
@@ -113,5 +113,32 @@ async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg
             if uid != sender.id:
                 await send_safe(bot, uid, text, reply_markup=markup, sessionmaker=sessionmaker)
     else:
-        text = f"💬 <b>Менеджер по заданию «{h(task.title)}»</b>:\n\n{h(msg.text)}"
+        nick = f" @{h(sender.username)}" if sender.username else ""
+        text = f"💬 <b>Менеджер{nick} по заданию «{h(task.title)}»</b>:\n\n{h(msg.text)}"
         await send_safe(bot, msg.worker_id, text, reply_markup=markup, sessionmaker=sessionmaker)
+
+
+async def new_ticket(bot: Bot, session, ticket, author: User, followup: str | None = None) -> None:
+    """Обращение в поддержку: всем админам (или в служебный чат)."""
+    cat = S.TICKET_CATEGORIES.get(ticket.category, ticket.category)
+    lines = [f"🆘 <b>{'Новое сообщение в обращении' if followup else 'Обращение'} #{ticket.id}</b> · {h(cat)}",
+             f"От: {user_label(author)}"]
+    if ticket.target_user_id:
+        target = await session.get(User, ticket.target_user_id)
+        if target:
+            lines.append(f"На кого: {user_label(target)}")
+    if ticket.task_id:
+        task = await session.get(Task, ticket.task_id)
+        if task:
+            lines.append(f"Задание: {h(task.title)}")
+    lines.append("")
+    lines.append(h(followup or ticket.text))
+    markup = _kb([kb.ib("💬 Ответить", f"a:tans:{ticket.id}"), webapp_button("📱 В приложении", "staff/support")],
+                 [kb.ib("👤 Профиль", f"a:u:{author.id}")])
+    await notify_staff(bot, session, "\n".join(lines), markup, admins_only=True)
+
+
+async def ticket_answer(bot: Bot, sessionmaker, ticket, text: str) -> None:
+    markup = _kb([webapp_button("📱 Открыть поддержку", "support")])
+    await send_safe(bot, ticket.user_id, T.TICKET_ANSWER.format(id=ticket.id, text=h(text)),
+                    reply_markup=markup if markup.inline_keyboard else None, sessionmaker=sessionmaker)

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from .. import keyboards as kb
 from .. import services as S
 from .. import texts as T
-from ..db import Reminder, Ticket, User, Withdrawal, utcnow
+from ..db import Reminder, Ticket, User, Withdrawal
 from ..filters import StaffFilter, free_text, not_menu
 from ..states import AdminForm
 from ..utils import broadcast_copy, h, send_safe, user_label
@@ -202,9 +202,9 @@ async def ticket_answer(message: Message, bot: Bot, session, sessionmaker, state
     data = await state.get_data()
     await state.clear()
     t = await session.get(Ticket, data["tid"])
+    await S.ticket_add(session, t, message.from_user.id, message.text, from_admin=True)
+    await session.commit()
     ok = await send_safe(bot, t.user_id, T.TICKET_ANSWER.format(id=t.id, text=h(message.text)), sessionmaker=sessionmaker)
-    t.status = "answered"
-    t.answered_at = utcnow()
     await message.answer("✅ Ответ отправлен" if ok else "Пользователь заблокировал бота, ответ не доставлен")
 
 
@@ -398,7 +398,7 @@ async def setting_value(message: Message, session, state: FSMContext):
         if num is None or num < 0 or (key.endswith("percent") and num > 100):
             await message.answer("Нужно неотрицательное число (проценты до 100).")
             return
-        value = str(num.normalize())
+        value = format(num.normalize(), "f")
     await S.set_setting(session, key, value)
     await state.clear()
     await message.answer(f"✅ «{S.SETTING_LABELS[key]}» сохранено", reply_markup=kb.ikb([kb.ib("⚙️ К настройкам", "a:set")]))

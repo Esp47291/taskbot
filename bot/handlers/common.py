@@ -29,6 +29,10 @@ async def cmd_start(message: Message, bot: Bot, session, user, is_new_user: bool
     if is_new_user:
         await S.log_event(session, user.id, "start")
     welcome = await S.get_setting(session, "welcome_text")
+    bonus = await S.get_num(session, "welcome_bonus")
+    if is_new_user and bonus > 0:
+        locked = await S.get_num(session, "welcome_bonus_lock") > 0
+        welcome += "\n\n" + (T.WELCOME_BONUS if locked else T.WELCOME_BONUS_FREE).format(amount=S.fmt_money(bonus))
     if not await is_subscribed(bot, session, user.id):
         await message.answer(welcome, reply_markup=kb.main_menu(is_staff))
         await message.answer(T.SUBSCRIBE, reply_markup=kb.subscribe(await subscribe_link(session)))

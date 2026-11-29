@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 from decimal import Decimal
@@ -22,7 +23,7 @@ from . import notify
 from . import services as S
 from . import texts as T
 from .config import settings
-from .db import Submission, SubmissionStep, Task, Transaction, User, Withdrawal
+from .db import Submission, SubmissionStep, Task, Ticket, Transaction, User, Withdrawal
 from .middlewares import is_subscribed, subscribe_link
 from .utils import h
 
@@ -139,6 +140,8 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
         "steps_count": len(steps),
         "owner": owner_cache[key],
         "description": t.description if full else t.description[:160],
+        "gender": t.gender,
+        "per_user_limit": t.per_user_limit,
     }
     if full:
         out["steps"] = steps
@@ -203,7 +206,22 @@ async def me(request: web.Request) -> web.Response:
         "support": await S.get_setting(session, "support_contact"),
         "unread": await S.unread_count(session, user, settings.admin_ids),
         "current": await current_json(session, user.id),
+        "gender": user.gender,
+        "gender_hidden": await S.gender_hidden_count(session, user),
+        "locked_bonus": money(await S.locked_bonus(session, user.id)),
+        "payout_methods": [{"id": k, "name": v, "live": k in S.PAYOUT_LIVE} for k, v in S.PAYOUT_METHODS.items()],
+        "open_tickets": (await session.execute(select(func.count(Ticket.id)).where(
+            Ticket.user_id == user.id, Ticket.status == "answered"))).scalar_one(),
     })
+
+
+async def set_profile(request: web.Request) -> web.Response:
+    data = await body(request)
+    gender = data.get("gender")
+    if gender not in ("male", "female", None):
+        raise ApiError("bad_field", 400, field="gender")
+    request["user"].gender = gender
+    return web.json_response({"ok": True, "gender": gender})
 
 
 async def check_sub(request: web.Request) -> web.Response:
@@ -363,10 +381,11 @@ async def set_details(request: web.Request) -> web.Response:
 
 async def withdraw(request: web.Request) -> web.Response:
     session, user, bot = request["session"], request["user"], request.app[BOT]
-    amount = S.parse_money(str((await body(request)).get("amount", "")))
+    data = await body(request)
+    amount = S.parse_money(str(data.get("amount", "")))
     if amount is None or amount <= 0:
         raise ApiError("bad_amount", 400)
-    w, err = await S.create_withdrawal(session, user.id, amount)
+    w, err = await S.create_withdrawal(session, user.id, amount, str(data.get("method") or "card"))
     if err:
         raise ApiError(err, 400, min=money(await S.get_num(session, "min_withdraw")))
     await session.commit()
@@ -387,11 +406,19 @@ async def _thread_access(request: web.Request) -> tuple[Task, int, str]:
     worker_id = int(request.match_info["worker_id"])
     if task is None:
         raise ApiError("not_found", 404)
+    can_staff = S.can_manage_task(user, task, settings.admin_ids)
+    # Если человек и исполнитель, и менеджер этого задания (например, админ тестирует сам), сторону выбирает ?as=staff
+    if can_staff and (user.id != worker_id or request.query.get("as") == "staff"):
+        return task, worker_id, "staff"
     if user.id == worker_id:
         return task, worker_id, "worker"
-    if S.can_manage_task(user, task, settings.admin_ids):
-        return task, worker_id, "staff"
     raise ApiError("forbidden", 403)
+
+
+def person(u: User | None, fallback: str) -> dict:
+    if not u:
+        return {"name": fallback, "username": None}
+    return {"name": u.full_name or fallback, "username": u.username}
 
 
 async def thread_get(request: web.Request) -> web.Response:
@@ -399,13 +426,24 @@ async def thread_get(request: web.Request) -> web.Response:
     task, worker_id, side = await _thread_access(request)
     msgs = await S.thread_messages(session, task.id, worker_id, side)
     worker = await session.get(User, worker_id)
-    owner = await S.owner_public(session, task, settings.admin_ids)
+    owner_pub = await S.owner_public(session, task, settings.admin_ids)
+    owner = await session.get(User, task.created_by) if task.created_by else None
+    senders: dict[int, User | None] = {}
+    for m in msgs:
+        if m.sender_id not in senders:
+            senders[m.sender_id] = await session.get(User, m.sender_id)
+    w = person(worker, "Исполнитель")
+    mgr = person(owner, owner_pub["name"])
+    if owner is None or S.is_admin(owner, settings.admin_ids):
+        mgr["name"] = owner_pub["name"]
     return web.json_response({
         "task": {"id": task.id, "title": task.title},
         "side": side,
-        "peer": owner["name"] if side == "worker" else ((worker.full_name if worker else "") or "Исполнитель"),
+        "peer": {**(mgr if side == "worker" else w), "role": "менеджер" if side == "worker" else "исполнитель",
+                 "rating": owner_pub["rating"] if side == "worker" else None},
         "messages": [
-            {"id": m.id, "text": m.text, "mine": m.sender_id == request["user"].id, "from_worker": m.sender_id == worker_id,
+            {"id": m.id, "text": m.text, "mine": m.from_staff == (side == "staff"), "from_staff": m.from_staff,
+             "sender": person(senders.get(m.sender_id), "Менеджер" if m.from_staff else "Исполнитель"),
              "date": iso(m.created_at)}
             for m in msgs
         ],
@@ -414,11 +452,11 @@ async def thread_get(request: web.Request) -> web.Response:
 
 async def thread_post(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
-    task, worker_id, _ = await _thread_access(request)
+    task, worker_id, side = await _thread_access(request)
     text = str((await body(request)).get("text", "")).strip()
     if not text:
         raise ApiError("empty", 400)
-    msg = await S.add_message(session, task.id, worker_id, user.id, text)
+    msg = await S.add_message(session, task.id, worker_id, user.id, text, from_staff=side == "staff")
     await session.commit()
     await notify.relay_message(request.app[BOT], session, request.app[SM], msg, task, user)
     return web.json_response({"ok": True, "id": msg.id})
@@ -438,7 +476,7 @@ async def threads_list(request: web.Request) -> web.Response:
 # ------------------------------------------------------------------ панель менеджера / админа
 
 TASK_INT_FIELDS = {"duration_min": (1, 600), "daily_limit": (0, 100000), "total_limit": (0, 1000000),
-                   "repeat_hours": (0, 24 * 365), "min_seconds": (0, 86400)}
+                   "repeat_hours": (0, 24 * 365), "min_seconds": (0, 86400), "per_user_limit": (0, 1000)}
 
 
 def scope(request) -> int | None:
@@ -452,6 +490,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "id": t.id, "title": t.title, "category": t.category, "description": t.description,
         "price": money(t.price), "duration_min": t.duration_min, "daily_limit": t.daily_limit,
         "total_limit": t.total_limit, "repeat_hours": t.repeat_hours, "min_seconds": t.min_seconds,
+        "per_user_limit": t.per_user_limit, "gender": t.gender,
         "status": t.status, "owner": {"id": owner.id, "name": owner.full_name} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
     }
@@ -477,9 +516,12 @@ async def staff_summary(request: web.Request) -> web.Response:
         "me": await S.manager_stats(session, user.id),
     }
     out["me"]["paid"] = money(out["me"]["paid"])
+    out["me"]["fee"] = money(out["me"]["fee"])
     if request["is_admin"]:
         out["pending_withdrawals"] = (await session.execute(
             select(func.count(Withdrawal.id)).where(Withdrawal.status == "pending"))).scalar_one()
+        out["open_tickets"] = (await session.execute(
+            select(func.count(Ticket.id)).where(Ticket.status == "open"))).scalar_one()
     return web.json_response(out)
 
 
@@ -519,6 +561,10 @@ def _validate_task(data: dict, partial: bool) -> dict:
             if not lo <= val <= hi:
                 raise ApiError("bad_field", 400, field=key)
             out[key] = val
+    if "gender" in data:
+        if data["gender"] not in ("any", "male", "female"):
+            raise ApiError("bad_field", 400, field="gender")
+        out["gender"] = data["gender"]
     if "status" in data:
         if data["status"] not in ("draft", "active", "archived"):
             raise ApiError("bad_field", 400, field="status")
@@ -649,6 +695,8 @@ async def staff_managers(request: web.Request) -> web.Response:
             continue
         st = await S.manager_stats(session, oid)
         st["paid"] = money(st["paid"])
+        st["fee"] = money(st["fee"])
+        st["complaints"] = await S.complaints_count(session, oid)
         out.append({"id": u.id, "name": u.full_name, "username": u.username, "role": u.role, **st})
     out.sort(key=lambda x: (x["role"] != "manager", -x["approved"]))
     return web.json_response({"managers": out})
@@ -666,6 +714,277 @@ async def staff_set_role(request: web.Request) -> web.Response:
         raise ApiError("bad_role", 400)
     target.role = role
     return web.json_response({"ok": True, "user": {"id": target.id, "name": target.full_name, "role": role}})
+
+
+# ------------------------------------------------------------------ поддержка
+
+
+async def ticket_json(session, t: Ticket, with_messages: bool = False) -> dict:
+    author = await session.get(User, t.user_id)
+    target = await session.get(User, t.target_user_id) if t.target_user_id else None
+    task = await session.get(Task, t.task_id) if t.task_id else None
+    out = {
+        "id": t.id, "category": t.category, "category_name": S.TICKET_CATEGORIES.get(t.category, t.category),
+        "status": t.status, "text": t.text, "date": iso(t.created_at),
+        "author": {"id": author.id, **person(author, "Пользователь")} if author else None,
+        "target": {"id": target.id, **person(target, "")} if target else None,
+        "task": {"id": task.id, "title": task.title} if task else None,
+    }
+    if with_messages:
+        out["messages"] = [{"text": m.text, "from_admin": m.from_admin, "date": iso(m.created_at)}
+                           for m in await S.ticket_messages(session, t.id)]
+    return out
+
+
+async def support_list(request: web.Request) -> web.Response:
+    session, user = request["session"], request["user"]
+    rows = (await session.execute(select(Ticket).where(Ticket.user_id == user.id).order_by(Ticket.id.desc()).limit(30))).scalars().all()
+    # задания, по которым можно пожаловаться: где человек был исполнителем
+    tasks = (await session.execute(
+        select(Task.id, Task.title).join(Submission, Submission.task_id == Task.id)
+        .where(Submission.user_id == user.id).group_by(Task.id, Task.title).order_by(func.max(Submission.id).desc()).limit(20)
+    )).all()
+    return web.json_response({
+        "tickets": [await ticket_json(session, t, with_messages=True) for t in rows],
+        "categories": S.TICKET_CATEGORIES,
+        "tasks": [{"id": i, "title": t} for i, t in tasks],
+    })
+
+
+async def support_create(request: web.Request) -> web.Response:
+    session, user = request["session"], request["user"]
+    data = await body(request)
+    text = str(data.get("text", "")).strip()
+    if len(text) < 5:
+        raise ApiError("short_text", 400)
+    task_id = int(data["task_id"]) if str(data.get("task_id", "")).isdigit() else None
+    target = int(data["target_user_id"]) if str(data.get("target_user_id", "")).isdigit() else None
+    t = await S.open_ticket(session, user.id, text, str(data.get("category", "question")), task_id, target)
+    await session.commit()
+    await notify.new_ticket(request.app[BOT], session, t, user)
+    return web.json_response({"ticket": await ticket_json(session, t, with_messages=True)})
+
+
+async def support_reply_user(request: web.Request) -> web.Response:
+    session, user = request["session"], request["user"]
+    t = await session.get(Ticket, int(request.match_info["ticket_id"]))
+    if not t or t.user_id != user.id:
+        raise ApiError("not_found", 404)
+    text = str((await body(request)).get("text", "")).strip()
+    if not text:
+        raise ApiError("empty", 400)
+    await S.ticket_add(session, t, user.id, text, from_admin=False)
+    await session.commit()
+    await notify.new_ticket(request.app[BOT], session, t, user, followup=text)
+    return web.json_response({"ok": True})
+
+
+def require_admin(request):
+    if not request["is_admin"]:
+        raise ApiError("forbidden", 403)
+
+
+async def staff_support(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    status = request.query.get("status", "open")
+    q = select(Ticket)
+    if status in ("open", "answered", "closed"):
+        q = q.where(Ticket.status == status)
+    rows = (await session.execute(q.order_by(Ticket.id.desc()).limit(50))).scalars().all()
+    return web.json_response({"tickets": [await ticket_json(session, t, with_messages=True) for t in rows]})
+
+
+async def staff_support_reply(request: web.Request) -> web.Response:
+    require_admin(request)
+    session, user = request["session"], request["user"]
+    t = await session.get(Ticket, int(request.match_info["ticket_id"]))
+    if not t:
+        raise ApiError("not_found", 404)
+    data = await body(request)
+    if data.get("close"):
+        t.status = "closed"
+        return web.json_response({"ok": True})
+    text = str(data.get("text", "")).strip()
+    if not text:
+        raise ApiError("empty", 400)
+    await S.ticket_add(session, t, user.id, text, from_admin=True)
+    await session.commit()
+    await notify.ticket_answer(request.app[BOT], request.app[SM], t, text)
+    return web.json_response({"ok": True})
+
+
+# ------------------------------------------------------------------ шаблоны
+
+
+async def staff_templates(request: web.Request) -> web.Response:
+    return web.json_response({"templates": await S.list_templates(request["session"], request["user"], settings.admin_ids)})
+
+
+async def staff_template_save(request: web.Request) -> web.Response:
+    data = await body(request)
+    name = str(data.get("name", "")).strip()
+    if not name:
+        raise ApiError("bad_field", 400, field="name")
+    tpl = data.get("data") or {}
+    if not isinstance(tpl, dict):
+        raise ApiError("bad_field", 400, field="data")
+    owner = None if (request["is_admin"] and data.get("shared")) else request["user"].id
+    t = await S.save_template(request["session"], owner, name, tpl)
+    return web.json_response({"ok": True, "id": t.id})
+
+
+async def staff_template_delete(request: web.Request) -> web.Response:
+    from .db import TaskTemplate
+
+    session = request["session"]
+    t = await session.get(TaskTemplate, int(request.match_info["tpl_id"]))
+    if not t or not (t.owner_id == request["user"].id or (t.owner_id is None and request["is_admin"])):
+        raise ApiError("forbidden", 403)
+    await session.delete(t)
+    return web.json_response({"ok": True})
+
+
+# ------------------------------------------------------------------ админка: пользователи, выводы, настройки
+
+
+async def admin_user_json(session, u: User) -> dict:
+    st = await S.user_stats(session, u.id)
+    return {
+        "id": u.id, "name": u.full_name, "username": u.username, "role": u.role, "gender": u.gender,
+        "balance": money(u.balance), "is_banned": u.is_banned, "bot_blocked": u.bot_blocked,
+        "created_at": iso(u.created_at), "last_active_at": iso(u.last_active_at), "details": u.payout_details or "",
+        "approved": st["approved"], "rejected": st["rejected"], "pending": st["pending"],
+        "earned": money(st["earned_tasks"]), "withdrawn": money(st["withdrawn"]),
+        "ref_l1": st["ref_l1"], "complaints": await S.complaints_count(session, u.id),
+        "is_root_admin": u.id in settings.admin_ids,
+    }
+
+
+async def staff_users(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    q = request.query.get("q", "").strip()
+    if q:
+        u = await S.find_user(session, q)
+        users = [u] if u else []
+        if not users and not q.lstrip("@-").isdigit():
+            like = f"%{q.lstrip('@')}%"
+            users = list((await session.execute(
+                select(User).where(User.full_name.ilike(like) | User.username.ilike(like)).limit(20))).scalars())
+    else:
+        users = list((await session.execute(select(User).order_by(User.created_at.desc()).limit(20))).scalars())
+    return web.json_response({"users": [await admin_user_json(session, u) for u in users]})
+
+
+async def staff_user_action(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    target = await session.get(User, int(request.match_info["user_id"]))
+    if not target:
+        raise ApiError("user_not_found", 404)
+    action = request.match_info["action"]
+    data = await body(request)
+    if action == "balance":
+        amount = S.parse_money(str(data.get("amount", "")))
+        if amount is None or amount == 0:
+            raise ApiError("bad_amount", 400)
+        comment = str(data.get("comment") or "Корректировка администратором")[:200]
+        await S.change_balance(session, target.id, amount, "admin_adjust", comment)
+        await session.commit()
+        verb = "Начислено" if amount > 0 else "Списано"
+        await send_safe_bot(request, target.id, f"💰 {verb} {S.fmt_money(abs(amount))}: {h(comment)}")
+    elif action == "ban":
+        if target.id in settings.admin_ids:
+            raise ApiError("bad_role", 400)
+        target.is_banned = bool(data.get("banned"))
+    elif action == "role":
+        role = data.get("role")
+        if role not in ("manager", "user") or target.role == "admin" or target.id in settings.admin_ids:
+            raise ApiError("bad_role", 400)
+        target.role = role
+        await session.commit()
+        if role == "manager":
+            await send_safe_bot(request, target.id, "🛠 Вам выдали роль менеджера. В приложении появилась вкладка «Панель».")
+    elif action == "message":
+        text = str(data.get("text", "")).strip()
+        if not text:
+            raise ApiError("empty", 400)
+        await send_safe_bot(request, target.id, f"✉️ <b>Сообщение от администрации</b>\n\n{h(text)}")
+    else:
+        raise ApiError("bad_action", 400)
+    await session.flush()
+    return web.json_response({"user": await admin_user_json(session, target)})
+
+
+async def send_safe_bot(request, chat_id: int, text: str) -> None:
+    from .utils import send_safe
+
+    await send_safe(request.app[BOT], chat_id, text, sessionmaker=request.app[SM])
+
+
+async def staff_withdrawals(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    status = request.query.get("status", "pending")
+    rows = (await session.execute(
+        select(Withdrawal).where(Withdrawal.status == status).order_by(Withdrawal.id.desc()).limit(50))).scalars().all()
+    out = []
+    for w in rows:
+        u = await session.get(User, w.user_id)
+        out.append({"id": w.id, "amount": money(w.amount), "details": w.details, "method": w.method,
+                    "method_name": S.PAYOUT_METHODS.get(w.method, w.method), "status": w.status, "date": iso(w.created_at),
+                    "user": {"id": u.id, **person(u, "")} if u else None})
+    return web.json_response({"withdrawals": out})
+
+
+async def staff_withdrawal_action(request: web.Request) -> web.Response:
+    require_admin(request)
+    session, admin = request["session"], request["user"]
+    paid = request.match_info["action"] == "paid"
+    w = await S.process_withdrawal(session, int(request.match_info["w_id"]), admin.id, paid)
+    if not w:
+        raise ApiError("already_processed", 409)
+    await session.commit()
+    text = (T.WITHDRAW_PAID if paid else T.WITHDRAW_REJECTED).format(amount=S.fmt_money(w.amount))
+    await send_safe_bot(request, w.user_id, text)
+    return web.json_response({"ok": True})
+
+
+async def staff_settings(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    if request.method == "POST":
+        data = await body(request)
+        for key, value in data.items():
+            if key not in S.SETTING_LABELS:
+                continue
+            value = str(value).strip()
+            if key in S.NUMERIC_SETTINGS:
+                num = S.parse_money(value)
+                if num is None or num < 0 or (key.endswith("percent") and num > 100):
+                    raise ApiError("bad_field", 400, field=key)
+                value = format(num.normalize(), "f")
+            await S.set_setting(session, key, value)
+    return web.json_response({"settings": [
+        {"key": k, "label": label, "value": await S.get_setting(session, k), "numeric": k in S.NUMERIC_SETTINGS,
+         "long": k in ("welcome_text", "help_text")}
+        for k, label in S.SETTING_LABELS.items()
+    ]})
+
+
+async def staff_finance(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    managers = (await staff_managers(request)).text
+    data = json.loads(managers)["managers"]
+    return web.json_response({
+        "fee_percent": float(await S.get_num(session, "fee_percent")),
+        "fee_min": float(await S.get_num(session, "fee_min")),
+        "total_fee": round(sum(m["fee"] for m in data), 2),
+        "total_paid": round(sum(m["paid"] for m in data), 2),
+        "managers": data,
+    })
 
 
 # ------------------------------------------------------------------ статика и сборка
@@ -713,6 +1032,22 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get(r"/api/staff/photo/{step_id:\d+}", staff_step_photo)
     r.add_get("/api/staff/managers", staff_managers)
     r.add_post("/api/staff/role", staff_set_role)
+    r.add_post("/api/profile", set_profile)
+    r.add_get("/api/support", support_list)
+    r.add_post("/api/support", support_create)
+    r.add_post(r"/api/support/{ticket_id:\d+}", support_reply_user)
+    r.add_get("/api/staff/support", staff_support)
+    r.add_post(r"/api/staff/support/{ticket_id:\d+}", staff_support_reply)
+    r.add_get("/api/staff/templates", staff_templates)
+    r.add_post("/api/staff/templates", staff_template_save)
+    r.add_post(r"/api/staff/templates/{tpl_id:\d+}/delete", staff_template_delete)
+    r.add_get("/api/staff/users", staff_users)
+    r.add_post(r"/api/staff/users/{user_id:\d+}/{action:balance|ban|role|message}", staff_user_action)
+    r.add_get("/api/staff/withdrawals", staff_withdrawals)
+    r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/{action:paid|reject}", staff_withdrawal_action)
+    r.add_get("/api/staff/settings", staff_settings)
+    r.add_post("/api/staff/settings", staff_settings)
+    r.add_get("/api/staff/finance", staff_finance)
     return app
 
 

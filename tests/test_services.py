@@ -73,7 +73,7 @@ async def test_limits_hide_and_repeat(session):
     s = session
     for uid in (1, 2, 3, 4):
         await mk_user(s, uid)
-    task = await mk_task(s, daily_limit=2, repeat_hours=24)
+    task = await mk_task(s, daily_limit=2, repeat_hours=24, per_user_limit=0)
     await do_task(s, 2, task)
     await do_task(s, 3, task)
     assert not await S.task_available(s, task, 4)  # дневной лимит
@@ -160,3 +160,58 @@ def test_money_parsing():
     assert S.parse_money("abc") is None
     assert S.parse_money("NaN") is None
     assert S.fmt_money(Decimal("1234.5")) == "1 234.50 ₽"
+
+
+async def test_per_user_limit_and_gender(session):
+    s = session
+    await mk_user(s, 1)
+    u = await mk_user(s, 2)
+    task = await mk_task(s, per_user_limit=2, repeat_hours=0)
+    for _ in range(2):
+        sub = await do_task(s, 2, task)
+        assert (await S.approve_submission(s, sub.id, 1)).ok
+    assert not await S.task_available(s, task, 2)  # лимит 2 раза исчерпан
+    t2 = await mk_task(s, gender="female")
+    assert not await S.task_available(s, t2, 2)  # пол не указан
+    assert await S.gender_hidden_count(s, u) == 1
+    u.gender = "male"
+    assert not await S.task_available(s, t2, 2)
+    u.gender = "female"
+    assert await S.task_available(s, t2, 2)
+
+
+async def test_welcome_bonus_locked_until_first_task(session):
+    s = session
+    await S.set_setting(s, "welcome_bonus", "20")
+    await mk_user(s, 1)
+    u = await mk_user(s, 2)
+    assert u.balance == Decimal("20.00")
+    await S.set_setting(s, "min_withdraw", "10")
+    u.payout_details = "СБП +7900"
+    _, err = await S.create_withdrawal(s, 2, Decimal("20"))
+    assert err == "bonus_locked"
+    _, err = await S.create_withdrawal(s, 2, Decimal("20"), method="stars")
+    assert err == "method_soon"
+    sub = await do_task(s, 2, await mk_task(s))
+    await S.approve_submission(s, sub.id, 1)
+    w, err = await S.create_withdrawal(s, 2, Decimal("120"))
+    assert err is None and u.balance == Decimal("0.00")
+    again, created = await S.get_or_create_user(s, 2, "u2", "User 2", None, {1})
+    assert not created  # повторный вход бонус не даёт
+
+
+async def test_fee_in_manager_stats(session):
+    s = session
+    await mk_user(s, 1)
+    mgr = await mk_user(s, 3)
+    mgr.role = "manager"
+    await mk_user(s, 2)
+    await mk_user(s, 4)
+    for price, uid in ((Decimal("130"), 2), (Decimal("40"), 4)):
+        t = await mk_task(s)
+        t.price, t.created_by = price, 3
+        sub = await do_task(s, uid, t)
+        await S.approve_submission(s, sub.id, 3)
+    st = await S.manager_stats(s, 3)
+    # 12% от 130 = 15.60; от 40 = 4.80 -> минимум 15
+    assert st["fee"] == Decimal("30.60") and st["paid"] == Decimal("170")

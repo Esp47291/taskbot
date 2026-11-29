@@ -11,7 +11,11 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import json
+
 from .db import (
+    TaskTemplate,
+    TicketMessage,
     Message,
     SubmissionStep,
     TaskStep,
@@ -68,6 +72,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "review_days": "3",
     "task_timeout_min": "60",
     "reject_bonus": "0",
+    "welcome_bonus": "20",
+    "welcome_bonus_lock": "1",  # 1 = бонус выводится только после первого принятого задания
+    "fee_percent": "12",
+    "fee_min": "15",
 }
 
 SETTING_LABELS: dict[str, str] = {
@@ -82,8 +90,13 @@ SETTING_LABELS: dict[str, str] = {
     "review_days": "Срок проверки, дней",
     "task_timeout_min": "Таймаут задания, мин",
     "reject_bonus": "Бонус за отказ, ₽",
+    "welcome_bonus": "Приветственный бонус, ₽",
+    "welcome_bonus_lock": "Бонус только после 1-го задания (1/0)",
+    "fee_percent": "Комиссия платформы, %",
+    "fee_min": "Минимальная комиссия, ₽",
 }
-NUMERIC_SETTINGS = {"min_withdraw", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus"}
+NUMERIC_SETTINGS = {"min_withdraw", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
+                    "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min"}
 
 
 async def get_setting(session: AsyncSession, key: str) -> str:
@@ -179,6 +192,9 @@ async def get_or_create_user(
     )
     session.add(user)
     await session.flush()
+    bonus = await get_num(session, "welcome_bonus")
+    if bonus > 0:
+        await change_balance(session, user.id, bonus.quantize(CENT), "welcome", "Приветственный бонус")
     return user, True
 
 
@@ -227,6 +243,10 @@ async def _count(session: AsyncSession, *conds) -> int:
 async def task_available(session: AsyncSession, task: Task, user_id: int) -> bool:
     if task.status != "active":
         return False
+    if task.gender in ("male", "female"):
+        u = await session.get(User, user_id)
+        if not u or u.gender != task.gender:
+            return False
     if await session.get(HiddenTask, (user_id, task.id)):
         return False
     if task.total_limit and await _count(
@@ -240,21 +260,30 @@ async def task_available(session: AsyncSession, task: Task, user_id: int) -> boo
         Submission.started_at >= local_day_start_utc(),
     ) >= task.daily_limit:
         return False
-    last = (
+    mine = (
         await session.execute(
-            select(func.max(Submission.started_at)).where(
+            select(func.count(Submission.id), func.max(Submission.started_at)).where(
                 Submission.task_id == task.id,
                 Submission.user_id == user_id,
                 Submission.status.in_(ACTIVE_SUB),
             )
         )
-    ).scalar_one()
-    if last is not None:
-        if task.repeat_hours == 0:
-            return False
-        if last > utcnow() - timedelta(hours=task.repeat_hours):
-            return False
+    ).one()
+    done, last = mine[0], mine[1]
+    if task.per_user_limit and done >= task.per_user_limit:
+        return False
+    if last is not None and task.repeat_hours and last > utcnow() - timedelta(hours=task.repeat_hours):
+        return False
     return True
+
+
+async def gender_hidden_count(session: AsyncSession, user: User) -> int:
+    """Сколько активных заданий скрыто, потому что пол не указан."""
+    if user.gender:
+        return 0
+    return (await session.execute(
+        select(func.count(Task.id)).where(Task.status == "active", Task.gender.in_(("male", "female")))
+    )).scalar_one()
 
 
 async def active_categories(session: AsyncSession) -> list[str]:
@@ -559,7 +588,29 @@ async def pending_withdrawal(session: AsyncSession, user_id: int) -> Withdrawal 
     return res.scalars().first()
 
 
-async def create_withdrawal(session: AsyncSession, user_id: int, amount: Decimal) -> tuple[Withdrawal | None, str | None]:
+PAYOUT_METHODS = {"card": "Карта или СБП", "crypto": "CryptoBot", "stars": "Telegram Stars"}
+PAYOUT_LIVE = {"card"}  # остальные: заглушка «в разработке»
+
+
+async def locked_bonus(session: AsyncSession, user_id: int) -> Decimal:
+    """Приветственный бонус нельзя вывести, пока нет ни одного принятого задания."""
+    if await get_num(session, "welcome_bonus_lock") <= 0:
+        return Decimal(0)
+    if await _count(session, Submission.user_id == user_id, Submission.status == "approved"):
+        return Decimal(0)
+    val = (await session.execute(
+        select(func.coalesce(func.sum(Transaction.amount), 0)).where(Transaction.user_id == user_id, Transaction.kind == "welcome")
+    )).scalar_one()
+    return Decimal(val or 0)
+
+
+async def create_withdrawal(
+    session: AsyncSession, user_id: int, amount: Decimal, method: str = "card"
+) -> tuple[Withdrawal | None, str | None]:
+    if method not in PAYOUT_METHODS:
+        return None, "bad_method"
+    if method not in PAYOUT_LIVE:
+        return None, "method_soon"
     user = (await session.execute(select(User).where(User.id == user_id).with_for_update())).scalar_one()
     if not user.payout_details:
         return None, "no_details"
@@ -569,7 +620,9 @@ async def create_withdrawal(session: AsyncSession, user_id: int, amount: Decimal
         return None, "too_small"
     if amount > Decimal(user.balance):
         return None, "too_big"
-    w = Withdrawal(user_id=user_id, amount=amount, details=user.payout_details)
+    if amount > Decimal(user.balance) - await locked_bonus(session, user_id):
+        return None, "bonus_locked"
+    w = Withdrawal(user_id=user_id, amount=amount, details=user.payout_details, method=method)
     session.add(w)
     await session.flush()
     await change_balance(session, user_id, -amount, "withdraw", f"Заявка на вывод #{w.id}")
@@ -741,8 +794,88 @@ async def friends_list(session: AsyncSession, user_id: int, limit: int = 50) -> 
     return out[:limit]
 
 
-async def open_ticket(session: AsyncSession, user_id: int, text: str) -> Ticket:
-    t = Ticket(user_id=user_id, text=text[:3500])
+TICKET_CATEGORIES = {"bug": "Баг", "question": "Вопрос", "manager": "Жалоба на менеджера", "worker": "Жалоба на исполнителя"}
+
+
+async def open_ticket(
+    session: AsyncSession, user_id: int, text: str, category: str = "question",
+    task_id: int | None = None, target_user_id: int | None = None,
+) -> Ticket:
+    if category not in TICKET_CATEGORIES:
+        category = "question"
+    if task_id and target_user_id is None and category == "manager":
+        task = await session.get(Task, task_id)
+        target_user_id = task.created_by if task else None
+    t = Ticket(user_id=user_id, text=text[:3500], category=category, task_id=task_id, target_user_id=target_user_id)
+    session.add(t)
+    await session.flush()
+    session.add(TicketMessage(ticket_id=t.id, sender_id=user_id, from_admin=False, text=text[:3500]))
+    await session.flush()
+    return t
+
+
+async def ticket_add(session: AsyncSession, ticket: Ticket, sender_id: int, text: str, from_admin: bool) -> TicketMessage:
+    m = TicketMessage(ticket_id=ticket.id, sender_id=sender_id, from_admin=from_admin, text=text.strip()[:3500])
+    session.add(m)
+    ticket.status = "answered" if from_admin else "open"
+    if from_admin:
+        ticket.answered_at = utcnow()
+    await session.flush()
+    return m
+
+
+async def ticket_messages(session: AsyncSession, ticket_id: int) -> list[TicketMessage]:
+    return list((await session.execute(
+        select(TicketMessage).where(TicketMessage.ticket_id == ticket_id).order_by(TicketMessage.id)
+    )).scalars())
+
+
+async def complaints_count(session: AsyncSession, user_id: int) -> int:
+    return (await session.execute(select(func.count(Ticket.id)).where(Ticket.target_user_id == user_id))).scalar_one()
+
+
+# ---------------------------------------------------------------- шаблоны заданий
+
+TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "steps")
+
+BUILTIN_TEMPLATES = [
+    {"name": "Оценка дизайна", "data": {"title": "Выбрать лучший вариант дизайна", "category": "Дизайн", "price": "100",
+     "duration_min": 10, "steps": [
+        {"title": "Посмотреть варианты", "instruction": "Открой ссылку и посмотри все варианты", "proof": "none"},
+        {"title": "Выбрать и объяснить", "instruction": "Напиши, какой вариант лучше и почему (2–3 предложения)", "proof": "text"},
+        {"title": "Скриншот ответа", "instruction": "Пришли скриншот формы с ответом", "proof": "photo"}]}},
+    {"name": "UX-тест", "data": {"title": "Пройти сценарий и найти неудобное", "category": "UX-тесты", "price": "130",
+     "duration_min": 15, "steps": [
+        {"title": "Пройти сценарий", "instruction": "Выполни сценарий по ссылке до конца", "proof": "photo"},
+        {"title": "Что мешало", "instruction": "Опиши, где было непонятно или неудобно", "proof": "text"}]}},
+    {"name": "Опрос", "data": {"title": "Пройти опрос", "category": "Опросы", "price": "40", "duration_min": 5,
+     "steps": [{"title": "Пройти опрос", "instruction": "Открой форму и ответь на все вопросы", "proof": "photo"}]}},
+    {"name": "Оценка одежды", "data": {"title": "Оценить коллекцию одежды", "category": "Мода", "price": "130",
+     "duration_min": 15, "gender": "female", "steps": [
+        {"title": "Посмотреть коллекцию", "instruction": "Открой каталог по ссылке", "proof": "none"},
+        {"title": "Выбрать 3 вещи", "instruction": "Какие 3 вещи купила бы и почему", "proof": "text"},
+        {"title": "Скриншот корзины", "instruction": "Добавь их в корзину и пришли скриншот", "proof": "photo"}]}},
+]
+
+
+async def list_templates(session: AsyncSession, user: User, admin_ids: set[int]) -> list[dict]:
+    q = select(TaskTemplate).where((TaskTemplate.owner_id == user.id) | (TaskTemplate.owner_id.is_(None)))
+    rows = (await session.execute(q.order_by(TaskTemplate.id.desc()))).scalars().all()
+    out = [{"id": None, "name": b["name"], "data": b["data"], "builtin": True, "mine": False} for b in BUILTIN_TEMPLATES]
+    for r in rows:
+        try:
+            data = json.loads(r.data)
+        except ValueError:
+            continue
+        out.insert(0, {"id": r.id, "name": r.name, "data": data, "builtin": False,
+                       "mine": r.owner_id == user.id, "shared": r.owner_id is None})
+    return out
+
+
+async def save_template(session: AsyncSession, owner_id: int | None, name: str, data: dict) -> TaskTemplate:
+    clean = {k: data[k] for k in TEMPLATE_FIELDS if k in data}
+    t = TaskTemplate(owner_id=owner_id, name=name.strip()[:64] or "Шаблон", data=json.dumps(clean, ensure_ascii=False, default=str))
     session.add(t)
     await session.flush()
     return t
@@ -796,6 +929,11 @@ async def manager_stats(session: AsyncSession, owner_id: int | None) -> dict:
         )
     ).all()
     hours = [(r - s).total_seconds() / 3600 for s, r in reviewed]
+    rewards = (await session.execute(
+        select(Submission.reward).join(Task, Task.id == Submission.task_id).where(owner_cond, Submission.status == "approved")
+    )).scalars().all()
+    pct, fmin = await get_num(session, "fee_percent"), await get_num(session, "fee_min")
+    fee = sum((fee_for(Decimal(r), pct, fmin) for r in rewards), Decimal(0))
     tasks_total = (await session.execute(select(func.count(Task.id)).where(owner_cond))).scalar_one()
     tasks_active = (await session.execute(select(func.count(Task.id)).where(owner_cond, Task.status == "active"))).scalar_one()
     return {
@@ -810,7 +948,13 @@ async def manager_stats(session: AsyncSession, owner_id: int | None) -> dict:
         "rating_count": rating[1],
         "paid": Decimal(paid or 0),
         "avg_review_hours": round(sum(hours) / len(hours), 1) if hours else None,
+        "fee": fee,
     }
+
+
+def fee_for(reward: Decimal, pct: Decimal, fmin: Decimal) -> Decimal:
+    """Комиссия платформы за одно принятое задание: процент от выплаты исполнителю, не меньше минимума."""
+    return max((reward * pct / 100).quantize(CENT), fmin)
 
 
 async def owner_public(session: AsyncSession, task: Task, admin_ids: set[int]) -> dict:
@@ -842,11 +986,14 @@ async def thread_staff_ids(session: AsyncSession, task: Task, admin_ids: set[int
     return sorted(ids)
 
 
-async def add_message(session: AsyncSession, task_id: int, worker_id: int, sender_id: int, text: str) -> Message:
-    from_worker = sender_id == worker_id
+async def add_message(
+    session: AsyncSession, task_id: int, worker_id: int, sender_id: int, text: str, from_staff: bool | None = None
+) -> Message:
+    if from_staff is None:
+        from_staff = sender_id != worker_id
     m = Message(
-        task_id=task_id, worker_id=worker_id, sender_id=sender_id, text=text.strip()[:2000],
-        read_by_worker=from_worker, read_by_staff=not from_worker,
+        task_id=task_id, worker_id=worker_id, sender_id=sender_id, text=text.strip()[:2000], from_staff=from_staff,
+        read_by_worker=not from_staff, read_by_staff=from_staff,
     )
     session.add(m)
     await session.flush()
@@ -892,7 +1039,7 @@ async def threads(session: AsyncSession, worker_id: int | None = None, owner_id:
             "worker_name": (worker.full_name if worker else "") or "Исполнитель",
             "last_text": last.text[:120],
             "last_at": last.created_at,
-            "last_from_worker": last.sender_id == wid,
+            "last_from_worker": not last.from_staff,
             "unread": unread,
         })
     out.sort(key=lambda x: x["last_at"], reverse=True)

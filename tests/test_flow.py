@@ -210,6 +210,7 @@ async def test_full_flow(env):
     await feed(cb(WORKER, "hist_tasks"))
     await feed(msg(INVITER, T.BTN_REFS))
     assert any("start=400" in t for t in tg.texts_to(INVITER))
+    assert any("<b>20%</b>" in t for t in tg.texts_to(INVITER)) and not any("E+" in t for t in tg.texts_to(INVITER))
     await feed(msg(WORKER, "/help"))
     await feed(cb(WORKER, "ticket"))
     await feed(msg(WORKER, "Не пришла выплата"))

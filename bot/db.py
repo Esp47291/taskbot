@@ -42,6 +42,7 @@ class User(Base):
     referrer_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"), index=True)
     payout_details: Mapped[str | None] = mapped_column(String(256))
     is_banned: Mapped[bool] = mapped_column(Boolean, default=False)
+    gender: Mapped[str | None] = mapped_column(String(8))  # male / female / None = не указан
     bot_blocked: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     last_active_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
@@ -62,6 +63,8 @@ class Task(Base):
     total_limit: Mapped[int] = mapped_column(Integer, default=0)  # 0 = без лимита
     repeat_hours: Mapped[int] = mapped_column(Integer, default=0)  # 0 = только один раз
     min_seconds: Mapped[int] = mapped_column(Integer, default=60)
+    per_user_limit: Mapped[int] = mapped_column(Integer, default=1)  # сколько раз один человек; 0 = без лимита
+    gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
     status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft/active/archived
     created_by: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
@@ -119,6 +122,7 @@ class Withdrawal(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), index=True)
     amount: Mapped[Decimal] = mapped_column(MONEY)
     details: Mapped[str] = mapped_column(String(256))
+    method: Mapped[str] = mapped_column(String(16), default="card")  # card / crypto / stars
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending/paid/rejected
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -161,7 +165,10 @@ class Ticket(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"), index=True)
     text: Mapped[str] = mapped_column(Text)
-    status: Mapped[str] = mapped_column(String(16), default="open")  # open / answered
+    category: Mapped[str] = mapped_column(String(16), default="question")  # bug / question / manager / worker
+    task_id: Mapped[int | None] = mapped_column(Integer)
+    target_user_id: Mapped[int | None] = mapped_column(BigInteger)  # на кого жалоба
+    status: Mapped[str] = mapped_column(String(16), default="open")  # open / answered / closed
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime)
 
@@ -205,10 +212,34 @@ class Message(Base):
     task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
     worker_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id"))
     sender_id: Mapped[int] = mapped_column(BigInteger)
+    from_staff: Mapped[bool] = mapped_column(Boolean, default=False)  # сторона отправителя в треде
     text: Mapped[str] = mapped_column(Text)
     read_by_worker: Mapped[bool] = mapped_column(Boolean, default=False)
     read_by_staff: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class TicketMessage(Base):
+    __tablename__ = "ticket_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ticket_id: Mapped[int] = mapped_column(ForeignKey("tickets.id", ondelete="CASCADE"), index=True)
+    sender_id: Mapped[int] = mapped_column(BigInteger)
+    from_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TaskTemplate(Base):
+    """Шаблон задания: поля + этапы в JSON. owner_id=None — общий шаблон от админа."""
+
+    __tablename__ = "task_templates"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    owner_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    data: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 def make_engine(url: str) -> AsyncEngine:
@@ -226,6 +257,13 @@ MIGRATIONS_PG = [
     # колонки, появившиеся после первого релиза (create_all не добавляет их в существующие таблицы)
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS step_index INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS worker_rating INTEGER",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS gender VARCHAR(8)",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS gender VARCHAR(8) NOT NULL DEFAULT 'any'",
+    "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS method VARCHAR(16) NOT NULL DEFAULT 'card'",
+    "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS category VARCHAR(16) NOT NULL DEFAULT 'question'",
+    "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS task_id INTEGER",
+    "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS target_user_id BIGINT",
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS from_staff BOOLEAN NOT NULL DEFAULT FALSE",
 ]
 
 
@@ -237,3 +275,15 @@ async def init_db(engine: AsyncEngine) -> None:
         if engine.dialect.name == "postgresql":
             for sql in MIGRATIONS_PG:
                 await conn.execute(text(sql))
+            # per_user_limit: раньше «один раз» задавалось repeat_hours=0, а повторяемые задания
+            # (repeat_hours>0) не имели лимита — переносим это правило при первом добавлении колонки
+            has = (await conn.execute(text(
+                "SELECT 1 FROM information_schema.columns WHERE table_name='tasks' AND column_name='per_user_limit'"
+            ))).first()
+            if not has:
+                await conn.execute(text("ALTER TABLE tasks ADD COLUMN per_user_limit INTEGER NOT NULL DEFAULT 1"))
+                await conn.execute(text("UPDATE tasks SET per_user_limit = 0 WHERE repeat_hours > 0"))
+            # старые сообщения: сторона по отправителю
+            await conn.execute(text(
+                "UPDATE messages SET from_staff = TRUE WHERE from_staff = FALSE AND sender_id <> worker_id"
+            ))

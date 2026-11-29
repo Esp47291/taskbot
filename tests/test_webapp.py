@@ -201,3 +201,111 @@ async def test_edit_steps_and_status(env):
     assert r["categories"][0]["tasks"][0]["steps_count"] == 2
     st, r = await call(ADMIN, "POST", f"/api/staff/tasks/{tid}", json={"price": "-5"})
     assert st == 400
+
+
+async def test_chat_sides_support_templates_admin(env):
+    call, tg, sm, client = env
+    for uid in (ADMIN, MANAGER, WORKER):
+        await call(uid, "GET", "/api/me")
+    await call(ADMIN, "POST", "/api/staff/users/300/role", json={"role": "manager"})
+    st, r = await call(MANAGER, "GET", "/api/me")
+    assert r["is_staff"] and not r["is_admin"]
+
+    # шаблоны: встроенные + свой
+    st, r = await call(MANAGER, "GET", "/api/staff/templates")
+    assert any(t["builtin"] and t["name"] == "Оценка одежды" for t in r["templates"])
+    st, r = await call(MANAGER, "POST", "/api/staff/templates", json={"name": "Мой опрос", "data": {"title": "Опрос", "price": "50", "steps": [{"title": "А", "proof": "text"}]}})
+    assert st == 200
+    st, r = await call(MANAGER, "GET", "/api/staff/templates")
+    mine = next(t for t in r["templates"] if t["name"] == "Мой опрос")
+    assert mine["mine"] and mine["data"]["price"] == "50"
+    st, _ = await call(ADMIN, "POST", f"/api/staff/templates/{mine['id']}/delete")
+    assert st == 403  # чужой личный шаблон админ не удаляет
+
+    # задание только для женщин, 2 раза на человека
+    st, r = await call(MANAGER, "POST", "/api/staff/tasks", json={
+        "title": "Оценить платья", "category": "Мода", "price": "130", "status": "active", "min_seconds": 0,
+        "gender": "female", "per_user_limit": 2, "steps": [{"title": "Оценить", "proof": "text"}]})
+    tid = r["task"]["id"]
+    assert r["task"]["gender"] == "female" and r["task"]["per_user_limit"] == 2
+    st, r = await call(WORKER, "GET", "/api/tasks")
+    assert r["categories"] == []
+    st, me = await call(WORKER, "GET", "/api/me")
+    assert me["gender"] is None and me["gender_hidden"] == 1
+    await call(WORKER, "POST", "/api/profile", json={"gender": "female"})
+    st, r = await call(WORKER, "GET", "/api/tasks")
+    assert r["categories"][0]["tasks"][0]["gender"] == "female"
+
+    # чат: стороны и ники
+    await call(WORKER, "POST", f"/api/thread/{tid}/{WORKER}", json={"text": "Вопрос"})
+    await call(MANAGER, "POST", f"/api/thread/{tid}/{WORKER}", json={"text": "Ответ"})
+    st, r = await call(WORKER, "GET", f"/api/thread/{tid}/{WORKER}")
+    assert [m["mine"] for m in r["messages"]] == [True, False]
+    assert r["messages"][1]["sender"]["username"] == "u300" and r["peer"]["role"] == "менеджер"
+    st, r = await call(MANAGER, "GET", f"/api/thread/{tid}/{WORKER}")
+    assert [m["mine"] for m in r["messages"]] == [False, True] and r["peer"]["username"] == "u500"
+    # админ тестирует сам: он и исполнитель, и менеджер своего задания
+    st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={"title": "Тест", "category": "Т", "price": "10", "status": "active",
+                                                                "min_seconds": 0, "per_user_limit": 0, "steps": [{"title": "А", "proof": "none"}]})
+    t2 = r["task"]["id"]
+    await call(ADMIN, "POST", f"/api/thread/{t2}/{ADMIN}", json={"text": "я исполнитель"})
+    await call(ADMIN, "POST", f"/api/thread/{t2}/{ADMIN}?as=staff", json={"text": "я менеджер"})
+    st, r = await call(ADMIN, "GET", f"/api/thread/{t2}/{ADMIN}")
+    assert [m["mine"] for m in r["messages"]] == [True, False]
+    st, r = await call(ADMIN, "GET", f"/api/thread/{t2}/{ADMIN}?as=staff")
+    assert [m["mine"] for m in r["messages"]] == [False, True]
+
+    # поддержка: жалоба на менеджера, ответ админа
+    st, r = await call(WORKER, "POST", "/api/support", json={"category": "manager", "task_id": tid, "text": "Не проверяет отчёт"})
+    tk = r["ticket"]
+    assert st == 200 and tk["target"]["id"] == MANAGER and tk["task"]["id"] == tid
+    assert any(getattr(m, "chat_id", None) == ADMIN and "Жалоба на менеджера" in (getattr(m, "text", "") or "") for m in tg.calls)
+    st, _ = await call(MANAGER, "GET", "/api/staff/support")
+    assert st == 403
+    st, r = await call(ADMIN, "GET", "/api/staff/support")
+    assert r["tickets"][0]["id"] == tk["id"]
+    await call(ADMIN, "POST", f"/api/staff/support/{tk['id']}", json={"text": "Разберёмся сегодня"})
+    st, r = await call(WORKER, "GET", "/api/support")
+    assert r["tickets"][0]["status"] == "answered" and r["tickets"][0]["messages"][-1]["from_admin"]
+    st, r = await call(ADMIN, "GET", "/api/staff/managers")
+    assert next(m for m in r["managers"] if m["id"] == MANAGER)["complaints"] == 1
+
+    # админка: пользователи, баланс, бан, настройки, выводы, комиссия
+    st, r = await call(ADMIN, "GET", "/api/staff/users?q=u500")
+    assert r["users"][0]["id"] == WORKER
+    st, r = await call(ADMIN, "POST", f"/api/staff/users/{WORKER}/balance", json={"amount": "200", "comment": "тест"})
+    assert r["user"]["balance"] == 200
+    st, r = await call(ADMIN, "POST", "/api/staff/settings", json={"min_withdraw": "50", "fee_percent": "10"})
+    assert next(x for x in r["settings"] if x["key"] == "min_withdraw")["value"] == "50"
+    st, _ = await call(ADMIN, "POST", "/api/staff/settings", json={"fee_percent": "150"})
+    assert st == 400
+    await call(WORKER, "POST", "/api/details", json={"details": "СБП +7 900"})
+    st, r = await call(WORKER, "POST", "/api/withdraw", json={"amount": "60", "method": "crypto"})
+    assert st == 400 and r["error"] == "method_soon"
+    st, r = await call(WORKER, "POST", "/api/withdraw", json={"amount": "60", "method": "card"})
+    assert st == 200
+    st, r = await call(ADMIN, "GET", "/api/staff/withdrawals")
+    wid = r["withdrawals"][0]["id"]
+    st, _ = await call(ADMIN, "POST", f"/api/staff/withdrawals/{wid}/paid")
+    assert st == 200
+    st, _ = await call(ADMIN, "POST", f"/api/staff/withdrawals/{wid}/paid")
+    assert st == 409
+    st, r = await call(ADMIN, "GET", "/api/staff/finance")
+    assert st == 200 and r["fee_percent"] == 10
+    st, r = await call(ADMIN, "POST", f"/api/staff/users/{WORKER}/ban", json={"banned": True})
+    st, r = await call(WORKER, "GET", "/api/me")
+    assert st == 403
+    st, _ = await call(MANAGER, "GET", "/api/staff/users")
+    assert st == 403
+
+
+async def test_welcome_bonus_api(env):
+    call, tg, sm, client = env
+    from bot import services as S
+    async with sm() as s:
+        await S.set_setting(s, "welcome_bonus", "20")
+        await s.commit()
+    st, me = await call(777, "GET", "/api/me")
+    assert me["balance"] == 20 and me["locked_bonus"] == 20
+    st, me = await call(777, "GET", "/api/me")
+    assert me["balance"] == 20  # второй вход не начисляет
