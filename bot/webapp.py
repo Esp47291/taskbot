@@ -136,7 +136,10 @@ async def steps_json(session, task: Task) -> list[dict]:
     ]
 
 
-async def task_json(session, t: Task, full: bool = False, owner_cache: dict | None = None) -> dict:
+async def task_json(session, t: Task, full: bool = False, owner_cache: dict | None = None, reveal: bool = False) -> dict:
+    """full — полное описание; reveal — этапы с инструкциями (только тому, кто уже взял задание).
+    До взятия исполнитель видит описание, сферу и какие отчёты понадобятся, но не текст этапов:
+    там может быть то, что менеджер не хочет показывать всем подряд."""
     owner_cache = owner_cache if owner_cache is not None else {}
     key = t.created_by or 0
     if key not in owner_cache:
@@ -157,8 +160,10 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
         "min_level": t.min_level or 0,
         "per_user_limit": t.per_user_limit,
     }
-    if full:
+    if reveal:
         out["steps"] = steps
+    elif full:
+        out["proofs"] = [s["proof"] for s in steps]
     return out
 
 
@@ -172,7 +177,7 @@ async def current_json(session, user_id: int) -> dict | None:
     since = (S.utcnow() - max(sub.started_at, sub.revision_at or sub.started_at)).total_seconds()
     return {
         "id": sub.id,
-        "task": await task_json(session, task, full=True),
+        "task": await task_json(session, task, full=True, reveal=True),
         "step_index": sub.step_index,
         "reward": money(sub.reward),
         "seconds_left": max(0, int(timeout * 60 - since)),
@@ -198,6 +203,8 @@ async def me(request: web.Request) -> web.Response:
         )
     ).scalar_one()
     live = await S.live_methods(session)
+    ri = await S.refuse_info(session, user.id)
+    refuse = {**ri, "blocked_until": iso(ri["blocked_until"]) if ri["blocked_until"] else None}
     crypto_rate = await _crypto_rate() if "crypto" in live else None
     return web.json_response({
         "user": {"id": user.id, "name": user.full_name, "username": user.username, "role": user.role},
@@ -226,6 +233,8 @@ async def me(request: web.Request) -> web.Response:
         "current": await current_json(session, user.id),
         "gender": user.gender,
         "city": user.city,
+        "city_asked": user.city_asked,
+        "refuse": refuse,
         "parser": bool(settings.PARSER_PORTAL_URL and settings.PARSER_PORTAL_SECRET),
         "level": {**await S.user_level(session, user.id), "price_gate": float(await S.get_num(session, "level_price"))},
         "city_hidden": await S.city_hidden_count(session, user),
@@ -253,6 +262,9 @@ async def set_profile(request: web.Request) -> web.Response:
         if city and len(city) < 2:
             raise ApiError("bad_field", 400, field="city")
         user.city = city or None
+        user.city_asked = True
+    if data.get("city_skip"):
+        user.city_asked = True
     return web.json_response({"ok": True, "gender": user.gender, "city": user.city})
 
 
@@ -320,6 +332,8 @@ async def task_start(request: web.Request) -> web.Response:
     await require_subscription(request)
     session, user = request["session"], request["user"]
     _, err = await S.start_task(session, user.id, int(request.match_info["task_id"]))
+    if err == "take_blocked":
+        raise ApiError(err, 409, until=iso(await S.take_blocked_until(session, user.id)))
     if err:
         raise ApiError(err, 409)
     return web.json_response({"current": await current_json(session, user.id)})
@@ -333,9 +347,8 @@ async def task_hide(request: web.Request) -> web.Response:
 async def current_cancel(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
     sub = await S.current_submission(session, user.id)
-    if sub:
-        await S.cancel_submission(session, sub)
-    return web.json_response({"ok": True})
+    until = await S.refuse_submission(session, sub) if sub else None
+    return web.json_response({"ok": True, "blocked_until": iso(until) if until else None})
 
 
 async def current_step(request: web.Request) -> web.Response:
@@ -1006,6 +1019,7 @@ async def admin_user_json(session, u: User) -> dict:
         "earned": money(st["earned_tasks"]), "withdrawn": money(st["withdrawn"]),
         "ref_l1": st["ref_l1"], "complaints": await S.complaints_count(session, u.id),
         "is_root_admin": u.id in settings.admin_ids,
+        "take_block_until": iso(u.take_block_until) if u.take_block_until and u.take_block_until > S.utcnow() else None,
     }
 
 
@@ -1046,6 +1060,9 @@ async def staff_user_action(request: web.Request) -> web.Response:
         if target.id in settings.admin_ids:
             raise ApiError("bad_role", 400)
         target.is_banned = bool(data.get("banned"))
+    elif action == "unblock":
+        # «сейчас», а не None: прошлые отказы больше не считаются, счёт начинается заново
+        target.take_block_until = S.utcnow()
     elif action == "role":
         role = data.get("role")
         if role not in ("manager", "user") or target.role == "admin" or target.id in settings.admin_ids:
@@ -1398,7 +1415,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post(r"/api/staff/templates/{tpl_id:\d+}/delete", staff_template_delete)
     r.add_post(r"/api/staff/templates/{tpl_id:\d+}/share", staff_template_share)
     r.add_get("/api/staff/users", staff_users)
-    r.add_post(r"/api/staff/users/{user_id:\d+}/{action:balance|ban|role|message}", staff_user_action)
+    r.add_post(r"/api/staff/users/{user_id:\d+}/{action:balance|ban|unblock|role|message}", staff_user_action)
     r.add_get("/api/staff/withdrawals", staff_withdrawals)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/{action:paid|reject}", staff_withdrawal_action)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/cryptopay", staff_withdrawal_cryptopay)

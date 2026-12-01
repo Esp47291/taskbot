@@ -49,6 +49,10 @@ class User(Base):
     last_active_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
     # откуда пришёл: код рекламной ссылки (traffic_sources.code), "ref" — по приглашению, None — сам
     source: Mapped[str | None] = mapped_column(String(32), index=True)
+    # спросили ли город при первом входе (чтобы не спрашивать снова, даже если человек пропустил)
+    city_asked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # после лишнего отказа от задания брать новые нельзя до этого времени (UTC)
+    take_block_until: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Task(Base):
@@ -65,7 +69,7 @@ class Task(Base):
     daily_limit: Mapped[int] = mapped_column(Integer, default=0)  # 0 = без лимита
     total_limit: Mapped[int] = mapped_column(Integer, default=0)  # 0 = без лимита
     repeat_hours: Mapped[int] = mapped_column(Integer, default=0)  # 0 = только один раз
-    min_seconds: Mapped[int] = mapped_column(Integer, default=60)
+    min_seconds: Mapped[int] = mapped_column(Integer, default=30)
     per_user_limit: Mapped[int] = mapped_column(Integer, default=1)  # сколько раз один человек; 0 = без лимита
     min_level: Mapped[int] = mapped_column(Integer, default=0)  # 0 — все, 1 — от «Профи», 2 — только «Мастер»
     gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
@@ -299,6 +303,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS step_index INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS worker_rating INTEGER",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS gender VARCHAR(8)",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS city_asked BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS take_block_until TIMESTAMP",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS gender VARCHAR(8) NOT NULL DEFAULT 'any'",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS method VARCHAR(16) NOT NULL DEFAULT 'card'",
     "ALTER TABLE tickets ADD COLUMN IF NOT EXISTS category VARCHAR(16) NOT NULL DEFAULT 'question'",

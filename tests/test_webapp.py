@@ -113,10 +113,13 @@ async def test_manager_multistep_flow(env):
     t = r["categories"][0]["tasks"][0]
     assert t["steps_count"] == 3 and t["price"] == 150 and t["owner"]["name"] == "User300"
     st, r = await call(WORKER, "GET", f"/api/tasks/{tid}")
-    assert [s["proof"] for s in r["task"]["steps"]] == ["photo", "text", "none"]
+    # до взятия — только какие отчёты нужны, без названий и инструкций этапов
+    assert r["task"]["proofs"] == ["photo", "text", "none"] and "steps" not in r["task"]
+    assert "example.com" not in str(r) and "Открыть сайт" not in str(r)
 
     st, r = await call(WORKER, "POST", f"/api/tasks/{tid}/start")
     assert st == 200 and r["current"]["step_index"] == 0
+    assert r["current"]["task"]["steps"][0]["instruction"] == "https://example.com"  # после взятия — всё видно
     # этап 1 требует скриншот
     st, r = await call(WORKER, "POST", "/api/current/step", data=FormData({"text": "без фото"}))
     assert st == 400 and r["error"] == "wrong_type"

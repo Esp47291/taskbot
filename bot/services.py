@@ -92,6 +92,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "stars_enabled": "1",  # вывод звёздами: админ отправляет их вручную по @username
     "stars_rub_rate": "1.65",  # сколько рублей баланса стоит 1 звезда
     "crypto_enabled": "1",  # вывод через CryptoBot (работает, только если задан CRYPTO_PAY_TOKEN)
+    "refuse_free": "1",  # отказов от задания за сутки без последствий
+    "refuse_block_hours": "24",  # на сколько часов закрыть взятие заданий после лишнего отказа; 0 = выкл.
 }
 
 SETTING_LABELS: dict[str, str] = {
@@ -119,11 +121,13 @@ SETTING_LABELS: dict[str, str] = {
     "stars_enabled": "Вывод звёздами (1/0)",
     "stars_rub_rate": "Курс: рублей за 1 звезду",
     "crypto_enabled": "Вывод через CryptoBot (1/0)",
+    "refuse_free": "Отказов от заданий в сутки без последствий",
+    "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
 NUMERIC_SETTINGS = {"min_withdraw", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
-                    "stars_enabled", "stars_rub_rate", "crypto_enabled"}
+                    "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours"}
 
 
 async def get_setting(session: AsyncSession, key: str) -> str:
@@ -435,6 +439,8 @@ async def current_submission(session: AsyncSession, user_id: int) -> Submission 
 async def start_task(session: AsyncSession, user_id: int, task_id: int) -> tuple[Submission | None, str | None]:
     if await current_submission(session, user_id):
         return None, "busy"
+    if await take_blocked_until(session, user_id):
+        return None, "take_blocked"
     task = (await session.execute(select(Task).where(Task.id == task_id).with_for_update())).scalar_one_or_none()
     if not task or not await task_available(session, task, user_id):
         return None, "unavailable"
@@ -455,6 +461,55 @@ async def cancel_submission(session: AsyncSession, sub: Submission) -> None:
     if sub.status == "in_progress":
         sub.status = "cancelled"
         await session.flush()
+
+
+# ---------------------------------------------------------------- отказы от заданий
+# В сутки можно отказаться refuse_free раз без последствий; следующий отказ закрывает
+# взятие новых заданий на refuse_block_hours часов. Истёкшее по таймеру задание отказом не считается.
+
+
+async def take_blocked_until(session: AsyncSession, user_id: int) -> datetime | None:
+    user = await session.get(User, user_id)
+    if user and user.take_block_until and user.take_block_until > utcnow():
+        return user.take_block_until
+    return None
+
+
+async def refusals_window(session: AsyncSession, user_id: int) -> int:
+    """Отказы за последние сутки, но не раньше конца прошлой паузы — после неё счёт начинается заново."""
+    user = await session.get(User, user_id)
+    since = utcnow() - timedelta(hours=24)
+    if user and user.take_block_until and user.take_block_until > since:
+        since = user.take_block_until
+    return (await session.execute(
+        select(func.count()).select_from(Event).where(
+            Event.user_id == user_id, Event.step == "refuse", Event.created_at >= since)
+    )).scalar_one()
+
+
+async def refuse_info(session: AsyncSession, user_id: int) -> dict:
+    """Что будет при отказе: сколько бесплатных осталось и на сколько закроется взятие."""
+    free = int(await get_num(session, "refuse_free"))
+    hours = int(await get_num(session, "refuse_block_hours"))
+    used = await refusals_window(session, user_id)
+    blocked = await take_blocked_until(session, user_id)
+    return {"free_left": max(0, free - used) if hours > 0 else None, "block_hours": hours,
+            "blocked_until": blocked}
+
+
+async def refuse_submission(session: AsyncSession, sub: Submission) -> datetime | None:
+    """Исполнитель сам отказался от задания. Возвращает время, до которого брать задания нельзя, если отказ лишний."""
+    if sub.status != "in_progress":
+        return None
+    info = await refuse_info(session, sub.user_id)
+    sub.status = "cancelled"
+    await log_event(session, sub.user_id, "refuse", sub.task_id)
+    until = None
+    if info["block_hours"] > 0 and info["free_left"] == 0:
+        until = utcnow() + timedelta(hours=info["block_hours"])
+        (await session.get(User, sub.user_id)).take_block_until = until
+    await session.flush()
+    return until
 
 
 @dataclass

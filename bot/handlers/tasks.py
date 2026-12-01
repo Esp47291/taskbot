@@ -83,7 +83,8 @@ async def cb_task(call: CallbackQuery, session, user):
     await S.log_event(session, user.id, "view_task", task.id)
     steps = await S.get_steps(session, task)
     owner = await S.owner_public(session, task, settings.admin_ids)
-    steps_text = "\n".join(f"{i + 1}. {h(st.title)} · {T.PROOF_NAMES[st.proof_type]}" for i, st in enumerate(steps))
+    # до взятия показываем только какие отчёты понадобятся — текст этапов может быть конфиденциальным
+    steps_text = ", ".join(dict.fromkeys(T.PROOF_NAMES[st.proof_type] for st in steps))
     rate = f" · принимает {owner['approve_rate']}%" if owner["approve_rate"] is not None else ""
     await call.answer()
     await call.message.edit_text(
@@ -140,6 +141,10 @@ async def cb_start(call: CallbackQuery, session, user):
     if err == "busy":
         await call.answer(T.TASK_BUSY, show_alert=True)
         return
+    if err == "take_blocked":
+        until = await S.take_blocked_until(session, user.id)
+        await call.answer(T.TAKE_BLOCKED.format(until=S.to_local(until).strftime("%d.%m %H:%M")), show_alert=True)
+        return
     if err:
         await call.answer(T.TASK_UNAVAILABLE, show_alert=True)
         return
@@ -149,12 +154,40 @@ async def cb_start(call: CallbackQuery, session, user):
 
 
 @router.callback_query(F.data.startswith("giveup:"))
-async def cb_giveup(call: CallbackQuery, session, user, state: FSMContext):
+async def cb_giveup(call: CallbackQuery, session, user):
+    """Сначала предупреждаем, чем грозит отказ, и только потом отменяем."""
     sub = await session.get(Submission, int(call.data.split(":")[1]))
+    if not sub or sub.user_id != user.id or sub.status != "in_progress":
+        await call.answer(T.NO_ACTIVE_TASK, show_alert=True)
+        return
+    info = await S.refuse_info(session, user.id)
+    if info["free_left"] is None:
+        text = T.REFUSE_PLAIN
+    elif info["free_left"] > 0:
+        text = T.REFUSE_FREE.format(hours=info["block_hours"])
+    else:
+        text = T.REFUSE_LAST.format(hours=info["block_hours"])
+    await call.answer()
+    await call.message.answer(text, reply_markup=kb.refuse_confirm(sub.id))
+
+
+@router.callback_query(F.data.startswith("resume:"))
+async def cb_resume(call: CallbackQuery, session, user):
+    await call.answer()
+    await call.message.delete()
+
+
+@router.callback_query(F.data.startswith("giveupok:"))
+async def cb_giveup_ok(call: CallbackQuery, session, user, state: FSMContext):
+    sub = await session.get(Submission, int(call.data.split(":")[1]))
+    until = None
     if sub and sub.user_id == user.id:
-        await S.cancel_submission(session, sub)
+        until = await S.refuse_submission(session, sub)
     await state.clear()
-    await call.answer(T.TASK_CANCELLED)
+    if until:
+        await call.answer(T.REFUSE_BLOCKED.format(until=S.to_local(until).strftime("%d.%m %H:%M")), show_alert=True)
+    else:
+        await call.answer(T.TASK_CANCELLED)
     await call.message.edit_reply_markup(reply_markup=None)
     await send_categories(call.message, session, user)
 

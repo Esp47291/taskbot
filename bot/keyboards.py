@@ -80,6 +80,10 @@ def in_progress(sub_id: int, task_id: int, user_id: int, confirm_only: bool = Fa
     )
 
 
+def refuse_confirm(sub_id: int) -> InlineKeyboardMarkup:
+    return ikb([ib("Да, отказаться", f"giveupok:{sub_id}")], [ib("⬅️ Продолжить задание", f"resume:{sub_id}")])
+
+
 # ---------- пользователь: кабинет
 
 
