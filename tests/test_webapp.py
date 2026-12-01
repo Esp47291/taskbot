@@ -229,7 +229,7 @@ async def test_chat_sides_support_templates_admin(env):
     st, _ = await call(ADMIN, "POST", f"/api/staff/templates/{mine['id']}/delete")
     assert st == 403  # чужой личный шаблон админ не удаляет
 
-    # задание только для женщин, 2 раза на человека
+    # задание только для девушек, 2 раза на человека
     st, r = await call(MANAGER, "POST", "/api/staff/tasks", json={
         "title": "Оценить платья", "category": "Мода", "price": "130", "status": "active", "min_seconds": 0,
         "gender": "female", "per_user_limit": 2, "steps": [{"title": "Оценить", "proof": "text"}]})

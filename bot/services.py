@@ -322,7 +322,7 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
     if task.gender in ("male", "female") or task.city:
         u = await session.get(User, user_id)
         if not u or (task.gender in ("male", "female") and u.gender != task.gender):
-            who = "женщин" if task.gender == "female" else "мужчин"
+            who = "девушек" if task.gender == "female" else "мужчин"
             return "gender", f"Только для {who}" + ("" if u and u.gender else ", укажи пол в профиле")
         if task.city and not geo.same_or_near(u.city, task.city, task.city_radius or 0):
             near = f" и до {task.city_radius} км вокруг" if task.city_radius else ""
@@ -1127,7 +1127,7 @@ BUILTIN_TEMPLATES = [
         {"title": "Что мешало", "instruction": "Опиши, где было непонятно или неудобно", "proof": "text"}]}},
     {"name": "Опрос", "hint": "Анкета в Google Forms, Яндекс Формах и т. п.", "data": {"description": "Короткий опрос, ответы помогут улучшить продукт.", "title": "Пройти опрос", "category": "Опросы", "price": "40", "duration_min": 5,
      "steps": [{"title": "Пройти опрос", "instruction": "Открой форму и ответь на все вопросы", "proof": "photo"}]}},
-    {"name": "Оценка одежды", "hint": "Мнение о коллекции, только для женщин", "data": {"description": "Посмотри коллекцию и выбери вещи, которые купила бы сама.", "title": "Оценить коллекцию одежды", "category": "Мода", "price": "130",
+    {"name": "Оценка одежды", "hint": "Мнение о коллекции, только для девушек", "data": {"description": "Посмотри коллекцию и выбери вещи, которые купила бы сама.", "title": "Оценить коллекцию одежды", "category": "Мода", "price": "130",
      "duration_min": 15, "gender": "female", "steps": [
         {"title": "Посмотреть коллекцию", "instruction": "Открой каталог по ссылке", "proof": "none"},
         {"title": "Выбрать 3 вещи", "instruction": "Какие 3 вещи купила бы и почему", "proof": "text"},

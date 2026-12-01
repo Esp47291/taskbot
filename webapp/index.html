@@ -215,7 +215,7 @@ const when = (iso) => { if (!iso) return ''; const d = new Date(iso); const diff
 const haptic = (t) => { try { tg && tg.HapticFeedback && (t === 'ok' ? tg.HapticFeedback.notificationOccurred('success') : t === 'err' ? tg.HapticFeedback.notificationOccurred('error') : tg.HapticFeedback.impactOccurred('light')); } catch (e) {} };
 let toastTimer;
 function toast(msg) { const el = document.getElementById('toast'); el.textContent = msg; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2600); }
-const GENDER = { any: 'Все', female: 'Женщины', male: 'Мужчины' };
+const GENDER = { any: 'Все', female: 'Девушки', male: 'Мужчины' };
 const PROOF = { photo: 'скриншот', text: 'текст', any: 'скриншот или текст', none: 'без отчёта' };
 const STATUS = { in_progress: ['в работе', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['отменён', ''], expired: ['просрочен', ''] };
 const ERR = { busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
@@ -393,8 +393,8 @@ function drawHome(me, data, keepScroll) {
       <div class="col" style="gap:2px"><span class="small" style="color:${cur.revision ? 'var(--accent)' : 'var(--mute)'}">${cur.revision ? `Вернули на доработку · этап ${cur.revision.step + 1}` : `Задание в работе · этап ${cur.step_index + 1} из ${cur.task.steps_count}`}</span><b>${esc(cur.task.title)}</b></div>
       <span class="btn" style="height:40px">Продолжить</span></a>` : ''}
     ${takeBlocked(me) ? `<div class="banner" style="border-color:var(--warn)"><b>Пауза после отказов</b><span class="small" style="color:var(--ink2);line-height:1.45">За сутки было больше одного отказа от заданий. Брать новые можно ${untilTxt(takeBlocked(me))}. Смотреть задания можно и сейчас.</span></div>` : ''}
-    ${!me.gender ? `<div class="banner"><b>Укажи пол в профиле</b><span class="small" style="color:var(--ink2)">${me.gender_hidden ? `Ещё ${me.gender_hidden} ${plural(me.gender_hidden, 'задание доступно', 'задания доступны', 'заданий доступны')} только по полу, например оценка одежды.` : 'Некоторые задания будут только для женщин или только для мужчин.'}</span>
-      <div class="kpi"><button class="btn ghost" data-action="gender" data-g="female">Женщина</button><button class="btn ghost" data-action="gender" data-g="male">Мужчина</button></div></div>` : ''}
+    ${!me.gender ? `<div class="banner"><b>Укажи пол в профиле</b><span class="small" style="color:var(--ink2)">${me.gender_hidden ? `Ещё ${me.gender_hidden} ${plural(me.gender_hidden, 'задание доступно', 'задания доступны', 'заданий доступны')} только по полу, например оценка одежды.` : 'Некоторые задания будут только для девушек или только для мужчин.'}</span>
+      <div class="kpi"><button class="btn ghost" data-action="gender" data-g="female">Девушка</button><button class="btn ghost" data-action="gender" data-g="male">Мужчина</button></div></div>` : ''}
     ${!me.city && me.city_hidden ? `<div class="banner"><b>Есть задания для отдельных городов</b><span class="small" style="color:var(--ink2)">Ещё ${me.city_hidden} ${plural(me.city_hidden, 'задание доступно', 'задания доступны', 'заданий доступны')} только жителям определённых городов. Укажи свой, если хочешь их видеть.</span>${cityForm(me, 'Готово')}</div>` : ''}
     <div class="row between"><h2 style="font-size:20px">Задания</h2><span class="muted small" id="count"></span></div>
     <div class="chips" id="chips"></div>
@@ -492,7 +492,7 @@ async function viewTask(id) {
       <div class="row between" style="background:linear-gradient(120deg,#FFF5E0,#FDE9D8);border-radius:18px;padding:12px 14px">
         <div class="col" style="gap:2px"><span class="tiny" style="color:#6E4300">Получишь после проверки</span><span class="mono" style="font-size:26px;font-weight:700">+${rub(t.price)}</span></div><span class="coin coin-lg" style="width:44px;height:44px"></span></div>
       <div class="row wrap" style="gap:6px"><span class="tag">${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')}</span><span class="tag">~${t.duration} мин</span>
-        ${t.per_user_limit ? `<span class="tag">${t.per_user_limit === 1 ? 'один раз' : 'до ' + t.per_user_limit + ' раз'}</span>` : ''}${t.gender !== 'any' ? `<span class="tag">${t.gender === 'female' ? 'для женщин' : 'для мужчин'}</span>` : ''}${t.city ? `<span class="tag">${cityTag(t)}</span>` : ''}${t.min_level ? `<span class="tag">${LEVEL_SHORT[t.min_level]}</span>` : ''}</div>
+        ${t.per_user_limit ? `<span class="tag">${t.per_user_limit === 1 ? 'один раз' : 'до ' + t.per_user_limit + ' раз'}</span>` : ''}${t.gender !== 'any' ? `<span class="tag">${t.gender === 'female' ? 'для девушек' : 'для мужчин'}</span>` : ''}${t.city ? `<span class="tag">${cityTag(t)}</span>` : ''}${t.min_level ? `<span class="tag">${LEVEL_SHORT[t.min_level]}</span>` : ''}</div>
     </div>
   </div></div>
   <div class="sheet">
@@ -709,7 +709,7 @@ function profileCard(me) {
   return `<div class="card col" style="gap:10px"><h2>Профиль</h2>
     <div class="row between small"><span class="muted">Имя в Telegram</span><b>${esc(me.user.name || '—')}${me.user.username ? ' · @' + esc(me.user.username) : ''}</b></div>
     <span class="small muted">Пол (для заданий вроде оценки одежды)</span>
-    <div class="seg three">${[['female', 'Женщина'], ['male', 'Мужчина'], ['', 'Не указан']].map(([k, l]) => `<button class="${(me.gender || '') === k ? 'on' : ''}" data-action="gender" data-g="${k}">${l}</button>`).join('')}</div>
+    <div class="seg three">${[['female', 'Девушка'], ['male', 'Мужчина'], ['', 'Не указан']].map(([k, l]) => `<button class="${(me.gender || '') === k ? 'on' : ''}" data-action="gender" data-g="${k}">${l}</button>`).join('')}</div>
     <span class="small muted" style="margin-top:4px">Город, по желанию. Нужен для заданий в твоём городе, адрес не спрашиваем</span>
     ${cityForm(me)}</div>
     ${liteCard()}
@@ -833,7 +833,7 @@ async function staffUsers() {
   return `<div class="row"><input type="text" id="uq" value="${esc(q)}" placeholder="@username, имя или ID" aria-label="Поиск пользователя"><button class="btn" style="height:44px" data-action="user-search">Найти</button></div>
     <span class="tiny muted">${q ? 'Результаты поиска' : 'Последние зарегистрированные'}</span>` + (users.length ? users.map((u) => `<div class="card col" style="gap:10px">
       <div class="row"><div class="avatar" style="background:${glyphFor(u.name || '?')[1]}">${esc((u.name || '?')[0])}</div><div class="col" style="gap:2px;min-width:0;flex:1"><b>${esc(u.name || 'Без имени')}</b>${u.role === 'user' ? `<a class="tiny" href="#/staff/worker/${u.id}" style="color:var(--accent);font-weight:600;text-decoration:none">Аналитика →</a>` : ''}
-        <span class="tiny muted" style="overflow-wrap:anywhere">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${u.id}${u.gender ? ' · ' + (u.gender === 'female' ? 'ж' : 'м') : ''}${u.is_banned ? ' · заблокирован' : ''}${u.bot_blocked ? ' · бот заблокирован' : ''}</span></div></div>
+        <span class="tiny muted" style="overflow-wrap:anywhere">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${u.id}${u.gender ? ' · ' + (u.gender === 'female' ? 'девушка' : 'мужчина') : ''}${u.is_banned ? ' · заблокирован' : ''}${u.bot_blocked ? ' · бот заблокирован' : ''}</span></div></div>
       ${u.take_block_until ? `<div class="row between" style="gap:10px;background:var(--gradsoft);border-radius:14px;padding:8px 12px"><span class="small">Пауза после отказов до ${esc(untilTxt(u.take_block_until))}</span><button class="btn soft" style="height:36px;padding:0 12px;flex-shrink:0" data-action="uunblock" data-id="${u.id}">Снять</button></div>` : ''}
       <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="col" style="gap:0"><span class="tiny muted">Баланс</span><b>${rub(u.balance)}</b></div><div class="col" style="gap:0"><span class="tiny muted">Принято</span><b>${u.approved}</b></div><div class="col" style="gap:0"><span class="tiny muted">Жалоб</span><b>${u.complaints}</b></div></div>
       ${u.is_root_admin ? '<span class="tag">главный админ</span>' : `<div class="seg"><button class="${u.role === 'user' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="user">Исполнитель</button><button class="${u.role === 'manager' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="manager">Менеджер</button></div>`}
@@ -1408,7 +1408,7 @@ function drawPreview() {
   document.getElementById('preview').innerHTML = `<div class="card task" style="cursor:default">
       <div class="glyph" style="background:${bg};color:${fg}">${g}</div>
       <div class="col" style="flex:1;min-width:0;gap:3px"><span class="t-title">${esc(d.title || 'Без названия')}</span>
-        <span class="small muted">${esc(d.category)} · ${n} ${plural(n, 'этап', 'этапа', 'этапов')} · ~${d.duration_min} мин${d.gender !== 'any' ? ' · ' + (d.gender === 'female' ? 'для женщин' : 'для мужчин') : ''}${d.city ? ' · ' + esc(d.city) : ''}</span></div>
+        <span class="small muted">${esc(d.category)} · ${n} ${plural(n, 'этап', 'этапа', 'этапов')} · ~${d.duration_min} мин${d.gender !== 'any' ? ' · ' + (d.gender === 'female' ? 'для девушек' : 'для мужчин') : ''}${d.city ? ' · ' + esc(d.city) : ''}</span></div>
       <span class="price">+${rub(d.price)}</span></div>
     ${d.description.trim() ? `<div class="card pre small">${esc(d.description)}</div>` : ''}
     <div class="card col" style="gap:10px"><span class="small" style="font-weight:600">Что понадобится</span><div class="row wrap" style="gap:6px">${proofSummary(d.steps.map((s) => s.proof))}</div></div>
