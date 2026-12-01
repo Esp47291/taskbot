@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import asyncio
+import gzip
 import hashlib
 import hmac
 import json
@@ -18,6 +20,7 @@ from pathlib import Path
 from aiogram import Bot
 from aiogram.types import BufferedInputFile
 from aiogram.utils.web_app import safe_parse_webapp_init_data
+import aiohttp
 from aiohttp import web
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -338,12 +341,7 @@ async def current_cancel(request: web.Request) -> web.Response:
 async def current_step(request: web.Request) -> web.Response:
     """Подтверждение текущего этапа: multipart с file и/или text (для этапа «без отчёта» — пусто)."""
     session, user, bot = request["session"], request["user"], request.app[BOT]
-    sub = await S.current_submission(session, user.id)
-    if not sub:
-        raise ApiError("not_active", 409)
-    task = await session.get(Task, sub.task_id)
-
-    file_bytes, text = None, ""
+    file_bytes, text, form = None, "", {}
     if request.content_type in ("multipart/form-data", "application/x-www-form-urlencoded"):
         form = await request.post()  # размер ограничен client_max_size приложения
         f = form.get("file")
@@ -352,6 +350,18 @@ async def current_step(request: web.Request) -> web.Response:
             if file_bytes and len(file_bytes) > MAX_UPLOAD:
                 raise ApiError("too_big", 413)
         text = str(form.get("text") or "").strip()[:3500]
+
+    # Повтор после обрыва связи: приложение присылает, какой этап отправляет (idx) и по какому заданию.
+    # Если этот этап уже засчитан — отвечаем «готово», а не засчитываем следующий этап тем же файлом.
+    sub = await S.current_submission(session, user.id)
+    want, want_task = str(form.get("idx", "")), str(form.get("task", ""))
+    if want.isdigit() and want_task.isdigit():
+        dup = await _already_sent(session, user.id, sub, int(want_task), int(want))
+        if dup is not None:
+            return web.json_response(dup)
+    if not sub:
+        raise ApiError("not_active", 409)
+    task = await session.get(Task, sub.task_id)
 
     err = await S.precheck_step(session, sub, task, bool(file_bytes), bool(text))
     if err and err.startswith("too_fast"):
@@ -388,6 +398,24 @@ async def current_step(request: web.Request) -> web.Response:
         "review_days": int(await S.get_num(session, "review_days")),
         "current": None if finished else await current_json(session, user.id),
     })
+
+
+async def _already_sent(session, user_id: int, sub, task_id: int, idx: int) -> dict | None:
+    """Ответ для повторной отправки уже засчитанного этапа или None, если этап ещё ждёт отчёта."""
+    if sub is not None and sub.task_id == task_id:
+        if sub.step_index > idx and sub.revision_step is None:
+            return {"ok": True, "duplicate": True, "finished": False, "reward": money(sub.reward),
+                    "review_days": int(await S.get_num(session, "review_days")),
+                    "current": await current_json(session, user_id)}
+        return None
+    last = (await session.execute(
+        select(Submission).where(Submission.user_id == user_id, Submission.task_id == task_id)
+        .order_by(Submission.id.desc()).limit(1))).scalar_one_or_none()
+    if last and last.status in ("submitted", "approved") and last.submitted_at \
+            and (S.utcnow() - last.submitted_at).total_seconds() < 3600:
+        return {"ok": True, "duplicate": True, "finished": True, "reward": money(last.reward),
+                "review_days": int(await S.get_num(session, "review_days")), "current": None}
+    return None
 
 
 async def history(request: web.Request) -> web.Response:
@@ -1262,7 +1290,58 @@ async def staff_source_update(request: web.Request) -> web.Response:
 
 
 async def index(request: web.Request) -> web.StreamResponse:
+    # no-cache = браузер переспрашивает, но при неизменной странице получает короткий ответ 304;
+    # рядом лежит index.html.gz — его aiohttp отдаёт сжатым, если браузер умеет gzip
     return web.FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+TG_JS_URL = "https://telegram.org/js/telegram-web-app.js"
+TG_JS_TTL = 12 * 3600
+_tg_js: dict = {"body": None, "at": 0.0}
+
+
+async def refresh_tg_js() -> bool:
+    """Скачать свежий telegram-web-app.js. С нашего сервера он грузится там, где telegram.org тормозит (VPN, слабая сеть)."""
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as http:
+            async with http.get(TG_JS_URL) as r:
+                body = await r.read()
+                if r.status == 200 and b"Telegram" in body and len(body) > 10000:
+                    _tg_js.update(body=body, at=time.time())
+                    return True
+    except Exception:  # noqa: BLE001
+        log.warning("telegram-web-app.js: не удалось обновить копию")
+    return False
+
+
+async def tg_js(request: web.Request) -> web.StreamResponse:
+    if _tg_js["body"] is None or time.time() - _tg_js["at"] > TG_JS_TTL:
+        await refresh_tg_js()
+    if _tg_js["body"] is None:
+        raise web.HTTPFound(TG_JS_URL)  # копии нет — пусть браузер возьмёт оригинал
+    return web.Response(body=_tg_js["body"], content_type="application/javascript",
+                        headers={"Cache-Control": "public, max-age=3600"})
+
+
+def precompress_static() -> None:
+    """index.html.gz рядом с index.html: ~50 КБ вместо ~190 КБ на слабой сети."""
+    src, dst = STATIC_DIR / "index.html", STATIC_DIR / "index.html.gz"
+    try:
+        if not dst.exists() or dst.stat().st_mtime < src.stat().st_mtime:
+            dst.write_bytes(gzip.compress(src.read_bytes(), 9))
+    except OSError:
+        log.warning("не удалось подготовить index.html.gz")
+
+
+@web.middleware
+async def compress_middleware(request: web.Request, handler):
+    """Сжимаем JSON и скрипты больше 1 КБ, если браузер умеет: работает и за nginx без gzip для JSON."""
+    resp = await handler(request)
+    if isinstance(resp, web.Response) and not isinstance(resp, web.FileResponse) and resp.body is not None \
+            and len(resp.body) > 1024 and "gzip" in request.headers.get("Accept-Encoding", "") \
+            and (resp.content_type or "").startswith(("application/json", "application/javascript", "text/")):
+        resp.enable_compression()
+    return resp
 
 
 async def health(request: web.Request) -> web.Response:
@@ -1270,13 +1349,15 @@ async def health(request: web.Request) -> web.Response:
 
 
 def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Application:
-    app = web.Application(middlewares=[api_middleware], client_max_size=MAX_UPLOAD + 1024 * 1024)
+    precompress_static()
+    app = web.Application(middlewares=[compress_middleware, api_middleware], client_max_size=MAX_UPLOAD + 1024 * 1024)
     app[BOT] = bot
     app[SM] = sessionmaker
     app[TOKEN] = token
     r = app.router
     r.add_get("/", index)
     r.add_get("/health", health)
+    r.add_get("/tg.js", tg_js)
     r.add_get("/api/me", me)
     r.add_post("/api/check-sub", check_sub)
     r.add_get("/api/tasks", tasks_list)
@@ -1333,6 +1414,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
 
 
 async def start_webapp(bot: Bot, sessionmaker: async_sessionmaker) -> web.AppRunner:
+    asyncio.create_task(refresh_tg_js())  # заранее, чтобы первый пользователь не ждал telegram.org
     runner = web.AppRunner(create_app(bot, sessionmaker, settings.BOT_TOKEN), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", settings.WEBAPP_PORT).start()

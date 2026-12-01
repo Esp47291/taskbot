@@ -4,9 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>Taskbot</title>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<!-- скрипт Telegram отдаёт наш сервер: через VPN и на слабой сети telegram.org бывает недоступен -->
+<script src="/tg.js"></script>
+<script>
+// Облегчённый режим: «Экономия трафика», 2G или слабый телефон — без размытия и тяжёлых теней. Можно включить вручную в профиле.
+(function () { var v = null; try { v = localStorage.getItem('tb:lite'); } catch (e) {}
+  var c = navigator.connection, auto = !!((c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))) || (navigator.deviceMemory && navigator.deviceMemory <= 2));
+  if (v === '1' || (v === null && auto)) document.documentElement.classList.add('lite'); })();
+</script>
+<!-- шрифты не держат экран: сначала системный, Manrope подменит, когда загрузится -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" onload="this.onload=null;this.rel='stylesheet'">
 <style>
 :root{--bg:#FBF7F3;--ink:#2B1A1F;--ink2:#4A3238;--mute:#7A6066;--line:rgba(196,74,110,.10);--line2:rgba(196,74,110,.16);--card:rgba(255,255,255,.8);--green:#237A3C;--greenbg:#E8F4E3;--warn:#B42318;--accent:#C44A6E;--rose:#B4476A;--peach:#FBEDE4;--sky1:#FFF8F6;--sky2:#FDE9D6;--sky3:#F8D9C2;--h1:#F4C6D2;--h2:#43B864;--h3:#C44A6E;--grad:linear-gradient(100deg,#C44A6E 0%,#C0573A 100%);--gradsoft:linear-gradient(135deg,#FCE4EA 0%,#FBEDE4 100%);--gradborder:linear-gradient(100deg,#E58BA6,#F0A585);--shadow:0 10px 30px rgba(196,74,110,.08)}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -107,6 +115,12 @@ nav.tabbar a.on{background:linear-gradient(#fff,#fff) padding-box,var(--gradbord
 nav.tabbar a.on:has(.gr){padding-left:8px}
 nav.tabbar a .lbl{display:none}nav.tabbar a.on .lbl{display:inline}
 .badge{position:absolute;top:6px;right:6px;min-width:16px;height:16px;border-radius:8px;background:var(--grad);color:#fff;font-size:10px;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.netbar{position:fixed;left:12px;right:12px;top:calc(8px + env(safe-area-inset-top));z-index:80;background:rgba(43,26,31,.94);color:#fff;border-radius:14px;padding:10px 14px;font-size:13.5px;font-weight:600;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+html.lite nav.tabbar,html.lite .wizbar,html.lite .chatbar,html.lite .isheet{-webkit-backdrop-filter:none;backdrop-filter:none}
+html.lite nav.tabbar{background:#fff}html.lite .wizbar,html.lite .chatbar{background:#FBF7F3}html.lite .isheet{background:rgba(70,28,40,.45)}
+html.lite .card,html.lite .dark,html.lite .btn,html.lite .pick,html.lite .stepedit,html.lite .banner,html.lite nav.tabbar{box-shadow:none}
+html.lite body::before{background:linear-gradient(180deg,#F7DCE2 0%,#FBF7F3 45%)}
+html.lite *,html.lite *::before{transition:none!important;animation:none!important}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:rgba(43,26,31,.94);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
 .toast.show{transform:none;opacity:1}
 .skel{background:linear-gradient(90deg,rgba(255,255,255,.45) 25%,rgba(255,255,255,.85) 50%,rgba(255,255,255,.45) 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:22px}
@@ -223,22 +237,58 @@ const catIcon = (cat, size = 24) => { const m = CAT_ICONS.find(([re]) => re.test
 const glyphFor = (cat) => { let h = 0; for (const ch of String(cat)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return [catIcon(cat), GLYPH_BG[h % GLYPH_BG.length], 'var(--rose)']; };
 const starsTxt = (o) => o && o.rating ? `★ ${o.rating.toFixed(1)} <span class="muted">(${o.rating_count})</span>` : '<span class="muted">новый</span>';
 
+// ---------------------------------------------------------------- связь: таймауты, повторы, «Нет связи», кэш
+const NET = { down: false, retry: null };
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+function netBar(show) {
+  let el = document.getElementById('netbar');
+  if (show && !el) { el = document.createElement('div'); el.id = 'netbar'; el.className = 'netbar'; el.setAttribute('role', 'status'); el.textContent = '📶 Нет связи — пробую снова…'; document.body.appendChild(el); }
+  if (!show && el) el.remove();
+  NET.down = show;
+}
+async function fetchT(path, init, ms) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  try { return await fetch(path, { ...init, signal: ctl.signal }); } finally { clearTimeout(t); }
+}
+// Последние данные с прошлого захода: главная открывается сразу, даже на плохой связи
+const CACHE_PATHS = ['/api/me', '/api/tasks'];
+const UID = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || 0;
+const cacheKey = (p) => `tb:c:${UID}:${p}`;
+function cacheGet(p, maxAge = 7 * 864e5) { try { const v = JSON.parse(localStorage.getItem(cacheKey(p)) || 'null'); return v && Date.now() - v.t < maxAge ? v.d : null; } catch (e) { return null; } }
+function cacheSet(p, d) { try { localStorage.setItem(cacheKey(p), JSON.stringify({ t: Date.now(), d })); } catch (e) {} }
+function errText(data) {
+  return data.error === 'too_fast' ? `Слишком быстро: подожди ещё ${data.sec} сек` : data.error === 'crypto_failed' ? (data.hint || `CryptoBot ответил: ${data.reason}`) : data.error === 'task_has_pending' ? `Сначала проверь ${data.count} ${plural(data.count, 'отчёт', 'отчёта', 'отчётов')} по этому заданию` : (ERR[data.error] || 'Что-то пошло не так');
+}
 async function api(path, opts = {}) {
   const headers = { 'X-Init-Data': INIT };
   let bodyData = opts.body;
   if (bodyData && !(bodyData instanceof FormData)) { headers['Content-Type'] = 'application/json'; bodyData = JSON.stringify(bodyData); }
+  const method = opts.method || (bodyData ? 'POST' : 'GET');
+  // чтение повторяем до 3 раз с паузой; действия (POST) — нет, чтобы не сделать дважды
+  const tries = method === 'GET' ? 3 : 1;
   let res;
-  try { res = await fetch(path, { method: opts.method || (bodyData ? 'POST' : 'GET'), headers, body: bodyData }); }
-  catch (e) { toast('Нет связи. Проверь интернет или пользуйся кнопками бота'); throw e; }
+  for (let k = 0; k < tries; k++) {
+    try {
+      res = await fetchT(path, { method, headers, body: bodyData }, method === 'GET' ? 15000 : 45000);
+      if (res.status >= 502 && res.status <= 504 && k < tries - 1) { await sleep(1500 * (k + 1)); continue; }
+      break;
+    } catch (e) {
+      if (k < tries - 1) { netBar(true); await sleep(k ? 3000 : 1000); continue; }
+      netBar(true);
+      if (method !== 'GET') { haptic('err'); toast('Не отправилось: нет связи. Попробуй ещё раз'); }
+      const err = new Error('network'); err.network = true; throw err;
+    }
+  }
+  netBar(false);
   if (opts.raw) return res;
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (data.error === 'subscribe') { renderSubscribe(data.link); throw new Error('subscribe'); }
     if (data.error === 'banned') { renderBlocked('Аккаунт заблокирован. Напиши в поддержку через бота.'); throw new Error('banned'); }
     if (data.error === 'unauthorized') { renderBlocked('Открой приложение заново из чата с ботом.'); throw new Error('unauth'); }
-    const msg = data.error === 'too_fast' ? `Слишком быстро: подожди ещё ${data.sec} сек` : data.error === 'crypto_failed' ? (data.hint || `CryptoBot ответил: ${data.reason}`) : data.error === 'task_has_pending' ? `Сначала проверь ${data.count} ${plural(data.count, 'отчёт', 'отчёта', 'отчётов')} по этому заданию` : (ERR[data.error] || 'Что-то пошло не так');
-    haptic('err'); toast(msg); const err = new Error(data.error); err.data = data; throw err;
+    haptic('err'); toast(errText(data)); const err = new Error(data.error); err.data = data; throw err;
   }
+  if (method === 'GET' && CACHE_PATHS.includes(path)) cacheSet(path, data);
   return data;
 }
 
@@ -300,10 +350,19 @@ async function loadMe() { state.me = await api('/api/me'); return state.me; }
 
 // ---------------------------------------------------------------- исполнитель: главная
 async function viewHome() {
-  render(skeleton(), 'tasks');
+  const seq = state.seq;
+  // сначала — то, что было в прошлый раз (если есть), потом тихо обновляем
+  const cm = cacheGet('/api/me'), ct = cacheGet('/api/tasks'), fromCache = !!(cm && ct && cm.subscribed);
+  if (fromCache) drawHome(cm, ct, false); else render(skeleton(), 'tasks');
   const me = await loadMe();
+  if (seq !== state.seq) return;
   if (!me.subscribed) return renderSubscribe(me.channel_link);
   const data = await api('/api/tasks');
+  if (seq !== state.seq) return;
+  drawHome(me, data, fromCache);
+}
+function drawHome(me, data, keepScroll) {
+  const y = window.scrollY;
   state.tasks = data.categories; state.locked = data.locked || [];
   const hour = new Date().getHours();
   const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
@@ -334,6 +393,7 @@ async function viewHome() {
     <button class="btn ghost wide" data-action="my-tasks">Мои задания</button>
   </div>`, 'tasks');
   drawTaskList();
+  if (keepScroll) window.scrollTo(0, y);
 }
 const LEVEL_SHORT = ['', 'от Профи', 'Мастер'];
 const cityTag = (t) => t.city ? esc(t.city) + (t.city_radius ? ` +${t.city_radius} км` : '') : '';
@@ -429,7 +489,9 @@ async function viewWork() {
   const cur = me.current;
   if (!cur) { location.hash = '#/'; return; }
   const t = cur.task, idx = Math.min(cur.step_index, t.steps.length - 1), st = t.steps[idx];
-  state.photo = null;
+  // фото, выбранное до обрыва связи, не теряем: повтор отправит его же
+  if (!state.cur || state.cur.id !== cur.id || state.cur.step_index !== cur.step_index) state.photo = null;
+  state.cur = cur;
   const needPhoto = st.proof === 'photo' || st.proof === 'any', needText = st.proof === 'text' || st.proof === 'any';
   render(`<div style="padding:16px;display:flex;flex-direction:column;gap:14px">
     <div class="dark col" style="gap:12px">
@@ -454,25 +516,68 @@ async function viewWork() {
   const tick = () => { const el = document.getElementById('timer'); if (!el) return; const m = Math.floor(left / 60), s = left % 60; el.textContent = `${m}:${String(s).padStart(2, '0')}`; left = Math.max(0, left - 1); };
   tick(); state.timers.push(setInterval(tick, 1000));
   const file = document.getElementById('file');
-  if (file) file.addEventListener('change', () => {
-    const f = file.files[0]; if (!f) return;
-    if (f.size > 10 * 1024 * 1024) { toast('Файл больше 10 МБ'); return; }
-    state.photo = f; const url = URL.createObjectURL(f); state.blobs.push(url);
+  const showPhoto = (f, note) => {
+    const url = URL.createObjectURL(f); state.blobs.push(url);
     const drop = document.getElementById('drop'); drop.classList.add('has');
-    drop.innerHTML = `<img src="${url}" alt="Скриншот этапа"><span class="small muted">${esc(f.name)} · нажми, чтобы заменить</span>`;
+    drop.innerHTML = `<img src="${url}" alt="Скриншот этапа"><span class="small muted">${note} · нажми, чтобы заменить</span>`;
     drop.appendChild(file);
+  };
+  if (file && state.photo) showPhoto(state.photo, 'Фото сохранено');
+  if (file) file.addEventListener('change', async () => {
+    const f = file.files[0]; if (!f) return;
+    if (f.size > 25 * 1024 * 1024) { toast('Файл слишком большой'); return; }
+    const drop = document.getElementById('drop'); drop.classList.add('has'); drop.querySelector('.small') && (drop.querySelector('.small').textContent = 'Готовлю фото…');
+    const send = document.getElementById('send'); if (send) send.disabled = true;
+    const small = await shrinkImage(f);
+    if (send) send.disabled = false;
+    if (small.size > 10 * 1024 * 1024) { toast('Файл больше 10 МБ'); return; }
+    state.photo = small;
+    showPhoto(small, small.size < f.size ? `${kb(f.size)} → ${kb(small.size)}` : kb(small.size));
+  });
+}
+const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' МБ' : Math.max(1, Math.round(n / 1024)) + ' КБ';
+// Скриншот с телефона весит 1–5 МБ: уменьшаем до 1800 px по длинной стороне и JPEG ~85% — текст читается, весит в разы меньше
+async function shrinkImage(file, max = 1800, quality = 0.85) {
+  if (!/^image\/(jpeg|png|webp|heic|heif)/i.test(file.type || 'image/jpeg')) return file;
+  try {
+    let src;
+    try { src = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+    catch (e) { src = await new Promise((ok, no) => { const im = new Image(); im.onload = () => ok(im); im.onerror = no; im.src = URL.createObjectURL(file); }); }
+    const w = src.width, h = src.height, k = Math.min(1, max / Math.max(w, h));
+    if (k === 1 && file.size < 450 * 1024) return file;
+    const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+    const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(src, 0, 0, c.width, c.height);
+    const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', quality));
+    return blob && blob.size < file.size ? new File([blob], 'screenshot.jpg', { type: 'image/jpeg' }) : file;
+  } catch (e) { return file; }
+}
+// Отправка с прогрессом; таймаут большой — на 3G мегабайт идёт долго
+function uploadStep(fd, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/current/step'); x.setRequestHeader('X-Init-Data', INIT); x.timeout = 120000;
+    if (x.upload) x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {} if (x.status >= 200 && x.status < 300) { netBar(false); resolve(d); } else { const err = new Error(d.error || 'http'); err.data = d; reject(err); } };
+    x.onerror = x.ontimeout = () => { const err = new Error('network'); err.network = true; reject(err); };
+    x.send(fd);
   });
 }
 async function sendStep(btn) {
-  const fd = new FormData();
+  const fd = new FormData(), cur = state.cur;
   if (state.photo) fd.append('file', state.photo, state.photo.name || 'photo.jpg');
   const txt = document.getElementById('text'); if (txt && txt.value.trim()) fd.append('text', txt.value.trim());
-  btn.disabled = true; btn.textContent = 'Отправляю…';
+  if (cur) { fd.append('idx', String(cur.revision ? cur.revision.step : cur.step_index)); fd.append('task', String(cur.task.id)); }
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = state.photo ? 'Отправка 0%' : 'Отправляю…';
   try {
-    const r = await api('/api/current/step', { method: 'POST', body: fd });
-    haptic('ok');
-    if (r.finished) { state.done = r; location.hash = '#/done'; } else { toast('Этап засчитан'); viewWork(); }
-  } catch (e) { btn.disabled = false; btn.textContent = 'Попробовать ещё раз'; }
+    const r = await uploadStep(fd, (p) => { btn.textContent = p < 1 ? `Отправка ${Math.round(p * 100)}%` : 'Проверяю…'; });
+    haptic('ok'); state.photo = null;
+    if (r.finished) { state.done = r; location.hash = '#/done'; } else { toast(r.duplicate ? 'Этап уже был засчитан' : 'Этап засчитан'); viewWork(); }
+  } catch (e) {
+    btn.disabled = false; haptic('err');
+    if (e.network) { netBar(true); btn.textContent = 'Нет связи — отправить ещё раз'; toast('Не отправилось: нет связи. Фото и текст сохранены, нажми ещё раз'); }
+    else { btn.textContent = label; toast(errText(e.data || {})); }
+  }
 }
 function viewDone() {
   const r = state.done || { reward: 0, review_days: 3 };
@@ -560,6 +665,13 @@ function levelCard(me) {
 }
 const cityForm = (me, btn = 'Сохранить') => `<div class="row"><input type="text" id="cityInp" list="cityList" maxlength="64" autocomplete="off" value="${esc(me.city || '')}" placeholder="Твой город" aria-label="Город"><button class="btn" style="height:46px;flex-shrink:0" data-action="save-city">${btn}</button></div>
   <datalist id="cityList">${(me.cities || []).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
+const liteAuto = () => { const c = navigator.connection; return !!((c && (c.saveData || /(^|-)2g$/.test(c.effectiveType || ''))) || (navigator.deviceMemory && navigator.deviceMemory <= 2)); };
+function liteCard() {
+  let v = null; try { v = localStorage.getItem('tb:lite'); } catch (e) {}
+  const cur = v === '1' ? '1' : v === '0' ? '0' : 'auto';
+  return `<div class="card col" style="gap:8px"><h2>Облегчённый режим</h2><span class="small muted" style="line-height:1.4">Без размытия и теней: быстрее на слабом телефоне и при плохой связи${cur === 'auto' ? (liteAuto() ? '. Сейчас включён автоматически' : '') : ''}</span>
+    <div class="seg three">${[['auto', 'Авто'], ['1', 'Вкл'], ['0', 'Выкл']].map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-action="lite" data-v="${k}">${l}</button>`).join('')}</div></div>`;
+}
 function profileCard(me) {
   return `<div class="card col" style="gap:10px"><h2>Профиль</h2>
     <div class="row between small"><span class="muted">Имя в Telegram</span><b>${esc(me.user.name || '—')}${me.user.username ? ' · @' + esc(me.user.username) : ''}</b></div>
@@ -567,6 +679,7 @@ function profileCard(me) {
     <div class="seg three">${[['female', 'Женщина'], ['male', 'Мужчина'], ['', 'Не указан']].map(([k, l]) => `<button class="${(me.gender || '') === k ? 'on' : ''}" data-action="gender" data-g="${k}">${l}</button>`).join('')}</div>
     <span class="small muted" style="margin-top:4px">Город, по желанию. Нужен для заданий в твоём городе, адрес не спрашиваем</span>
     ${cityForm(me)}</div>
+    ${liteCard()}
     <a class="card row between" href="#/support" style="text-decoration:none"><div class="col" style="gap:2px"><b>Поддержка</b><span class="small muted">Баг, вопрос или жалоба на менеджера</span></div>${me.open_tickets ? `<span class="badge" style="position:static">${me.open_tickets}</span>` : '<span class="muted">›</span>'}</a>`;
 }
 function histRow(i) {
@@ -640,7 +753,7 @@ async function viewChat(taskId, workerId, asStaff) {
     if (first || atBottom) window.scrollTo(0, document.body.scrollHeight);
   };
   await draw(true);
-  state.timers.push(setInterval(() => draw(false).catch(() => {}), 5000));
+  state.timers.push(setInterval(() => { if (!document.hidden) draw(false).catch(() => {}); }, 5000));
 }
 
 // ---------------------------------------------------------------- поддержка
@@ -1368,6 +1481,8 @@ document.addEventListener('click', async (e) => {
     else if (act === 'parser') { el.disabled = true; try { const { url } = await api('/api/parser-link', { method: 'POST' }); haptic('ok'); if (tg && tg.openLink) tg.openLink(url); else window.open(url, '_blank', 'noopener'); } finally { el.disabled = false; } }
     else if (act === 'wcrypto') { el.disabled = true; try { const r = await api(`/api/staff/withdrawals/${el.dataset.id}/cryptopay`, { method: 'POST' }); haptic('ok'); toast(`Отправлено: ${fmtCoins(r.coins, r.asset)}`); viewStaff(); } catch (err) { el.disabled = false; } }
     else if (act === 'copy') { const v = el.dataset.v; let ok = false; try { await navigator.clipboard.writeText(v); ok = true; } catch (err) { const t = document.createElement('textarea'); t.value = v; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); try { ok = document.execCommand('copy'); } catch (e2) {} t.remove(); } haptic(ok ? 'ok' : 'err'); toast(ok ? `Скопировано: ${v}` : 'Не получилось скопировать'); }
+    else if (act === 'close-app') { if (tg && tg.close) tg.close(); }
+    else if (act === 'lite') { const v = el.dataset.v; try { if (v === 'auto') localStorage.removeItem('tb:lite'); else localStorage.setItem('tb:lite', v); } catch (e2) {} document.documentElement.classList.toggle('lite', v === '1' || (v === 'auto' && liteAuto())); el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); }
     else if (act === 'my-tasks') { state.histKind = 'tasks'; location.hash = '#/wallet'; }
     else if (act === 'save-city') { const v = document.getElementById('cityInp').value.trim(); el.disabled = true; try { const r = await api('/api/profile', { body: { city: v } }); haptic('ok'); toast(r.city ? `Город: ${r.city}` : 'Город убран'); state.me = null; route(); } catch (err) { el.disabled = false; } }
     else if (act === 'anview') { state.anView = el.dataset.v; haptic(); viewStaff(); }
@@ -1500,8 +1615,11 @@ async function route() {
   document.body.classList.remove('has-wizbar');
   const h = location.hash.replace(/^#\/?/, '');
   const p = h.split('/');
+  const seq = state.seq = (state.seq || 0) + 1;
+  clearTimeout(NET.retry);
+  const slow = setTimeout(() => { if (seq === state.seq && $app.querySelector('.skel') && !$app.querySelector('#slowhint')) $app.insertAdjacentHTML('beforeend', SLOW_HINT); }, 7000);
   try {
-    if (!state.me) await loadMe();
+    if (!state.me) { const c = cacheGet('/api/me'); if (c) state.me = c; else await loadMe(); }
     if (!h) await viewHome();
     else if (p[0] === 'task') await viewTask(p[1]);
     else if (p[0] === 'welcome') await viewWelcome();
@@ -1517,8 +1635,20 @@ async function route() {
     else if (p[0] === 'staff' && p[1] === 'review') { state.qr = null; await viewQuickReview(); }
     else if (p[0] === 'staff') { if (p[1]) state.staffTab = p[1]; await viewStaff(); }
     else await viewHome();
-  } catch (e) { if (!['subscribe', 'banned', 'unauth'].includes(e.message) && !$app.querySelector('.sheet,.card')) renderBlocked('Не удалось загрузить. Потяни вниз или открой заново.'); }
+  } catch (e) {
+    if (e.network) { // нет связи: экран остаётся, через 4 секунды пробуем снова (и сразу — когда сеть вернётся)
+      clearTimeout(slow); if ($app.querySelector('.skel') && !$app.querySelector('#slowhint')) $app.insertAdjacentHTML('beforeend', SLOW_HINT);
+      NET.retry = setTimeout(() => { if (seq === state.seq) route(); }, 4000); return;
+    }
+    if (!['subscribe', 'banned', 'unauth'].includes(e.message) && !$app.querySelector('.sheet,.card')) renderBlocked('Не удалось загрузить. Потяни вниз или открой заново.');
+  } finally { clearTimeout(slow); }
 }
+// Совет, если экран не грузится дольше 7 секунд: задания можно делать кнопками прямо в чате
+const SLOW_HINT = `<div class="card col" id="slowhint" style="gap:10px;margin:0 16px 16px"><b>Медленно грузится?</b>
+  <span class="small muted" style="line-height:1.45">Задания можно выполнять прямо в чате с ботом — кнопками внизу чата. Им хватает самой слабой связи.</span>
+  <button class="btn ghost" data-action="close-app">Вернуться в чат с ботом</button></div>`;
+// сеть вернулась — сразу пробуем ещё раз, не дожидаясь таймера
+window.addEventListener('online', () => { if (NET.down) { clearTimeout(NET.retry); route(); } });
 window.addEventListener('hashchange', route);
 if (tg) {
   tg.ready(); tg.expand();
