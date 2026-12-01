@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from . import analytics as A
 from . import antifraud as F
+from . import cryptopay as CP
 from . import geo as G
 from . import notify
 from . import services as S
@@ -193,6 +194,8 @@ async def me(request: web.Request) -> web.Response:
             )
         )
     ).scalar_one()
+    live = await S.live_methods(session)
+    crypto_rate = await _crypto_rate() if "crypto" in live else None
     return web.json_response({
         "user": {"id": user.id, "name": user.full_name, "username": user.username, "role": user.role},
         "is_staff": request["is_staff"],
@@ -226,7 +229,9 @@ async def me(request: web.Request) -> web.Response:
         "cities": S.POPULAR_CITIES,
         "gender_hidden": await S.gender_hidden_count(session, user),
         "locked_bonus": money(await S.locked_bonus(session, user.id)),
-        "payout_methods": [{"id": k, "name": v, "live": k in S.PAYOUT_LIVE} for k, v in S.PAYOUT_METHODS.items()],
+        "payout_methods": [{"id": k, "name": v, "live": k in live} for k, v in S.PAYOUT_METHODS.items()],
+        "stars_rate": float(await S.get_num(session, "stars_rub_rate")),
+        "crypto_rate": crypto_rate,
         "open_tickets": (await session.execute(select(func.count(Ticket.id)).where(
             Ticket.user_id == user.id, Ticket.status == "answered"))).scalar_one(),
     })
@@ -438,7 +443,8 @@ async def withdraw(request: web.Request) -> web.Response:
     amount = S.parse_money(str(data.get("amount", "")))
     if amount is None or amount <= 0:
         raise ApiError("bad_amount", 400)
-    w, err = await S.create_withdrawal(session, user.id, amount, str(data.get("method") or "card"))
+    target = str(data.get("target") or "").strip() or None
+    w, err = await S.create_withdrawal(session, user.id, amount, str(data.get("method") or "card"), target)
     if err:
         raise ApiError(err, 400, min=money(await S.get_num(session, "min_withdraw")))
     await session.commit()
@@ -552,6 +558,8 @@ async def staff_task_json(session, t: Task) -> dict:
 
 async def _own_task(request, task_id: int) -> Task:
     task = await request["session"].get(Task, task_id)
+    if task is not None and task.status == "deleted":
+        raise ApiError("not_found", 404)
     if not S.can_manage_task(request["user"], task, settings.admin_ids):
         raise ApiError("forbidden", 403)
     return task
@@ -582,7 +590,7 @@ async def staff_summary(request: web.Request) -> web.Response:
 async def staff_tasks(request: web.Request) -> web.Response:
     session = request["session"]
     order = case({"active": 0, "draft": 1, "archived": 2}, value=Task.status)
-    q = select(Task).order_by(order, Task.id.desc()).limit(200)
+    q = select(Task).where(Task.status != "deleted").order_by(order, Task.id.desc()).limit(200)
     owner = scope(request)
     if owner is not None:
         q = q.where(Task.created_by == owner)
@@ -674,6 +682,14 @@ async def staff_task_create(request: web.Request) -> web.Response:
 async def staff_task_get(request: web.Request) -> web.Response:
     task = await _own_task(request, int(request.match_info["task_id"]))
     return web.json_response({"task": await staff_task_json(request["session"], task)})
+
+
+async def staff_task_delete(request: web.Request) -> web.Response:
+    task = await _own_task(request, int(request.match_info["task_id"]))
+    err, info = await S.delete_task(request["session"], task.id)
+    if err:
+        raise ApiError(err, 409 if err == "task_has_pending" else 404, **info)
+    return web.json_response({"ok": True, **info})
 
 
 async def staff_task_update(request: web.Request) -> web.Response:
@@ -929,6 +945,15 @@ async def staff_template_save(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "id": t.id})
 
 
+async def staff_template_share(request: web.Request) -> web.Response:
+    require_admin(request)
+    data = await body(request)
+    t = await S.share_template(request["session"], int(request.match_info["tpl_id"]), request["user"].id, bool(data.get("shared")))
+    if not t:
+        raise ApiError("forbidden", 403)
+    return web.json_response({"ok": True, "shared": t.owner_id is None})
+
+
 async def staff_template_delete(request: web.Request) -> web.Response:
     from .db import TaskTemplate
 
@@ -1026,12 +1051,80 @@ async def staff_withdrawals(request: web.Request) -> web.Response:
         select(Withdrawal).where(Withdrawal.status == status).order_by(Withdrawal.id.desc()).limit(50))).scalars().all()
     out = []
     flags = await F.withdrawal_flags(session, list(rows)) if status == "pending" else {}
+    crypto_rate = await _crypto_rate() if status == "pending" and any(w.method == "crypto" for w in rows) else None
     for w in rows:
         u = await session.get(User, w.user_id)
+        est = None
+        if w.method == "crypto" and w.status == "pending" and crypto_rate:
+            est = float(CP.to_coins(Decimal(w.amount), Decimal(str(crypto_rate))))
         out.append({"id": w.id, "amount": money(w.amount), "details": w.details, "method": w.method,
                     "method_name": S.PAYOUT_METHODS.get(w.method, w.method), "status": w.status, "date": iso(w.created_at),
+                    "payout_asset": w.payout_asset, "payout_amount": float(w.payout_amount) if w.payout_amount is not None else est,
+                    "payout_ref": w.payout_ref, "crypto_ready": w.method == "crypto" and CP.enabled(),
                     "user": {"id": u.id, **person(u, "")} if u else None, "flags": flags.get(w.id, [])})
-    return web.json_response({"withdrawals": out})
+    out_balance = None
+    if status == "pending" and CP.enabled() and any(w.method == "crypto" for w in rows):
+        try:
+            out_balance = float(await CP.balance(S.CRYPTO_ASSET))
+        except Exception:  # noqa: BLE001 — баланс не критичен для списка
+            out_balance = None
+    return web.json_response({"withdrawals": out, "crypto_balance": out_balance, "crypto_asset": S.CRYPTO_ASSET})
+
+
+async def _crypto_rate() -> float | None:
+    """Курс USDT в рублях от CryptoBot (кэш 10 минут); None — CryptoBot не подключён или недоступен."""
+    if not CP.enabled():
+        return None
+    try:
+        return float(await CP.rate(S.CRYPTO_ASSET, "RUB"))
+    except CP.CryptoPayError as e:
+        if e.code != "RATE_UNAVAILABLE":  # повторную неудачу из кэша не пишем, чтобы не засорять лог
+            log.warning("CryptoBot rate unavailable: %s", e.code)
+        return None
+    except Exception as e:  # noqa: BLE001
+        log.warning("CryptoBot rate unavailable: %s", type(e).__name__)
+        return None
+
+
+CRYPTO_ERRORS = {
+    "USER": "Исполнитель ещё не открывал @CryptoBot. Мы попросили его открыть бота, после этого повтори выплату",
+    "NOT_ENOUGH": "На балансе приложения в CryptoBot не хватает монет. Пополни баланс и повтори",
+    "INSUFFICIENT": "На балансе приложения в CryptoBot не хватает монет. Пополни баланс и повтори",
+    "TRANSFER": "В приложении CryptoBot выключены переводы: Crypto Pay → My Apps → Security → Transfers → Enable",
+    "AMOUNT": "Сумма меньше минимальной для перевода в CryptoBot (около 1 $)",
+    "TOKEN": "Неверный CRYPTO_PAY_TOKEN в .env",
+    "RATE": "CryptoBot сейчас не отдаёт курс, попробуй через пару минут",
+}
+
+
+async def staff_withdrawal_cryptopay(request: web.Request) -> web.Response:
+    """Выплатить заявку через CryptoBot: перевод USDT на Telegram ID по текущему курсу. Повтор безопасен (spend_id)."""
+    require_admin(request)
+    session, admin = request["session"], request["user"]
+    if not CP.enabled():
+        raise ApiError("crypto_off", 400)
+    w = (await session.execute(
+        select(Withdrawal).where(Withdrawal.id == int(request.match_info["w_id"])).with_for_update())).scalar_one_or_none()
+    if not w or w.status != "pending" or w.method != "crypto":
+        raise ApiError("already_processed", 409)
+    try:
+        coins = CP.to_coins(Decimal(w.amount), await CP.rate(S.CRYPTO_ASSET, "RUB"))
+        res = await CP.transfer(w.user_id, S.CRYPTO_ASSET, coins, f"taskbot-wd-{w.id}",
+                                f"Вывод с баланса: {S.fmt_money(w.amount)}")
+    except CP.CryptoPayError as e:
+        hint = next((v for k, v in CRYPTO_ERRORS.items() if k in e.code.upper()), "")
+        if "USER" in e.code.upper():
+            await send_safe_bot(request, w.user_id, T.CRYPTO_START_BOT)
+        raise ApiError("crypto_failed", 502, reason=e.code, hint=hint)
+    except Exception as e:  # noqa: BLE001 — сеть, таймаут: заявка остаётся в ожидании
+        log.exception("CryptoBot transfer failed")
+        raise ApiError("crypto_failed", 502, reason=type(e).__name__, hint="CryptoBot не ответил, попробуй ещё раз")
+    await S.process_withdrawal(session, w.id, admin.id, True, payout_amount=coins,
+                               payout_ref=str(res.get("transfer_id", "")) if isinstance(res, dict) else None)
+    await session.commit()
+    await send_safe_bot(request, w.user_id, T.WITHDRAW_PAID_CRYPTO.format(
+        amount=S.fmt_money(w.amount), coins=format(coins, "f"), asset=S.CRYPTO_ASSET))
+    return web.json_response({"ok": True, "coins": float(coins), "asset": S.CRYPTO_ASSET})
 
 
 async def staff_withdrawal_action(request: web.Request) -> web.Response:
@@ -1042,7 +1135,10 @@ async def staff_withdrawal_action(request: web.Request) -> web.Response:
     if not w:
         raise ApiError("already_processed", 409)
     await session.commit()
-    text = (T.WITHDRAW_PAID if paid else T.WITHDRAW_REJECTED).format(amount=S.fmt_money(w.amount))
+    if paid and w.method == "stars" and w.payout_amount:
+        text = T.WITHDRAW_PAID_STARS.format(amount=S.fmt_money(w.amount), stars=int(w.payout_amount), to=w.details)
+    else:
+        text = (T.WITHDRAW_PAID if paid else T.WITHDRAW_REJECTED).format(amount=S.fmt_money(w.amount))
     await send_safe_bot(request, w.user_id, text)
     return web.json_response({"ok": True})
 
@@ -1202,6 +1298,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post("/api/staff/tasks", staff_task_create)
     r.add_get(r"/api/staff/tasks/{task_id:\d+}", staff_task_get)
     r.add_post(r"/api/staff/tasks/{task_id:\d+}", staff_task_update)
+    r.add_post(r"/api/staff/tasks/{task_id:\d+}/delete", staff_task_delete)
     r.add_get("/api/staff/reviews", staff_reviews)
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/{action:approve|reject}", staff_review_action)
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/revise", staff_review_revise)
@@ -1218,10 +1315,12 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/staff/templates", staff_templates)
     r.add_post("/api/staff/templates", staff_template_save)
     r.add_post(r"/api/staff/templates/{tpl_id:\d+}/delete", staff_template_delete)
+    r.add_post(r"/api/staff/templates/{tpl_id:\d+}/share", staff_template_share)
     r.add_get("/api/staff/users", staff_users)
     r.add_post(r"/api/staff/users/{user_id:\d+}/{action:balance|ban|role|message}", staff_user_action)
     r.add_get("/api/staff/withdrawals", staff_withdrawals)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/{action:paid|reject}", staff_withdrawal_action)
+    r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/cryptopay", staff_withdrawal_cryptopay)
     r.add_get("/api/staff/settings", staff_settings)
     r.add_post("/api/staff/settings", staff_settings)
     r.add_get("/api/staff/finance", staff_finance)

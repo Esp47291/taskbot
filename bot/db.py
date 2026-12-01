@@ -137,6 +137,10 @@ class Withdrawal(Base):
     details: Mapped[str] = mapped_column(String(256))
     method: Mapped[str] = mapped_column(String(16), default="card")  # card / crypto / stars
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending/paid/rejected
+    # Что фактически ушло: RUB / XTR (звёзды) / USDT…, сколько и номер перевода CryptoBot
+    payout_asset: Mapped[str | None] = mapped_column(String(8))
+    payout_amount: Mapped[Decimal | None] = mapped_column(Numeric(18, 6))
+    payout_ref: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime)
     processed_by: Mapped[int | None] = mapped_column(BigInteger)
@@ -309,6 +313,10 @@ MIGRATIONS_PG = [
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city VARCHAR(64)",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS min_level INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city_radius INTEGER NOT NULL DEFAULT 200",
+    "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_asset VARCHAR(8)",
+    "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_amount NUMERIC(18, 6)",
+    "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_ref VARCHAR(64)",
+    "UPDATE withdrawals SET payout_asset = 'RUB', payout_amount = amount WHERE status = 'paid' AND payout_asset IS NULL AND method = 'card'",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS revision_step INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS revision_note TEXT",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS revision_at TIMESTAMP",

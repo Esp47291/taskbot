@@ -8,12 +8,13 @@ from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import json
+import re
 
 from . import geo
 from .db import (
@@ -88,6 +89,9 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "level_master": "50",  # до «Мастера»
     "level_price": "0",  # задания от этой цены только с «Профи»; 0 = выключено
     "digest_hour": "10",  # во сколько слать ежедневную сводку (по TZ); -1 = не слать
+    "stars_enabled": "1",  # вывод звёздами: админ отправляет их вручную по @username
+    "stars_rub_rate": "1.65",  # сколько рублей баланса стоит 1 звезда
+    "crypto_enabled": "1",  # вывод через CryptoBot (работает, только если задан CRYPTO_PAY_TOKEN)
 }
 
 SETTING_LABELS: dict[str, str] = {
@@ -112,10 +116,14 @@ SETTING_LABELS: dict[str, str] = {
     "level_master": "«Мастер» после N принятых",
     "level_price": "Задания от ₽ — только с «Профи» (0 — выкл.)",
     "digest_hour": "Час ежедневной сводки (-1 — выкл.)",
+    "stars_enabled": "Вывод звёздами (1/0)",
+    "stars_rub_rate": "Курс: рублей за 1 звезду",
+    "crypto_enabled": "Вывод через CryptoBot (1/0)",
 }
 NUMERIC_SETTINGS = {"min_withdraw", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
-                    "auto_approve", "level_pro", "level_master", "level_price", "digest_hour"}
+                    "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
+                    "stars_enabled", "stars_rub_rate", "crypto_enabled"}
 
 
 async def get_setting(session: AsyncSession, key: str) -> str:
@@ -762,8 +770,25 @@ async def pending_withdrawal(session: AsyncSession, user_id: int) -> Withdrawal 
     return res.scalars().first()
 
 
-PAYOUT_METHODS = {"card": "Карта или СБП", "crypto": "CryptoBot", "stars": "Telegram Stars"}
-PAYOUT_LIVE = {"card"}  # остальные: заглушка «в разработке»
+PAYOUT_METHODS = {"card": "Карта или СБП", "stars": "Telegram Stars", "crypto": "CryptoBot (USDT)"}
+CRYPTO_ASSET = "USDT"
+USERNAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{4,31}$")
+
+
+async def live_methods(session: AsyncSession) -> set[str]:
+    """Какими способами сейчас можно выводить: карта всегда, звёзды и крипта — если включены."""
+    from . import cryptopay
+    out = {"card"}
+    if await get_num(session, "stars_enabled") > 0 and await get_num(session, "stars_rub_rate") > 0:
+        out.add("stars")
+    if cryptopay.enabled() and await get_num(session, "crypto_enabled") > 0:
+        out.add("crypto")
+    return out
+
+
+async def stars_for(session: AsyncSession, rub: Decimal) -> int:
+    rate = await get_num(session, "stars_rub_rate")
+    return int(Decimal(rub) / rate) if rate > 0 else 0
 
 
 async def locked_bonus(session: AsyncSession, user_id: int) -> Decimal:
@@ -779,15 +804,31 @@ async def locked_bonus(session: AsyncSession, user_id: int) -> Decimal:
 
 
 async def create_withdrawal(
-    session: AsyncSession, user_id: int, amount: Decimal, method: str = "card"
+    session: AsyncSession, user_id: int, amount: Decimal, method: str = "card", target: str | None = None
 ) -> tuple[Withdrawal | None, str | None]:
+    """card — на реквизиты из профиля; stars — звёзды на @username (target или свой);
+    crypto — USDT через CryptoBot на Telegram ID, курс берётся в момент выплаты."""
     if method not in PAYOUT_METHODS:
         return None, "bad_method"
-    if method not in PAYOUT_LIVE:
+    if method not in await live_methods(session):
         return None, "method_soon"
     user = (await session.execute(select(User).where(User.id == user_id).with_for_update())).scalar_one()
-    if not user.payout_details:
-        return None, "no_details"
+    asset, coins = "RUB", amount
+    if method == "card":
+        if not user.payout_details:
+            return None, "no_details"
+        details = user.payout_details
+    elif method == "stars":
+        name = str(target or user.username or "").strip().lstrip("@")
+        if not USERNAME_RE.match(name):
+            return None, "no_username"
+        asset, coins = "XTR", Decimal(await stars_for(session, amount))
+        if coins < 1:
+            return None, "too_small"
+        details = f"@{name}"
+    else:
+        asset, coins = CRYPTO_ASSET, None
+        details = f"CryptoBot, Telegram ID {user_id}"
     if await pending_withdrawal(session, user_id):
         return None, "has_pending"
     if amount < await get_num(session, "min_withdraw"):
@@ -796,7 +837,8 @@ async def create_withdrawal(
         return None, "too_big"
     if amount > Decimal(user.balance) - await locked_bonus(session, user_id):
         return None, "bonus_locked"
-    w = Withdrawal(user_id=user_id, amount=amount, details=user.payout_details, method=method)
+    w = Withdrawal(user_id=user_id, amount=amount, details=details, method=method,
+                   payout_asset=asset, payout_amount=coins)
     session.add(w)
     await session.flush()
     await change_balance(session, user_id, -amount, "withdraw", f"Заявка на вывод #{w.id}")
@@ -804,11 +846,16 @@ async def create_withdrawal(
     return w, None
 
 
-async def process_withdrawal(session: AsyncSession, w_id: int, admin_id: int, paid: bool) -> Withdrawal | None:
+async def process_withdrawal(session: AsyncSession, w_id: int, admin_id: int, paid: bool,
+                             payout_amount: Decimal | None = None, payout_ref: str | None = None) -> Withdrawal | None:
     w = (await session.execute(select(Withdrawal).where(Withdrawal.id == w_id).with_for_update())).scalar_one_or_none()
     if not w or w.status != "pending":
         return None
     w.status = "paid" if paid else "rejected"
+    if paid and payout_amount is not None:
+        w.payout_amount = payout_amount
+    if paid and payout_ref:
+        w.payout_ref = payout_ref
     w.processed_at = utcnow()
     w.processed_by = admin_id
     if not paid:
@@ -1048,6 +1095,45 @@ async def list_templates(session: AsyncSession, user: User, admin_ids: set[int])
     return out
 
 
+async def delete_task(session: AsyncSession, task_id: int) -> tuple[str | None, dict]:
+    """Удалить задание. Если по нему никому не платили — стирается целиком. Если были принятые или отклонённые
+    отчёты — пропадает отовсюду (status=deleted), а в базе остаются только эти отчёты: без них сломаются
+    балансы и история выплат. Непроверенные отчёты блокируют удаление, начатые — отменяются."""
+    task = (await session.execute(select(Task).where(Task.id == task_id).with_for_update())).scalar_one_or_none()
+    if not task or task.status == "deleted":
+        return "not_found", {}
+    pending = await _count(session, Submission.task_id == task.id, Submission.status == "submitted")
+    if pending:
+        return "task_has_pending", {"count": pending}
+    subs = (await session.execute(select(Submission).where(Submission.task_id == task.id))).scalars().all()
+    keep = [s for s in subs if s.status in ("approved", "rejected")]
+    drop = [s for s in subs if s.status not in ("approved", "rejected")]
+    for s in drop:
+        await session.execute(delete(SubmissionStep).where(SubmissionStep.submission_id == s.id))
+        await session.delete(s)
+    await session.execute(delete(Message).where(Message.task_id == task.id))
+    await session.execute(delete(HiddenTask).where(HiddenTask.task_id == task.id))
+    if keep:
+        task.status = "deleted"
+        await session.flush()
+        return None, {"full": False, "kept": len(keep)}
+    await session.execute(delete(TaskStep).where(TaskStep.task_id == task.id))
+    await session.flush()
+    await session.delete(task)
+    await session.flush()
+    return None, {"full": True, "kept": 0}
+
+
+async def share_template(session: AsyncSession, tpl_id: int, admin_id: int, shared: bool) -> TaskTemplate | None:
+    """Админ делает свой шаблон общим (видят все менеджеры) или забирает обратно себе."""
+    t = await session.get(TaskTemplate, tpl_id)
+    if not t or not (t.owner_id is None or t.owner_id == admin_id):
+        return None
+    t.owner_id = None if shared else admin_id
+    await session.flush()
+    return t
+
+
 async def save_template(session: AsyncSession, owner_id: int | None, name: str, data: dict) -> TaskTemplate:
     clean = {k: data[k] for k in TEMPLATE_FIELDS if k in data}
     t = TaskTemplate(owner_id=owner_id, name=name.strip()[:64] or "Шаблон", data=json.dumps(clean, ensure_ascii=False, default=str))
@@ -1109,7 +1195,7 @@ async def manager_stats(session: AsyncSession, owner_id: int | None) -> dict:
     )).scalars().all()
     pct, fmin = await get_num(session, "fee_percent"), await get_num(session, "fee_min")
     fee = sum((fee_for(Decimal(r), pct, fmin) for r in rewards), Decimal(0))
-    tasks_total = (await session.execute(select(func.count(Task.id)).where(owner_cond))).scalar_one()
+    tasks_total = (await session.execute(select(func.count(Task.id)).where(owner_cond, Task.status != "deleted"))).scalar_one()
     tasks_active = (await session.execute(select(func.count(Task.id)).where(owner_cond, Task.status == "active"))).scalar_one()
     return {
         "tasks_total": tasks_total,

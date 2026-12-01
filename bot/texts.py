@@ -159,3 +159,10 @@ TICKET_SENT = "✅ Обращение #{id} отправлено. Ответ п�
 TICKET_ANSWER = "💬 <b>Ответ поддержки</b> на обращение #{id}:\n\n{text}"
 
 CANCELLED = "Отменено."
+
+WITHDRAW_PAID_CRYPTO = "✅ Вывод {amount} выплачен через @CryptoBot: {coins} {asset}. Монеты уже в твоём кошельке CryptoBot."
+CRYPTO_START_BOT = (
+    "💸 Чтобы получить вывод в крипте, открой @CryptoBot и нажми «Start». "
+    "Это нужно один раз, после этого выплата придёт автоматически."
+)
+WITHDRAW_PAID_STARS = "⭐ Вывод {amount} выплачен: {stars} звёзд отправлены на {to}."

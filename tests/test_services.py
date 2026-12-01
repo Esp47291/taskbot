@@ -191,7 +191,9 @@ async def test_welcome_bonus_locked_until_first_task(session):
     _, err = await S.create_withdrawal(s, 2, Decimal("20"))
     assert err == "bonus_locked"
     _, err = await S.create_withdrawal(s, 2, Decimal("20"), method="stars")
-    assert err == "method_soon"
+    assert err == "no_username"  # звёзды включены, но у пользователя нет @username
+    _, err = await S.create_withdrawal(s, 2, Decimal("20"), method="crypto")
+    assert err == "method_soon"  # без CRYPTO_PAY_TOKEN CryptoBot недоступен
     sub = await do_task(s, 2, await mk_task(s))
     await S.approve_submission(s, sub.id, 1)
     w, err = await S.create_withdrawal(s, 2, Decimal("120"))

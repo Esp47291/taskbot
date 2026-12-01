@@ -87,7 +87,7 @@ async def cb_panel(call: CallbackQuery, session, user, is_admin: bool, state: FS
 async def cb_tasks(call: CallbackQuery, session, user):
     page = int(call.data.split(":")[2])
     order = case({"active": 0, "draft": 1, "archived": 2}, value=Task.status)
-    q = select(Task)
+    q = select(Task).where(Task.status != "deleted")
     owner = S.owner_scope(user, settings.admin_ids)
     if owner is not None:
         q = q.where(Task.created_by == owner)

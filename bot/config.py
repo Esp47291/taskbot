@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     # Дописываются в .env командой на сервере; ключ никогда не уходит в Mini App.
     PARSER_PORTAL_URL: str = ""
     PARSER_PORTAL_SECRET: str = ""
+    # Выплаты через CryptoBot (Crypto Pay API). Пусто — способ «скоро» не показывается рабочим.
+    CRYPTO_PAY_TOKEN: str = ""
+    CRYPTO_PAY_TESTNET: bool = False
 
     @field_validator("STAFF_CHAT_ID", mode="before")
     @classmethod

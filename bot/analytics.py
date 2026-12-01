@@ -168,8 +168,27 @@ async def overview(session: AsyncSession, days: int | None) -> dict:
     series = [{"day": (first + timedelta(days=i)).isoformat(), "new": new_by_day.get(first + timedelta(days=i), 0),
                "active": int(act_by_day.get(first + timedelta(days=i), 0))} for i in range(span)]
 
+    # выплаты за период по способам: рубли со счёта и что ушло фактически (₽, ⭐, USDT)
+    wq = select(Withdrawal.method, Withdrawal.payout_asset, func.count(Withdrawal.id), func.coalesce(func.sum(Withdrawal.amount), 0),
+                func.coalesce(func.sum(Withdrawal.payout_amount), 0)).where(Withdrawal.status == "paid")
+    if since is not None:
+        wq = wq.where(Withdrawal.processed_at >= since)
+    payouts = {}
+    for method, asset, n, rub, native in (await session.execute(wq.group_by(Withdrawal.method, Withdrawal.payout_asset))).all():
+        p = payouts.setdefault(method, {"method": method, "name": S.PAYOUT_METHODS.get(method, method), "count": 0, "rub": Decimal(0),
+                                        "native": Decimal(0), "asset": None})
+        p["count"] += n
+        p["rub"] += Decimal(rub)
+        if asset and asset != "RUB":
+            p["native"] += Decimal(native)
+            p["asset"] = asset
+    payout_rows = [{**p, "rub": _f(p["rub"]), "native": float(p["native"])} for p in
+                   sorted(payouts.values(), key=lambda x: ("card", "stars", "crypto").index(x["method"]) if x["method"] in ("card", "stars", "crypto") else 9)]
+
     activated = funnel[4][1]
     return {
+        "payouts": payout_rows,
+        "payouts_total": _f(sum((p["rub"] for p in payouts.values()), Decimal(0))),
         "period": days,
         "workers_total": total,
         "new": len(ids),
