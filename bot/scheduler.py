@@ -1,7 +1,6 @@
 """Фоновые задачи: таймауты заданий, персональные напоминания, регулярные рассылки."""
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from aiogram import Bot
@@ -137,20 +136,9 @@ async def send_digest(bot: Bot, sessionmaker: async_sessionmaker) -> None:
 async def announce_new_tasks(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     """Оповещения о новых заданиях: раз в 10 минут, только в разрешённые часы, каждому не чаще раза в N часов."""
     async with sessionmaker() as session:
-        if not await S.new_tasks_window_open(session):
+        if not await S.new_tasks_window_open(session):  # выключено, «вручную» или ночь
             return
-        batch = await S.new_tasks_for_users(session)
-        if not batch:
-            return
-        sent = 0
-        for user, tasks in batch:
-            ok = await send_safe(bot, user.id, notify.new_tasks_text(tasks, user.city),
-                                 reply_markup=notify.new_tasks_kb(), sessionmaker=sessionmaker)
-            user.notified_at = utcnow()  # даже если не дошло — не пытаться снова через 10 минут
-            sent += bool(ok)
-            await asyncio.sleep(0.05)  # ~20 сообщений в секунду — с запасом до лимита Telegram
-        await session.commit()
-    log.info("new tasks announced to %s users", sent)
+    await notify.announce_new_tasks(bot, sessionmaker)
 
 
 def setup_scheduler(bot: Bot, sessionmaker: async_sessionmaker) -> AsyncIOScheduler:

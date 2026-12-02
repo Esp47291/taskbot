@@ -247,7 +247,7 @@ const GENDER = { any: 'Все', female: 'Девушки', male: 'Мужчины'
 const PROOF = { photo: 'скриншот', text: 'текст', any: 'скриншот или текст', none: 'без отчёта' };
 const STATUS = { in_progress: ['в работе', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['отменён', ''], expired: ['просрочен', ''] };
 const ERR = { busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
-  no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
+  announce_running: 'Рассылка уже идёт', announce_empty: 'Новых заданий для рассылки нет', no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
   short_text: 'Опиши подробнее', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
@@ -1011,8 +1011,8 @@ const ST_FILTERS = [['all', 'Все', () => true], ['active', 'Опублико�
   ['done', 'Выполнено', (t) => t.view_status === 'done'], ['draft', 'Черновики', (t) => t.status === 'draft'], ['archived', 'Архив', (t) => t.status === 'archived']];
 const tkey = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean).join(' ');
 async function staffTasks(me) {
-  const { tasks } = await api('/api/staff/tasks');
-  state.stAll = tasks; state.stGroup = state.stGroup || 'cat'; state.stFilter = state.stFilter || 'all';
+  const [{ tasks }, ann] = await Promise.all([api('/api/staff/tasks'), me.is_admin ? api('/api/staff/announce').catch(() => null) : null]);
+  state.stAll = tasks; state.ann = ann; state.stGroup = state.stGroup || 'cat'; state.stFilter = state.stFilter || 'all';
   return staffTasksHtml(me);
 }
 function staffTaskCard(t, me, inTitleGroup) {
@@ -1024,10 +1024,26 @@ function staffTaskCard(t, me, inTitleGroup) {
     <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}${rub(t.price)} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''} · проверка ${t.review_days_eff} дн.${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
     <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span></div>${funnelDrop(t.funnel)}</a>`;
 }
+// оповещения исполнителей о новых заданиях: авто / вручную / выкл (только админ)
+function annCard() {
+  const a = state.ann; if (!a) return '';
+  const when = (iso) => new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const hint = a.mode === 1 ? `Бот сам присылает подходящие новые задания: раз в 10 минут, каждому не чаще раза в ${a.gap_hours} ч, с ${a.hours[0]}:00 до ${a.hours[1]}:00`
+    : a.mode === 2 ? 'Бот ничего не шлёт сам. Опубликуй задания и нажми кнопку — каждому придут подходящие ему новые задания' : 'Оповещения о новых заданиях не приходят';
+  const preview = a.users ? `Сейчас получат <b>${a.users}</b> ${plural(a.users, 'человек', 'человека', 'человек')} · новых заданий: ${a.tasks}<br><span class="tiny muted">${a.titles.map((t) => '«' + esc(t) + '»').join(', ')}${a.tasks > a.titles.length ? ' и др.' : ''}</span>`
+    : 'Новых заданий для рассылки нет — все уже получили оповещение';
+  return `<div class="card col" style="gap:10px"><h2>Оповещения о новых заданиях</h2>
+    <div class="seg three">${[[1, 'Авто'], [2, 'Вручную'], [0, 'Выкл']].map(([k, l]) => `<button class="${a.mode === k ? 'on' : ''}" data-action="ann-mode" data-v="${k}" aria-pressed="${a.mode === k}">${l}</button>`).join('')}</div>
+    <span class="small muted" style="line-height:1.45">${hint}</span>
+    ${a.mode !== 0 ? `<div class="small" style="line-height:1.45;background:var(--gradsoft);border-radius:14px;padding:10px 12px">${preview}</div>
+      <button class="btn ${a.mode === 2 ? '' : 'ghost'} wide" data-action="ann-send" ${!a.users || a.running ? 'disabled' : ''}>${a.running ? 'Рассылка идёт…' : 'Разослать сейчас'}</button>` : ''}
+    ${a.last ? `<span class="tiny muted">Последняя рассылка: ${when(a.last.at)} · ${a.last.sent} ${plural(a.last.sent, 'человек', 'человека', 'человек')} · ${a.last.how === 'manual' ? 'вручную' : 'авто'}</span>` : ''}</div>`;
+}
+function annRedraw() { const box = document.getElementById('staffbody'); if (box && state.staffTab === 'tasks') box.innerHTML = staffTasksHtml(state.me); }
 function staffTasksHtml(me) {
   const all = state.stAll || [], f = ST_FILTERS.find((x) => x[0] === state.stFilter) || ST_FILTERS[0];
   const list = all.filter(f[2]);
-  const ctrl = `<a class="btn wide" href="#/staff/task/new">Создать задание</a>
+  const ctrl = annCard() + `<a class="btn wide" href="#/staff/task/new">Создать задание</a>
     <div class="seg three">${[['cat', 'Категории'], ['title', 'Названия'], ['new', 'Новые']].map(([k, l]) => `<button class="${state.stGroup === k ? 'on' : ''}" data-action="st-group" data-v="${k}">${l}</button>`).join('')}</div>
     <div class="chips">${ST_FILTERS.map(([k, l, fn]) => { const n = all.filter(fn).length; return n || k === 'all' ? `<button class="chip ${state.stFilter === k ? 'on' : ''}" data-action="st-filter" data-v="${k}">${l} · ${n}</button>` : ''; }).join('')}</div>`;
   if (!list.length) return ctrl + `<div class="card empty">${all.length ? 'Здесь пусто' : 'Заданий пока нет'}</div>`;
@@ -1746,6 +1762,14 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tclose') { await api('/api/staff/support/' + el.dataset.id, { body: { close: true } }); toast('Закрыто'); viewStaff(); }
     else if (act === 'ri-all') { state.riOpen = !state.riOpen; try { localStorage.setItem('tb:ri', state.riOpen ? '1' : '0'); } catch (e2) {}
       document.querySelectorAll('details.ri').forEach((d) => { d.open = state.riOpen; }); document.querySelectorAll('[data-action="ri-all"]').forEach((b) => { b.textContent = state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции'; }); haptic(); }
+    else if (act === 'ann-mode') { el.disabled = true; try { state.ann = await api('/api/staff/announce', { body: { mode: +el.dataset.v } }); haptic('ok'); toast(['Оповещения выключены', 'Оповещения — автоматически', 'Оповещения — вручную'][+el.dataset.v]); } catch (err) {} annRedraw(); }
+    else if (act === 'ann-send') {
+      const a = state.ann; if (!a || !a.users) return;
+      if (!(await confirmTg(`Разослать оповещение о новых заданиях: ${a.users} ${plural(a.users, 'человек', 'человека', 'человек')}?`))) return;
+      el.disabled = true;
+      try { const r = await api('/api/staff/announce/send', { body: {} }); haptic('ok'); toast(`Рассылка пошла: ${r.users} ${plural(r.users, 'человек', 'человека', 'человек')}`); state.ann.running = true; annRedraw();
+        setTimeout(async () => { try { state.ann = await api('/api/staff/announce'); annRedraw(); } catch (e2) {} }, Math.min(60000, 4000 + a.users * 60)); }
+      catch (err) { el.disabled = false; } }
     else if (act === 'st-group' || act === 'st-filter') { state[act === 'st-group' ? 'stGroup' : 'stFilter'] = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) box.innerHTML = staffTasksHtml(state.me); }
     else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], titles: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }
     else if (act === 'cd-edit') { state.cdEdit = JSON.parse(JSON.stringify(state.cd.rules[+el.dataset.i])); state.cdEdit.titles = state.cdEdit.titles || []; cdRedraw(); document.getElementById('cdedit').scrollIntoView({ block: 'start' }); }

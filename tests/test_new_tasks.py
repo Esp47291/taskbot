@@ -136,3 +136,65 @@ async def test_cooldown_by_task_titles_and_profile_toggle():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_announce_modes_and_manual_send():
+    """Режимы: авто — шлёт планировщик; вручную — только по кнопке админа (без паузы и в любое время); выкл."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    fake = FakeSession()
+    app = W.create_app(Bot(TOKEN, session=fake), sm, TOKEN)
+    client = TestClient(TestServer(app))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    try:
+        for u in (ADMIN, MANAGER):
+            await call(u, "GET", "/api/me")
+        async with sm() as s:
+            s.add(User(id=KAZAN, full_name="Исполнитель", created_at=S.utcnow() - timedelta(days=1),
+                       notified_at=S.utcnow() - timedelta(minutes=30)))  # недавно уже оповещали
+            await s.commit()
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MANAGER), "role": "manager"})
+        await call(MANAGER, "POST", "/api/staff/tasks", json={
+            "title": "Свежее задание", "category": "Опросы", "price": "40", "status": "active",
+            "steps": [{"title": "Ответ", "instruction": "", "proof": "text"}]})
+
+        st, _ = await call(MANAGER, "GET", "/api/staff/announce")
+        assert st == 403
+        _, a = await call(ADMIN, "GET", "/api/staff/announce")
+        assert a["mode"] == 1 and a["users"] == 1 and a["titles"] == ["Свежее задание"] and a["last"] is None
+
+        # «вручную»: планировщик молчит даже днём
+        _, a = await call(ADMIN, "POST", "/api/staff/announce", json={"mode": 2})
+        assert a["mode"] == 2
+        async with sm() as s:
+            await S.set_setting(s, "new_tasks_from", "0")
+            await S.set_setting(s, "new_tasks_to", "24")
+            await s.commit()
+            assert not await S.new_tasks_window_open(s)
+            assert await S.new_tasks_for_users(s) == []  # по автоматике пауза 3 ч ещё не прошла
+
+        fake.calls.clear()
+        st, r = await call(ADMIN, "POST", "/api/staff/announce/send", json={})
+        assert st == 200 and r["users"] == 1
+        await app[W.ANNOUNCING]["task"]
+        texts = [m.text for m in fake.calls if getattr(m, "chat_id", None) == KAZAN]
+        assert any("Новое задание для тебя" in t and "Свежее задание" in t for t in texts)
+        _, a = await call(ADMIN, "GET", "/api/staff/announce")
+        assert a["users"] == 0 and a["last"]["sent"] == 1 and a["last"]["how"] == "manual" and not a["running"]
+        st, r = await call(ADMIN, "POST", "/api/staff/announce/send", json={})
+        assert st == 409 and r["error"] == "announce_empty"
+
+        # выкл и проверка значения
+        _, a = await call(ADMIN, "POST", "/api/staff/announce", json={"mode": 0})
+        assert a["mode"] == 0
+        st, _ = await call(ADMIN, "POST", "/api/staff/announce", json={"mode": 5})
+        assert st == 400
+    finally:
+        await client.close()
+        await engine.dispose()

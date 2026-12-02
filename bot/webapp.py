@@ -1024,6 +1024,65 @@ def require_admin(request):
         raise ApiError("forbidden", 403)
 
 
+ANNOUNCING = web.AppKey("announcing", dict)
+
+
+async def announce_info(request: web.Request) -> dict:
+    session = request["session"]
+    batch = await S.new_tasks_for_users(session, respect_gap=False)
+    tasks = {t.id: t for _, ts in batch for t in ts}
+    titles = list(dict.fromkeys(t.title for t in sorted(tasks.values(), key=lambda t: t.published_at, reverse=True)))
+    last = (await S.get_setting(session, "new_tasks_last")).split("|")
+    return {
+        "mode": await S.new_tasks_mode(session),
+        "users": len(batch), "tasks": len(titles), "titles": titles[:5],
+        "gap_hours": float(await S.get_num(session, "new_tasks_gap_hours")),
+        "hours": [int(await S.get_num(session, "new_tasks_from")), int(await S.get_num(session, "new_tasks_to"))],
+        "last": {"at": last[0] + "Z" if last[0] and not last[0].endswith("Z") else last[0] or None,
+                 "sent": int(last[1]) if len(last) > 1 else 0, "how": last[2] if len(last) > 2 else ""} if last[0] else None,
+        "running": request.app[ANNOUNCING].get("running", False),
+    }
+
+
+async def staff_announce(request: web.Request) -> web.Response:
+    """Оповещения о новых заданиях: режим и что уйдёт, если разослать сейчас (только админ)."""
+    require_admin(request)
+    return web.json_response(await announce_info(request))
+
+
+async def staff_announce_mode(request: web.Request) -> web.Response:
+    require_admin(request)
+    mode = (await body(request)).get("mode")
+    if mode not in (0, 1, 2):
+        raise ApiError("bad_field", 400, field="mode")
+    await S.set_setting(request["session"], "new_tasks_notify", str(mode))
+    return web.json_response(await announce_info(request))
+
+
+async def staff_announce_send(request: web.Request) -> web.Response:
+    """Разослать сейчас — вручную, без паузы между оповещениями и в любое время. Отправка идёт в фоне."""
+    require_admin(request)
+    state = request.app[ANNOUNCING]
+    if state.get("running"):
+        raise ApiError("announce_running", 409)
+    info = await announce_info(request)
+    if not info["users"]:
+        raise ApiError("announce_empty", 409)
+    bot, sm = request.app[BOT], request.app[SM]
+
+    async def run() -> None:
+        try:
+            await notify.announce_new_tasks(bot, sm, manual=True)
+        except Exception:  # noqa: BLE001
+            log.exception("manual announce failed")
+        finally:
+            state["running"] = False
+
+    state["running"] = True
+    state["task"] = asyncio.create_task(run())  # держим ссылку, чтобы задачу не собрал сборщик мусора
+    return web.json_response({"ok": True, "users": info["users"]})
+
+
 def cooldown_json(r: CooldownRule) -> dict:
     return {"id": r.id, "title": r.title, "categories": S.rule_categories(r), "titles": S.rule_titles(r),
             "hours": r.hours, "mode": r.mode,
@@ -1365,6 +1424,8 @@ async def staff_settings(request: web.Request) -> web.Response:
                     num = S.Decimal(-1)
                 if num is None or (num < 0 and key != "digest_hour") or (key.endswith("percent") and num > 100) \
                         or (key == "digest_hour" and not -1 <= num <= 23) \
+                        or (key == "new_tasks_notify" and num not in (0, 1, 2)) \
+                        or (key in ("new_tasks_from", "new_tasks_to") and not 0 <= num <= 24) \
                         or (key == "review_days" and not 1 <= num <= S.REVIEW_DAYS_MAX):
                     raise ApiError("bad_field", 400, field=key)
                 value = format(num.normalize(), "f")
@@ -1533,6 +1594,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     app = web.Application(middlewares=[compress_middleware, api_middleware], client_max_size=MAX_UPLOAD + 1024 * 1024)
     app[BOT] = bot
     app[SM] = sessionmaker
+    app[ANNOUNCING] = {}
     app[TOKEN] = token
     r = app.router
     r.add_get("/", index)
@@ -1582,6 +1644,9 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/staff/withdrawals", staff_withdrawals)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/{action:paid|reject}", staff_withdrawal_action)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/cryptopay", staff_withdrawal_cryptopay)
+    r.add_get("/api/staff/announce", staff_announce)
+    r.add_post("/api/staff/announce", staff_announce_mode)
+    r.add_post("/api/staff/announce/send", staff_announce_send)
     r.add_get("/api/staff/cooldowns", staff_cooldowns)
     r.add_post("/api/staff/cooldowns", staff_cooldown_save)
     r.add_post("/api/staff/cooldowns/{rule_id}/delete", staff_cooldown_delete)

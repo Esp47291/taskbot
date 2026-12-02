@@ -1,6 +1,7 @@
 """Уведомления: общие для бота и Mini App."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from decimal import Decimal
 
@@ -94,6 +95,25 @@ def new_tasks_text(tasks: list[Task], city: str | None) -> str:
     if len(tasks) > 6:
         lines.append(T.NEW_TASKS_MORE.format(n=len(tasks) - 6))
     return f"{head}\n\n" + "\n".join(lines) + f"\n\n{T.NEW_TASKS_TAIL}"
+
+
+async def announce_new_tasks(bot: Bot, sessionmaker: async_sessionmaker, manual: bool = False) -> int:
+    """Разослать оповещения о новых заданиях. manual — по кнопке админа: без паузы между оповещениями."""
+    sent = 0
+    async with sessionmaker() as session:
+        batch = await S.new_tasks_for_users(session, respect_gap=not manual)
+        for user, tasks in batch:
+            ok = await send_safe(bot, user.id, new_tasks_text(tasks, user.city), reply_markup=new_tasks_kb(),
+                                 sessionmaker=sessionmaker)
+            user.notified_at = S.utcnow()  # даже если не дошло — не пытаться снова через 10 минут
+            sent += bool(ok)
+            await asyncio.sleep(0.05)  # ~20 сообщений в секунду — с запасом до лимита Telegram
+        if batch:
+            await S.set_setting(session, "new_tasks_last", f"{S.utcnow().isoformat()}|{sent}|{'manual' if manual else 'auto'}")
+        await session.commit()
+    if batch:
+        log.info("new tasks announced to %s users (%s)", sent, "manual" if manual else "auto")
+    return sent
 
 
 def new_tasks_kb() -> InlineKeyboardMarkup:

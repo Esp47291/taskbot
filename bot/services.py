@@ -93,7 +93,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "stars_enabled": "1",  # вывод звёздами: админ отправляет их вручную по @username
     "stars_rub_rate": "1.65",  # сколько рублей баланса стоит 1 звезда
     "crypto_enabled": "1",  # вывод через CryptoBot (работает, только если задан CRYPTO_PAY_TOKEN)
-    "new_tasks_notify": "1",  # присылать исполнителям оповещения о новых заданиях
+    "new_tasks_notify": "1",  # оповещения о новых заданиях: 0 — выкл, 1 — автоматически, 2 — вручную (кнопкой)
     "new_tasks_gap_hours": "3",  # не чаще раза в N часов одному человеку (новое за это время — одним сообщением)
     "new_tasks_from": "9",  # слать только с этого часа (по местному времени)...
     "new_tasks_to": "22",  # ...и до этого часа
@@ -126,7 +126,7 @@ SETTING_LABELS: dict[str, str] = {
     "stars_enabled": "Вывод звёздами (1/0)",
     "stars_rub_rate": "Курс: рублей за 1 звезду",
     "crypto_enabled": "Вывод через CryptoBot (1/0)",
-    "new_tasks_notify": "Оповещать о новых заданиях (1/0)",
+    "new_tasks_notify": "Оповещения о новых: 0 — выкл, 1 — авто, 2 — вручную",
     "new_tasks_gap_hours": "Оповещения о новых: не чаще раза в N часов",
     "new_tasks_from": "Оповещения о новых: с какого часа",
     "new_tasks_to": "Оповещения о новых: до какого часа",
@@ -434,20 +434,29 @@ async def nearby_tasks_for_user(session: AsyncSession, user_id: int) -> list[Tas
 NEW_TASKS_LOOKBACK_DAYS = 7  # старше — уже не «новое»
 
 
+NEW_TASKS_OFF, NEW_TASKS_AUTO, NEW_TASKS_MANUAL = 0, 1, 2
+
+
+async def new_tasks_mode(session: AsyncSession) -> int:
+    m = int(await get_num(session, "new_tasks_notify"))
+    return m if m in (NEW_TASKS_OFF, NEW_TASKS_AUTO, NEW_TASKS_MANUAL) else NEW_TASKS_AUTO
+
+
 async def new_tasks_window_open(session: AsyncSession) -> bool:
-    """Сейчас можно слать оповещения: включены и местное время в разрешённых часах."""
-    if await get_num(session, "new_tasks_notify") <= 0:
+    """Автоматическая рассылка: включена и местное время в разрешённых часах."""
+    if await new_tasks_mode(session) != NEW_TASKS_AUTO:
         return False
     start, end = int(await get_num(session, "new_tasks_from")), int(await get_num(session, "new_tasks_to"))
     hour = to_local(utcnow()).hour
     return start <= hour < end if start < end else (hour >= start or hour < end)  # «22–8» — через полночь
 
 
-async def new_tasks_for_users(session: AsyncSession) -> list[tuple[User, list[Task]]]:
+async def new_tasks_for_users(session: AsyncSession, respect_gap: bool = True) -> list[tuple[User, list[Task]]]:
     """Кому и о каких новых заданиях сообщить. Новое для человека — опубликованное после его прошлого
     оповещения (или регистрации), доступное ему сейчас; одинаковые по названию — одной строкой, ближние первыми."""
     now = utcnow()
-    gap = timedelta(hours=float(await get_num(session, "new_tasks_gap_hours") or 0))
+    # вручную админ сам решает, когда слать, — паузу между оповещениями не ждём
+    gap = timedelta(hours=float(await get_num(session, "new_tasks_gap_hours") or 0)) if respect_gap else timedelta(0)
     tasks = list((await session.execute(
         select(Task).where(Task.status == "active", Task.published_at.is_not(None),
                            Task.published_at >= now - timedelta(days=NEW_TASKS_LOOKBACK_DAYS))
