@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from decimal import Decimal
 
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -83,11 +84,37 @@ def rating_kb(sub_id: int) -> InlineKeyboardMarkup:
     return kb.ikb([kb.ib("★" * n, f"rate:{sub_id}:{n}") for n in range(1, 6)])
 
 
+async def approved_text(session, sub: Submission, task: Task, auto: bool = False) -> str:
+    """Поздравление исполнителю: что за задание, сколько начислено, баланс, сколько до вывода и уровень."""
+    user = await session.get(User, sub.user_id)
+    fmt = lambda dt: S.to_local(dt).strftime("%d.%m %H:%M") if dt else "—"  # noqa: E731
+
+    def rub(x) -> str:  # «90 ₽», «1 250 ₽», «40,50 ₽»
+        x = Decimal(x).quantize(Decimal("0.01"))
+        whole = f"{int(x):,}".replace(",", " ")
+        return f"{whole} ₽" if x == int(x) else f"{whole},{abs(x) % 1 * 100:02.0f} ₽"
+    balance = Decimal(user.balance)
+    available = balance - await S.locked_bonus(session, user.id)
+    min_w = await S.get_num(session, "min_withdraw")
+    withdraw = (T.APPROVED_CAN_WITHDRAW.format(available=rub(available)) if available >= min_w
+                else T.APPROVED_TO_WITHDRAW.format(left=rub(min_w - available), min=rub(min_w)))
+    lvl = await S.user_level(session, user.id)
+    if lvl["index"] > 0 and lvl["approved"] == (lvl["pro"] if lvl["index"] == 1 else lvl["master"]):
+        level = T.APPROVED_LEVEL_UP.format(level=lvl["name"], n=lvl["approved"])
+    else:
+        nxt = T.APPROVED_LEVEL_NEXT.format(name=lvl["next_name"], left=lvl["next_at"] - lvl["approved"]) if lvl["next_at"] else ""
+        level = T.APPROVED_LEVEL.format(n=lvl["approved"], level=lvl["name"], next=nxt)
+    return T.APPROVED_FULL.format(
+        title=h(task.title), category=h(task.category), city=f" · {h(task.city)}" if task.city else "",
+        sent=fmt(sub.submitted_at), checked=fmt(sub.reviewed_at), auto=" (автоматически)" if auto else "",
+        amount=rub(sub.reward), balance=rub(balance), withdraw=withdraw, level=level)
+
+
 async def review_result(bot: Bot, session, sessionmaker: async_sessionmaker, result: S.ReviewResult, approved: bool) -> None:
     sub = result.submission
     task = await session.get(Task, sub.task_id)
     if approved:
-        text = T.APPROVED.format(title=h(task.title), amount=S.fmt_money(sub.reward))
+        text = await approved_text(session, sub, task, auto=not sub.reviewer_id)  # 0 — принято по сроку
     else:
         text = T.REJECTED.format(
             title=h(task.title),
@@ -96,7 +123,11 @@ async def review_result(bot: Bot, session, sessionmaker: async_sessionmaker, res
         for p in result.payouts:
             text += T.REJECT_BONUS.format(amount=S.fmt_money(p.amount))
     text += "\n\nОцените работу менеджера по этому заданию:"
-    await send_safe(bot, sub.user_id, text, reply_markup=rating_kb(sub.id), sessionmaker=sessionmaker)
+    markup = rating_kb(sub.id)
+    more = webapp_button("📋 Ещё задания") if approved else None
+    if more:
+        markup = InlineKeyboardMarkup(inline_keyboard=[*markup.inline_keyboard, [more]])
+    await send_safe(bot, sub.user_id, text, reply_markup=markup, sessionmaker=sessionmaker)
     if approved:
         for p in result.payouts:
             if p.kind in ("ref_l1", "ref_l2"):

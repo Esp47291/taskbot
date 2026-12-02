@@ -100,6 +100,21 @@ RATED = "Спасибо за оценку! ⭐ Она поможет други�
 MSG_ASK = "Напиши сообщение одним текстом. Я передам его."
 MSG_SENT = "✅ Сообщение отправлено. Ответ придёт сюда."
 APPROVED = "🎉 Отчёт по заданию «{title}» принят! На баланс зачислено <b>{amount}</b>."
+APPROVED_FULL = (
+    "🎉 <b>Поздравляем, задание засчитано!</b>\n\n"
+    "📝 «{title}»\n"
+    "🗂 {category}{city}\n"
+    "📅 Отчёт от {sent}, проверен {checked}{auto}\n\n"
+    "💰 Начислено: <b>+{amount}</b>\n"
+    "👛 Баланс: <b>{balance}</b>\n"
+    "{withdraw}\n"
+    "{level}"
+)
+APPROVED_CAN_WITHDRAW = "✅ Можно выводить: доступно {available}"
+APPROVED_TO_WITHDRAW = "🎯 До вывода осталось {left} (вывод от {min})"
+APPROVED_LEVEL = "🏅 Принятых заданий: {n} · уровень «{level}»{next}"
+APPROVED_LEVEL_NEXT = ", до «{name}» ещё {left}"
+APPROVED_LEVEL_UP = "🚀 Новый уровень: <b>«{level}»</b>! Принятых заданий: {n}"
 REJECTED = "😔 Отчёт по заданию «{title}» не принят.{reason}"
 REVISION = (
     "✏️ <b>Задание «{title}» вернули на доработку</b>\n\n"

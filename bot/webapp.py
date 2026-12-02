@@ -817,6 +817,9 @@ async def review_json(session, sub: Submission) -> dict:
     task = await session.get(Task, sub.task_id)
     worker = await session.get(User, sub.user_id)
     steps = await S.submission_steps(session, sub.id)
+    # этапы задания — чтобы на проверке было видно, что исполнитель должен был сделать
+    tsteps = await S.get_steps(session, task)
+    by_pos = {i: st for i, st in enumerate(tsteps)}
     wst = await S.user_stats(session, worker.id)
     dups = await F.duplicates_for(session, steps, worker.id) if sub.status == "submitted" else {}
     flag = await F.referral_flag(session, worker.id) if sub.status == "submitted" else None
@@ -829,7 +832,9 @@ async def review_json(session, sub: Submission) -> dict:
                        f"не чаще раза в {S.period_text(hit['rule'].hours)}")
     return {
         "id": sub.id, "status": sub.status, "reward": money(sub.reward),
-        "task": {"id": task.id, "title": task.title},
+        "task": {"id": task.id, "title": task.title, "category": task.category, "description": task.description or "",
+                 "city": task.city, "price": money(task.price),
+                 "steps": [{"title": st.title, "instruction": st.instruction or "", "proof": st.proof_type} for st in tsteps]},
         "worker": {"id": worker.id, "name": worker.full_name, "username": worker.username,
                    "approved": wst["approved"], "rejected": wst["rejected"],
                    "level": S.LEVELS[(await S.user_level(session, worker.id))["index"]], "flag": flag},
@@ -838,6 +843,8 @@ async def review_json(session, sub: Submission) -> dict:
         "started_at": iso(sub.started_at), "submitted_at": iso(sub.submitted_at), "reviewed_at": iso(sub.reviewed_at),
         "reason": sub.reject_reason or "", "rating": sub.worker_rating,
         "steps": [{"id": s.id, "position": s.position, "title": s.title, "text": s.proof_text or "",
+                   "instruction": by_pos[s.position].instruction or "" if s.position in by_pos else "",
+                   "proof": by_pos[s.position].proof_type if s.position in by_pos else None,
                    "has_photo": bool(s.proof_file_id), "dups": dups.get(s.id, [])} for s in steps],
     }
 

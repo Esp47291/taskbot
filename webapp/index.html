@@ -131,6 +131,12 @@ details.grp summary::-webkit-details-marker{display:none}
 details.grp .chev{display:inline-flex;transition:transform .2s ease-out}details.grp[open]>summary .chev{transform:rotate(180deg)}
 details.grp .card{box-shadow:none}details.grp details.grp{background:rgba(196,74,110,.04)}
 @media (prefers-reduced-motion:reduce){details.grp .chev{transition:none}}
+details.ri{border-radius:14px;background:rgba(196,74,110,.05);padding:8px 12px}
+details.ri>summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:10px;cursor:pointer;font-size:13px;font-weight:600;color:var(--rose);min-height:28px}
+details.ri>summary::-webkit-details-marker{display:none}
+details.ri>summary .chev{display:inline-flex;transition:transform .2s ease-out}details.ri[open]>summary .chev{transform:rotate(180deg)}
+details.ri .ri-body{display:flex;flex-direction:column;gap:8px;padding:8px 0 4px;font-size:13.5px;line-height:1.45;color:var(--ink2)}
+@media (prefers-reduced-motion:reduce){details.ri>summary .chev{transition:none}}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:rgba(43,26,31,.94);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
 .toast.show{transform:none;opacity:1}
 .skel{background:linear-gradient(90deg,rgba(255,255,255,.45) 25%,rgba(255,255,255,.85) 50%,rgba(255,255,255,.45) 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:22px}
@@ -1028,7 +1034,16 @@ const dupHtml = (s) => s.dups && s.dups.length ? flagHtml(s.dups.map((d) => `${d
 const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · ${esc(r.worker.level || '')} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
   ${r.similar ? `<div class="warnbox"><b>⚠ Похожее задание недавно</b><span>${esc(r.similar)}</span></div>` : ''}
   ${r.worker.flag ? flagHtml(r.worker.flag.reasons, r.worker.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}`;
-const stepsHtml = (r, big) => r.steps.map((s) => `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><span class="small"><span class="mono" style="color:var(--accent)">${String(s.position + 1).padStart(2, '0')}</span> <b>${esc(s.title)}</b></span>
+// на проверке: что за задание и что исполнитель должен был сделать на каждом этапе
+try { state.riOpen = localStorage.getItem('tb:ri') === '1'; } catch (e) {}
+const taskInfoHtml = (r) => { const t = r.task; if (!t.steps) return '';
+  return `<details class="ri"${state.riOpen ? ' open' : ''}><summary><span>О задании · ${esc(t.category || '')} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}</span><span class="chev">${ICON.down}</span></summary>
+    <div class="ri-body">${t.description ? `<div class="pre">${richText(t.description)}</div>` : ''}
+      <span class="tiny muted">${rub(t.price)}${t.city ? ' · ' + esc(t.city) : ''}</span>
+      ${t.steps.map((st, i) => `<div class="col" style="gap:2px;border-top:1px solid var(--line);padding-top:8px"><span><span class="mono" style="color:var(--accent)">${String(i + 1).padStart(2, '0')}</span> <b style="color:var(--ink)">${esc(st.title)}</b> <span class="tiny muted">· ${st.proof === 'none' ? 'без отчёта' : PROOF[st.proof] || st.proof}</span></span>${st.instruction ? `<div class="pre">${richText(st.instruction)}</div>` : '<span class="tiny muted">без инструкции</span>'}</div>`).join('')}
+    </div></details>`; };
+const stepsHtml = (r, big) => taskInfoHtml(r) + r.steps.map((s) => `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><span class="small"><span class="mono" style="color:var(--accent)">${String(s.position + 1).padStart(2, '0')}</span> <b>${esc(s.title)}</b></span>
+  ${s.instruction ? `<details class="ri"${state.riOpen ? ' open' : ''}><summary><span>Что нужно было сделать${s.proof && s.proof !== 'none' ? ' · ' + (PROOF[s.proof] || '') : ''}</span><span class="chev">${ICON.down}</span></summary><div class="ri-body"><div class="pre">${richText(s.instruction)}</div></div></details>` : ''}
   ${s.has_photo ? `<img data-photo="${s.id}" alt="Скриншот этапа ${s.position + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:${big ? 220 : 140}px;background:rgba(196,74,110,.06);object-fit:${big ? 'contain' : 'cover'}">` : ''}
   ${s.text ? `<div class="pre small" style="background:rgba(196,74,110,.05);border-radius:12px;padding:10px">${linkify(s.text)}</div>` : ''}
   ${!s.has_photo && !s.text ? '<span class="tiny muted">без отчёта</span>' : ''}${dupHtml(s)}</div>`).join('');
@@ -1036,7 +1051,8 @@ async function staffReviews() {
   const { reviews } = await api('/api/staff/reviews?status=' + state.reviewsKind);
   const seg = `<div class="seg"><button class="${state.reviewsKind === 'submitted' ? 'on' : ''}" data-action="rkind" data-k="submitted">Ждут проверки</button><button class="${state.reviewsKind !== 'submitted' ? 'on' : ''}" data-action="rkind" data-k="done">Проверенные</button></div>`;
   if (!reviews.length) return seg + `<div class="card empty">${state.reviewsKind === 'submitted' ? 'Все отчёты проверены' : 'Пока пусто'}</div>`;
-  const quick = state.reviewsKind === 'submitted' ? `<a class="btn wide" href="#/staff/review">Проверять по одному · ${reviews.length}</a>` : '';
+  const quick = (state.reviewsKind === 'submitted' ? `<a class="btn wide" href="#/staff/review">Проверять по одному · ${reviews.length}</a>` : '')
+    + `<button class="btn link" style="align-self:center;height:34px" data-action="ri-all">${state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции и описание'}</button>`;
   return seg + quick + reviews.map((r) => {
     const [lbl, cls] = STATUS[r.status] || [r.status, ''];
     return `<div class="card col" style="gap:10px">
@@ -1123,8 +1139,8 @@ async function viewQuickReview() {
     <div class="row between"><span class="small muted">Отчёт ${q.i + 1} из ${q.list.length}</span><a class="btn link" style="height:36px" href="#/staff" data-action="qr-exit">Выйти</a></div>
     <div class="wprog" style="grid-template-columns:repeat(${Math.min(q.list.length, 12)},minmax(0,1fr))">${q.list.slice(0, 12).map((_, k) => `<button disabled class="${k < q.i ? 'done' : k === q.i ? 'cur' : ''}" aria-hidden="true"></button>`).join('')}</div>
     <div class="dark col" style="gap:8px"><div class="row between" style="align-items:flex-start;gap:10px"><h2 style="font-size:19px;line-height:1.25">${esc(r.task.title)}</h2><span class="price">${rub(r.reward)}</span></div>${workerLine(r)}</div>
-    <div class="card col" style="gap:10px">${r.steps.length ? stepsHtml(r, true) : '<span class="small muted">Отчёт без вложений: исполнитель прошёл этапы без скриншотов и текста</span>'}</div>
-    <div class="row" style="justify-content:center"><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><button class="btn link" data-action="qr-skip">Пропустить</button></div>
+    <div class="card col" style="gap:10px">${r.steps.length ? stepsHtml(r, true) : taskInfoHtml(r) + '<span class="small muted">Отчёт без вложений: исполнитель прошёл этапы без скриншотов и текста</span>'}</div>
+    <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn link" data-action="ri-all">${state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции'}</button><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><button class="btn link" data-action="qr-skip">Пропустить</button></div>
   </div>
   <div class="wizbar" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" data-action="qr" data-k="revise">Вернуть</button><button class="btn danger" data-action="qr" data-k="reject">Отклонить</button><button class="btn soft" data-action="qr" data-k="approve">Принять</button></div>`, null, true);
   document.body.classList.add('has-wizbar');
@@ -1700,6 +1716,8 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tkind') { state.ticketKind = el.dataset.k; viewStaff(); }
     else if (act === 'treply') { const ta = document.getElementById('ta' + el.dataset.id); if (!ta.value.trim()) return; await api('/api/staff/support/' + el.dataset.id, { body: { text: ta.value.trim() } }); toast('Ответ отправлен'); viewStaff(); }
     else if (act === 'tclose') { await api('/api/staff/support/' + el.dataset.id, { body: { close: true } }); toast('Закрыто'); viewStaff(); }
+    else if (act === 'ri-all') { state.riOpen = !state.riOpen; try { localStorage.setItem('tb:ri', state.riOpen ? '1' : '0'); } catch (e2) {}
+      document.querySelectorAll('details.ri').forEach((d) => { d.open = state.riOpen; }); document.querySelectorAll('[data-action="ri-all"]').forEach((b) => { b.textContent = state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции'; }); haptic(); }
     else if (act === 'st-group' || act === 'st-filter') { state[act === 'st-group' ? 'stGroup' : 'stFilter'] = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) box.innerHTML = staffTasksHtml(state.me); }
     else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }
     else if (act === 'cd-edit') { state.cdEdit = JSON.parse(JSON.stringify(state.cd.rules[+el.dataset.i])); cdRedraw(); document.getElementById('cdedit').scrollIntoView({ block: 'start' }); }
