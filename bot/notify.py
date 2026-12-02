@@ -85,11 +85,12 @@ def rating_kb(sub_id: int) -> InlineKeyboardMarkup:
     return kb.ikb([kb.ib("★" * n, f"rate:{sub_id}:{n}") for n in range(1, 6)])
 
 
-def new_tasks_text(tasks: list[Task], city: str | None) -> str:
+def new_tasks_text(tasks: list[Task], city: str | None, scope: str = "new") -> str:
     def rub(x) -> str:
         x = Decimal(x)
         return f"{int(x):,} ₽".replace(",", " ") if x == int(x) else f"{x:.2f} ₽".replace(".", ",")
-    head = T.NEW_TASKS_ONE if len(tasks) == 1 else T.NEW_TASKS_MANY.format(n=len(tasks))
+    one, many = (T.NEW_TASKS_ONE, T.NEW_TASKS_MANY) if scope == "new" else (T.ALL_TASKS_ONE, T.ALL_TASKS_MANY)
+    head = one if len(tasks) == 1 else many.format(n=len(tasks))
     lines = [T.NEW_TASKS_LINE.format(title=h(t.title), price=rub(t.price), category=h(t.category),
                                      city=f" · 📍 {h(t.city)}" if t.city else "") for t in tasks[:6]]
     if len(tasks) > 6:
@@ -97,19 +98,24 @@ def new_tasks_text(tasks: list[Task], city: str | None) -> str:
     return f"{head}\n\n" + "\n".join(lines) + f"\n\n{T.NEW_TASKS_TAIL}"
 
 
-async def announce_new_tasks(bot: Bot, sessionmaker: async_sessionmaker, manual: bool = False) -> int:
-    """Разослать оповещения о новых заданиях. manual — по кнопке админа: без паузы между оповещениями."""
+async def announce_new_tasks(bot: Bot, sessionmaker: async_sessionmaker, manual: bool = False,
+                             scope: str = "new", titles: list[str] | None = None) -> int:
+    """Разослать оповещения. manual — по кнопке админа: без паузы между оповещениями.
+    scope: new / all / pick (см. S.new_tasks_for_users)."""
     sent = 0
     async with sessionmaker() as session:
-        batch = await S.new_tasks_for_users(session, respect_gap=not manual)
+        batch = await S.new_tasks_for_users(session, respect_gap=not manual, scope=scope, titles=titles)
         for user, tasks in batch:
-            ok = await send_safe(bot, user.id, new_tasks_text(tasks, user.city), reply_markup=new_tasks_kb(),
+            ok = await send_safe(bot, user.id, new_tasks_text(tasks, user.city, scope), reply_markup=new_tasks_kb(),
                                  sessionmaker=sessionmaker)
-            user.notified_at = S.utcnow()  # даже если не дошло — не пытаться снова через 10 минут
+            if scope != "pick":
+                # человек увидел всё новое на сейчас; при выборочной рассылке новые могли не попасть — курсор не двигаем
+                user.notified_at = S.utcnow()
             sent += bool(ok)
             await asyncio.sleep(0.05)  # ~20 сообщений в секунду — с запасом до лимита Telegram
         if batch:
-            await S.set_setting(session, "new_tasks_last", f"{S.utcnow().isoformat()}|{sent}|{'manual' if manual else 'auto'}")
+            how = ("manual" if scope == "new" else f"manual-{scope}") if manual else "auto"
+            await S.set_setting(session, "new_tasks_last", f"{S.utcnow().isoformat()}|{sent}|{how}")
         await session.commit()
     if batch:
         log.info("new tasks announced to %s users (%s)", sent, "manual" if manual else "auto")

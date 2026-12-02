@@ -1011,7 +1011,7 @@ const ST_FILTERS = [['all', 'Все', () => true], ['active', 'Опублико�
   ['done', 'Выполнено', (t) => t.view_status === 'done'], ['draft', 'Черновики', (t) => t.status === 'draft'], ['archived', 'Архив', (t) => t.status === 'archived']];
 const tkey = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean).join(' ');
 async function staffTasks(me) {
-  const [{ tasks }, ann] = await Promise.all([api('/api/staff/tasks'), me.is_admin ? api('/api/staff/announce').catch(() => null) : null]);
+  const [{ tasks }, ann] = await Promise.all([api('/api/staff/tasks'), me.is_admin ? api('/api/staff/announce/preview', { body: { scope: state.annScope || 'new', titles: state.annScope === 'pick' ? (state.annPick || []) : [] } }).catch(() => null) : null]);
   state.stAll = tasks; state.ann = ann; state.stGroup = state.stGroup || 'cat'; state.stFilter = state.stFilter || 'all';
   return staffTasksHtml(me);
 }
@@ -1030,14 +1030,28 @@ function annCard() {
   const when = (iso) => new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const hint = a.mode === 1 ? `Бот сам присылает подходящие новые задания: раз в 10 минут, каждому не чаще раза в ${a.gap_hours} ч, с ${a.hours[0]}:00 до ${a.hours[1]}:00`
     : a.mode === 2 ? 'Бот ничего не шлёт сам. Опубликуй задания и нажми кнопку — каждому придут подходящие ему новые задания' : 'Оповещения о новых заданиях не приходят';
-  const preview = a.users ? `Сейчас получат <b>${a.users}</b> ${plural(a.users, 'человек', 'человека', 'человек')} · новых заданий: ${a.tasks}<br><span class="tiny muted">${a.titles.map((t) => '«' + esc(t) + '»').join(', ')}${a.tasks > a.titles.length ? ' и др.' : ''}</span>`
-    : 'Новых заданий для рассылки нет — все уже получили оповещение';
+  const sc = state.annScope || 'new', picked = state.annPick || [];
+  const scHint = { new: 'Каждому — задания, которые вышли после его прошлого оповещения', all: 'Каждому — всё, что он может взять прямо сейчас, в том числе старые и обновлённые', pick: 'Отметь задания, например обновлённые. Получат те, кому они подходят' }[sc];
+  const pickList = sc === 'pick' ? (() => { const seen = new Set(), items = (state.stAll || []).filter((t) => t.status === 'active' && t.view_status === 'active')
+      .sort((x, y) => x.category.localeCompare(y.category, 'ru') || tkey(x.title).localeCompare(tkey(y.title), 'ru')).filter((t) => !seen.has(tkey(t.title)) && seen.add(tkey(t.title)));
+    const keys = new Set(picked.map(tkey));
+    return items.length ? `<div class="cdc" style="max-height:280px;overflow:auto">${items.map((t) => { const on = keys.has(tkey(t.title));
+      return `<button class="cdt" data-action="ann-pick" data-v="${esc(t.title)}" aria-pressed="${on}"><span class="box${on ? ' on' : ''}">${on ? CHECK : ''}</span><span class="col" style="gap:1px"><span>${esc(t.title)}</span><span class="tiny muted">${esc(t.category)}</span></span></button>`; }).join('')}</div>` : '<span class="small muted">Опубликованных заданий нет</span>'; })() : '';
+  const preview = a.users ? `Сейчас получат <b>${a.users}</b> ${plural(a.users, 'человек', 'человека', 'человек')} · ${sc === 'new' ? 'новых заданий' : 'заданий'}: ${a.tasks}<br><span class="tiny muted">${a.titles.map((t) => '«' + esc(t) + '»').join(', ')}${a.tasks > a.titles.length ? ' и др.' : ''}</span>`
+    : sc === 'new' ? 'Новых заданий для рассылки нет — все уже получили оповещение' : sc === 'pick' && !picked.length ? 'Отметь хотя бы одно задание' : 'Сейчас эти задания никому не подходят';
   return `<div class="card col" style="gap:10px"><h2>Оповещения о новых заданиях</h2>
     <div class="seg three">${[[1, 'Авто'], [2, 'Вручную'], [0, 'Выкл']].map(([k, l]) => `<button class="${a.mode === k ? 'on' : ''}" data-action="ann-mode" data-v="${k}" aria-pressed="${a.mode === k}">${l}</button>`).join('')}</div>
     <span class="small muted" style="line-height:1.45">${hint}</span>
-    ${a.mode !== 0 ? `<div class="small" style="line-height:1.45;background:var(--gradsoft);border-radius:14px;padding:10px 12px">${preview}</div>
+    ${a.mode !== 0 ? `<div class="f" style="gap:6px"><span>Что разослать по кнопке</span><div class="seg three">${[['new', 'Новые'], ['all', 'Все'], ['pick', 'Выбрать']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-action="ann-scope" data-v="${k}" aria-pressed="${sc === k}">${l}</button>`).join('')}</div>
+      <span class="hint">${scHint}</span></div>${pickList}
+      <div class="small" style="line-height:1.45;background:var(--gradsoft);border-radius:14px;padding:10px 12px">${preview}</div>
       <button class="btn ${a.mode === 2 ? '' : 'ghost'} wide" data-action="ann-send" ${!a.users || a.running ? 'disabled' : ''}>${a.running ? 'Рассылка идёт…' : 'Разослать сейчас'}</button>` : ''}
-    ${a.last ? `<span class="tiny muted">Последняя рассылка: ${when(a.last.at)} · ${a.last.sent} ${plural(a.last.sent, 'человек', 'человека', 'человек')} · ${a.last.how === 'manual' ? 'вручную' : 'авто'}</span>` : ''}</div>`;
+    ${a.last ? `<span class="tiny muted">Последняя рассылка: ${when(a.last.at)} · ${a.last.sent} ${plural(a.last.sent, 'человек', 'человека', 'человек')} · ${({ manual: 'вручную, новые', 'manual-all': 'вручную, все', 'manual-pick': 'вручную, выбранные' })[a.last.how] || 'авто'}</span>` : ''}</div>`;
+}
+async function annPreview() {
+  const sc = state.annScope || 'new';
+  try { state.ann = await api('/api/staff/announce/preview', { body: { scope: sc, titles: sc === 'pick' ? (state.annPick || []) : [] } }); } catch (e) {}
+  annRedraw();
 }
 function annRedraw() { const box = document.getElementById('staffbody'); if (box && state.staffTab === 'tasks') box.innerHTML = staffTasksHtml(state.me); }
 function staffTasksHtml(me) {
@@ -1762,13 +1776,15 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tclose') { await api('/api/staff/support/' + el.dataset.id, { body: { close: true } }); toast('Закрыто'); viewStaff(); }
     else if (act === 'ri-all') { state.riOpen = !state.riOpen; try { localStorage.setItem('tb:ri', state.riOpen ? '1' : '0'); } catch (e2) {}
       document.querySelectorAll('details.ri').forEach((d) => { d.open = state.riOpen; }); document.querySelectorAll('[data-action="ri-all"]').forEach((b) => { b.textContent = state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции'; }); haptic(); }
-    else if (act === 'ann-mode') { el.disabled = true; try { state.ann = await api('/api/staff/announce', { body: { mode: +el.dataset.v } }); haptic('ok'); toast(['Оповещения выключены', 'Оповещения — автоматически', 'Оповещения — вручную'][+el.dataset.v]); } catch (err) {} annRedraw(); }
+    else if (act === 'ann-mode') { el.disabled = true; try { state.ann = await api('/api/staff/announce', { body: { mode: +el.dataset.v } }); haptic('ok'); toast(['Оповещения выключены', 'Оповещения — автоматически', 'Оповещения — вручную'][+el.dataset.v]); } catch (err) {} if ((state.annScope || 'new') !== 'new') await annPreview(); else annRedraw(); }
+    else if (act === 'ann-scope') { state.annScope = el.dataset.v; haptic(); await annPreview(); }
+    else if (act === 'ann-pick') { const t = el.dataset.v, k = tkey(t), a = state.annPick || []; state.annPick = a.some((x) => tkey(x) === k) ? a.filter((x) => tkey(x) !== k) : [...a, t]; haptic(); await annPreview(); }
     else if (act === 'ann-send') {
       const a = state.ann; if (!a || !a.users) return;
       if (!(await confirmTg(`Разослать оповещение о новых заданиях: ${a.users} ${plural(a.users, 'человек', 'человека', 'человек')}?`))) return;
       el.disabled = true;
-      try { const r = await api('/api/staff/announce/send', { body: {} }); haptic('ok'); toast(`Рассылка пошла: ${r.users} ${plural(r.users, 'человек', 'человека', 'человек')}`); state.ann.running = true; annRedraw();
-        setTimeout(async () => { try { state.ann = await api('/api/staff/announce'); annRedraw(); } catch (e2) {} }, Math.min(60000, 4000 + a.users * 60)); }
+      try { const sc = state.annScope || 'new'; const r = await api('/api/staff/announce/send', { body: { scope: sc, titles: sc === 'pick' ? (state.annPick || []) : [] } }); haptic('ok'); toast(`Рассылка пошла: ${r.users} ${plural(r.users, 'человек', 'человека', 'человек')}`); state.ann.running = true; annRedraw();
+        setTimeout(() => annPreview(), Math.min(60000, 4000 + a.users * 60)); }
       catch (err) { el.disabled = false; } }
     else if (act === 'st-group' || act === 'st-filter') { state[act === 'st-group' ? 'stGroup' : 'stFilter'] = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) box.innerHTML = staffTasksHtml(state.me); }
     else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], titles: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }

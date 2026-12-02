@@ -1027,14 +1027,22 @@ def require_admin(request):
 ANNOUNCING = web.AppKey("announcing", dict)
 
 
-async def announce_info(request: web.Request) -> dict:
+def _scope(data: dict) -> tuple[str, list[str]]:
+    scope = data.get("scope") or "new"
+    if scope not in S.ANNOUNCE_SCOPES:
+        raise ApiError("bad_field", 400, field="scope")
+    titles = [str(t)[:128] for t in (data.get("titles") or [])][:200] if scope == "pick" else []
+    return scope, titles
+
+
+async def announce_info(request: web.Request, scope: str = "new", titles: list[str] | None = None) -> dict:
     session = request["session"]
-    batch = await S.new_tasks_for_users(session, respect_gap=False)
+    batch = await S.new_tasks_for_users(session, respect_gap=False, scope=scope, titles=titles)
     tasks = {t.id: t for _, ts in batch for t in ts}
     titles = list(dict.fromkeys(t.title for t in sorted(tasks.values(), key=lambda t: t.published_at, reverse=True)))
     last = (await S.get_setting(session, "new_tasks_last")).split("|")
     return {
-        "mode": await S.new_tasks_mode(session),
+        "mode": await S.new_tasks_mode(session), "scope": scope,
         "users": len(batch), "tasks": len(titles), "titles": titles[:5],
         "gap_hours": float(await S.get_num(session, "new_tasks_gap_hours")),
         "hours": [int(await S.get_num(session, "new_tasks_from")), int(await S.get_num(session, "new_tasks_to"))],
@@ -1048,6 +1056,13 @@ async def staff_announce(request: web.Request) -> web.Response:
     """Оповещения о новых заданиях: режим и что уйдёт, если разослать сейчас (только админ)."""
     require_admin(request)
     return web.json_response(await announce_info(request))
+
+
+async def staff_announce_preview(request: web.Request) -> web.Response:
+    """Что уйдёт при выбранном охвате: только новые / все доступные / выбранные задания."""
+    require_admin(request)
+    scope, titles = _scope(await body(request))
+    return web.json_response(await announce_info(request, scope, titles))
 
 
 async def staff_announce_mode(request: web.Request) -> web.Response:
@@ -1065,14 +1080,15 @@ async def staff_announce_send(request: web.Request) -> web.Response:
     state = request.app[ANNOUNCING]
     if state.get("running"):
         raise ApiError("announce_running", 409)
-    info = await announce_info(request)
+    scope, titles = _scope(await body(request))
+    info = await announce_info(request, scope, titles)
     if not info["users"]:
         raise ApiError("announce_empty", 409)
     bot, sm = request.app[BOT], request.app[SM]
 
     async def run() -> None:
         try:
-            await notify.announce_new_tasks(bot, sm, manual=True)
+            await notify.announce_new_tasks(bot, sm, manual=True, scope=scope, titles=titles)
         except Exception:  # noqa: BLE001
             log.exception("manual announce failed")
         finally:
@@ -1647,6 +1663,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/staff/announce", staff_announce)
     r.add_post("/api/staff/announce", staff_announce_mode)
     r.add_post("/api/staff/announce/send", staff_announce_send)
+    r.add_post("/api/staff/announce/preview", staff_announce_preview)
     r.add_get("/api/staff/cooldowns", staff_cooldowns)
     r.add_post("/api/staff/cooldowns", staff_cooldown_save)
     r.add_post("/api/staff/cooldowns/{rule_id}/delete", staff_cooldown_delete)

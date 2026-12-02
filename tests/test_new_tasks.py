@@ -190,6 +190,31 @@ async def test_announce_modes_and_manual_send():
         st, r = await call(ADMIN, "POST", "/api/staff/announce/send", json={})
         assert st == 409 and r["error"] == "announce_empty"
 
+        # уже существующие задания: «все доступные» и «выбранные» — без оглядки на прошлые оповещения
+        await call(MANAGER, "POST", "/api/staff/tasks", json={
+            "title": "Другое задание", "category": "Мода", "price": "20", "status": "active",
+            "steps": [{"title": "Ответ", "instruction": "", "proof": "text"}]})
+        async with sm() as s:
+            await s.execute(User.__table__.update().where(User.id == KAZAN).values(notified_at=S.utcnow()))
+            await s.commit()
+        _, a = await call(ADMIN, "POST", "/api/staff/announce/preview", json={"scope": "all"})
+        assert a["users"] == 1 and set(a["titles"]) == {"Свежее задание", "Другое задание"}
+        _, a = await call(ADMIN, "POST", "/api/staff/announce/preview", json={"scope": "pick", "titles": ["свежее  ЗАДАНИЕ"]})
+        assert a["users"] == 1 and a["titles"] == ["Свежее задание"]
+        st, _ = await call(ADMIN, "POST", "/api/staff/announce/preview", json={"scope": "spam"})
+        assert st == 400
+        fake.calls.clear()
+        await call(ADMIN, "POST", "/api/staff/announce/send", json={"scope": "pick", "titles": ["Свежее задание"]})
+        await app[W.ANNOUNCING]["task"]
+        texts = [m.text for m in fake.calls if getattr(m, "chat_id", None) == KAZAN]
+        assert any("Задание, которое ждёт тебя" in t and "Свежее задание" in t and "Другое" not in t for t in texts)
+        _, a = await call(ADMIN, "GET", "/api/staff/announce")
+        assert a["last"]["how"] == "manual-pick"
+        await call(ADMIN, "POST", "/api/staff/announce/send", json={"scope": "all"})
+        await app[W.ANNOUNCING]["task"]
+        texts = [m.text for m in fake.calls if getattr(m, "chat_id", None) == KAZAN]
+        assert any("Задания, которые ждут тебя: 2" in t for t in texts)
+
         # выкл и проверка значения
         _, a = await call(ADMIN, "POST", "/api/staff/announce", json={"mode": 0})
         assert a["mode"] == 0

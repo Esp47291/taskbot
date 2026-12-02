@@ -451,28 +451,35 @@ async def new_tasks_window_open(session: AsyncSession) -> bool:
     return start <= hour < end if start < end else (hour >= start or hour < end)  # «22–8» — через полночь
 
 
-async def new_tasks_for_users(session: AsyncSession, respect_gap: bool = True) -> list[tuple[User, list[Task]]]:
-    """Кому и о каких новых заданиях сообщить. Новое для человека — опубликованное после его прошлого
-    оповещения (или регистрации), доступное ему сейчас; одинаковые по названию — одной строкой, ближние первыми."""
+ANNOUNCE_SCOPES = ("new", "all", "pick")
+
+
+async def new_tasks_for_users(session: AsyncSession, respect_gap: bool = True, scope: str = "new",
+                              titles: list[str] | None = None) -> list[tuple[User, list[Task]]]:
+    """Кому и о каких заданиях сообщить, одинаковые по названию — одной строкой, ближние первыми.
+    scope: new — опубликованные после прошлого оповещения человека (или его регистрации);
+           all — все, что он может взять прямо сейчас; pick — только задания с этими названиями (например, обновлённые)."""
     now = utcnow()
     # вручную админ сам решает, когда слать, — паузу между оповещениями не ждём
     gap = timedelta(hours=float(await get_num(session, "new_tasks_gap_hours") or 0)) if respect_gap else timedelta(0)
-    tasks = list((await session.execute(
-        select(Task).where(Task.status == "active", Task.published_at.is_not(None),
-                           Task.published_at >= now - timedelta(days=NEW_TASKS_LOOKBACK_DAYS))
-        .order_by(Task.price.desc(), Task.id)
-    )).scalars())
+    q = select(Task).where(Task.status == "active").order_by(Task.price.desc(), Task.id)
+    if scope == "new":
+        q = q.where(Task.published_at.is_not(None), Task.published_at >= now - timedelta(days=NEW_TASKS_LOOKBACK_DAYS))
+    tasks = list((await session.execute(q)).scalars())
+    if scope == "pick":
+        keys = {title_key(t) for t in titles or []}
+        tasks = [t for t in tasks if title_key(t.title) in keys]
     if not tasks:
         return []
-    users = (await session.execute(
-        select(User).where(User.role == "user", User.is_banned.is_(False), User.bot_blocked.is_(False),
-                           User.notify_new.is_(True),
-                           func.coalesce(User.notified_at, User.created_at) < now - max(gap, timedelta(minutes=1)))
-    )).scalars().all()
+    uq = select(User).where(User.role == "user", User.is_banned.is_(False), User.bot_blocked.is_(False),
+                            User.notify_new.is_(True))
+    if scope == "new":
+        uq = uq.where(func.coalesce(User.notified_at, User.created_at) < now - max(gap, timedelta(minutes=1)))
+    users = (await session.execute(uq)).scalars().all()
     out = []
     for u in users:
         cursor = u.notified_at or u.created_at
-        cand = [t for t in tasks if t.published_at > cursor and t.created_by != u.id]
+        cand = [t for t in tasks if (scope != "new" or t.published_at > cursor) and t.created_by != u.id]
         if not cand:
             continue
         level = (await user_level(session, u.id))["index"]
