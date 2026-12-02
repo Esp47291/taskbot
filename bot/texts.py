@@ -104,7 +104,7 @@ APPROVED_FULL = (
     "🎉 <b>Поздравляем, задание засчитано!</b>\n\n"
     "📝 «{title}»\n"
     "🗂 {category}{city}\n"
-    "📅 Отчёт от {sent}, проверен {checked}{auto}\n\n"
+    "📅 Отчёт от {sent}, принят {checked}{auto}\n\n"
     "💰 Начислено: <b>+{amount}</b>\n"
     "👛 Баланс: <b>{balance}</b>\n"
     "{withdraw}\n"
