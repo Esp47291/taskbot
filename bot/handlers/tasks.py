@@ -26,7 +26,9 @@ async def send_categories(message: Message, session, user) -> None:
     if not cats:
         await message.answer(T.NO_CATEGORIES, reply_markup=kb.back_menu())
         return
-    await message.answer(T.CATEGORIES, reply_markup=kb.categories([(S.cat_key(c), c, n) for c, n in cats]))
+    near = await S.nearby_tasks_for_user(session, user.id)
+    nearby = T.NEARBY_BTN.format(city=user.city, n=len(near)) if near else None
+    await message.answer(T.CATEGORIES, reply_markup=kb.categories([(S.cat_key(c), c, n) for c, n in cats], nearby))
 
 
 @router.message(F.text == T.BTN_TASKS)
@@ -55,6 +57,16 @@ async def cb_cat_na(call: CallbackQuery):
 
 @router.callback_query(F.data.startswith("cat:"))
 async def cb_category(call: CallbackQuery, session, user):
+    if call.data == "cat:~near":
+        tasks = await S.nearby_tasks_for_user(session, user.id)
+        await call.answer()
+        if not tasks:
+            await call.message.edit_text(T.TASK_LIST_EMPTY, reply_markup=kb.ikb([kb.ib("⬅️ Категории", "tasks")]))
+            return
+        await call.message.edit_text(
+            T.NEARBY_LIST.format(city=h(user.city or "")),
+            reply_markup=kb.task_list([(t.id, f"{t.title} · {S.fmt_money(t.price)}") for t in tasks]))
+        return
     cat = await S.category_by_key(session, call.data.split(":", 1)[1])
     if not cat:
         await call.answer(T.TASK_LIST_EMPTY, show_alert=True)
@@ -86,9 +98,10 @@ async def cb_task(call: CallbackQuery, session, user):
     # до взятия показываем только какие отчёты понадобятся — текст этапов может быть конфиденциальным
     steps_text = ", ".join(dict.fromkeys(T.PROOF_NAMES[st.proof_type] for st in steps))
     rate = f" · принимает {owner['approve_rate']}%" if owner["approve_rate"] is not None else ""
+    hit = await S.cooldown_hit(session, user.id, task)
     await call.answer()
     await call.message.edit_text(
-        T.TASK_CARD.format(
+        (f"⚠️ {h(hit['text'])}\n\n" if hit else "") + T.TASK_CARD.format(
             title=h(task.title),
             description=h(task.description),
             price=S.fmt_money(task.price),
@@ -120,7 +133,7 @@ async def step_message(session, sub: Submission, task: Task) -> tuple[str, objec
     left = max(1, timeout - int((S.utcnow() - since).total_seconds() // 60))
     text = T.STEP.format(
         title=h(task.title), n=idx + 1, total=len(steps), step=h(st.title),
-        instruction=h(st.instruction) or "—", proof=T.PROOF_ASK[st.proof_type], left=left,
+        instruction=T.rich(st.instruction) or "—", proof=T.PROOF_ASK[st.proof_type], left=left,
     )
     if sub.revision_step is not None:
         text = T.REVISION_NOTE.format(note=h(sub.revision_note or "")) + "\n\n" + text
@@ -135,9 +148,19 @@ async def show_step(message: Message, session, sub: Submission, task: Task, edit
         await message.answer(text, reply_markup=markup)
 
 
-@router.callback_query(F.data.startswith("start:"))
+@router.callback_query(F.data.startswith("start:") | F.data.startswith("start!:"))
 async def cb_start(call: CallbackQuery, session, user):
-    sub, err = await S.start_task(session, user.id, int(call.data.split(":")[1]))
+    task_id = int(call.data.split(":")[1])
+    if call.data.startswith("start:"):
+        # похожее задание делали недавно — сначала предупреждаем
+        task = await session.get(Task, task_id)
+        hit = await S.cooldown_hit(session, user.id, task) if task else None
+        if hit and hit["mode"] == "warn":
+            await call.answer()
+            await call.message.edit_text(T.SIMILAR_WARN.format(text=h(hit["text"])),
+                                         reply_markup=kb.similar_confirm(task_id, S.cat_key(task.category)))
+            return
+    sub, err = await S.start_task(session, user.id, task_id)
     if err == "busy":
         await call.answer(T.TASK_BUSY, show_alert=True)
         return

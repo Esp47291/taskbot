@@ -1,4 +1,24 @@
 """Тексты бота. Приветствие и помощь редактируются из админки (⚙️ Настройки)."""
+import html as _html
+import re as _re
+
+# Текст для копирования в инструкции этапа: [[текст]] или `текст`.
+# В чате превращается в <code> — в Telegram такой текст копируется одним нажатием.
+COPY_RE = _re.compile(r"\[\[(.+?)\]\]|`([^`\n]+)`", _re.S)
+
+
+def rich(text: str | None) -> str:
+    if not text:
+        return ""
+    out, pos = [], 0
+    for m in COPY_RE.finditer(text):
+        out.append(_html.escape(text[pos:m.start()], quote=False))
+        out.append("<code>" + _html.escape((m.group(1) or m.group(2)).strip(), quote=False) + "</code>")
+        pos = m.end()
+    out.append(_html.escape(text[pos:], quote=False))
+    return "".join(out)
+
+
 
 # Кнопки главного меню (по ним же ловятся хендлеры)
 BTN_TASKS = "✍️ Приступить к заданию"
@@ -63,6 +83,9 @@ PROOF_OK = (
     "♻️ Проверим в течение {days} дн.\n"
     "💰 Оплата после проверки: <b>{price}</b>"
 )
+NEARBY_BTN = "📍 Рядом с тобой · {city} ({n})"
+NEARBY_LIST = "📍 Задания для твоего города ({city}) и соседних — ближние сверху:"
+SIMILAR_WARN = "⚠️ {text}\n\nВсё равно начать?"
 TASK_CANCELLED = "Задание отменено."
 TAKE_BLOCKED = "⛔️ Слишком много отказов за сутки. Брать новые задания можно с {until}."
 REFUSE_FREE = "Отказаться от задания? Прогресс по этапам пропадёт.\n\nСегодня это без последствий. Следующий отказ в течение суток закроет взятие заданий на {hours} ч."

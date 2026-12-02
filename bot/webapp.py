@@ -33,7 +33,7 @@ from . import notify
 from . import services as S
 from . import texts as T
 from .config import settings
-from .db import Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
+from .db import CooldownRule, Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
 from .middlewares import is_subscribed, subscribe_link
 from .utils import h
 
@@ -305,16 +305,26 @@ async def tasks_list(request: web.Request) -> web.Response:
     locked = []
     rows = (await session.execute(
         select(Task).where(Task.status == "active").order_by(Task.price.desc(), Task.id))).scalars().all()
+    nearby = []
     for t in rows:
         code, why = await S.task_status(session, t, user.id, level)
         if code == "hidden":
             continue
         if code is None:
-            open_by_cat.setdefault(t.category, []).append(await task_json(session, t, owner_cache=cache))
+            tj = await task_json(session, t, owner_cache=cache)
+            km = S.near_km(user.city, t)
+            if km is not None:
+                tj["near_km"] = km
+                nearby.append(tj)
+            open_by_cat.setdefault(t.category, []).append(tj)
         elif len(locked) < 40:
             locked.append({**await task_json(session, t, owner_cache=cache), "reason": code, "reason_text": why})
+    # в каждой категории задания для своего города — первыми
+    for lst in open_by_cat.values():
+        lst.sort(key=lambda x: x.get("near_km") is None)
+    nearby.sort(key=lambda x: (x["near_km"], -float(x["price"])))
     cats = [{"name": c, "tasks": open_by_cat[c]} for c in sorted(open_by_cat)]
-    return web.json_response({"categories": cats, "locked": locked})
+    return web.json_response({"categories": cats, "locked": locked, "nearby": nearby, "city": user.city})
 
 
 async def task_detail(request: web.Request) -> web.Response:
@@ -325,13 +335,28 @@ async def task_detail(request: web.Request) -> web.Response:
         raise ApiError("unavailable", 404)
     await S.log_event(session, user.id, "view_task", task.id)
     timeout = int(await S.get_num(session, "task_timeout_min")) or 60
-    return web.json_response({"task": await task_json(session, task, full=True), "timeout_min": timeout})
+    hit = await S.cooldown_hit(session, user.id, task)
+    return web.json_response({"task": await task_json(session, task, full=True), "timeout_min": timeout,
+                              "similar": {"text": hit["text"]} if hit else None})
 
 
 async def task_start(request: web.Request) -> web.Response:
     await require_subscription(request)
     session, user = request["session"], request["user"]
-    _, err = await S.start_task(session, user.id, int(request.match_info["task_id"]))
+    task_id = int(request.match_info["task_id"])
+    ack = False
+    if request.can_read_body:
+        try:
+            ack = bool((await request.json()).get("ack_similar"))
+        except Exception:  # noqa: BLE001
+            ack = False
+    task = await session.get(Task, task_id)
+    if task and not ack:
+        # похожее задание делали недавно — сначала показываем предупреждение
+        hit = await S.cooldown_hit(session, user.id, task)
+        if hit and hit["mode"] == "warn":
+            raise ApiError("similar_warn", 409, text=hit["text"])
+    _, err = await S.start_task(session, user.id, task_id)
     if err == "take_blocked":
         raise ApiError(err, 409, until=iso(await S.take_blocked_until(session, user.id)))
     if err:
@@ -753,12 +778,20 @@ async def review_json(session, sub: Submission) -> dict:
     wst = await S.user_stats(session, worker.id)
     dups = await F.duplicates_for(session, steps, worker.id) if sub.status == "submitted" else {}
     flag = await F.referral_flag(session, worker.id) if sub.status == "submitted" else None
+    similar = None
+    if sub.status == "submitted":
+        hit = await S.cooldown_hit(session, worker.id, task, at=sub.started_at, exclude_sub=sub.id)
+        if hit:
+            similar = (f"Похожее задание {S.ago_text(hit['last'], sub.started_at)} до этого. "
+                       f"Правило «{hit['rule'].title or ', '.join(S.rule_categories(hit['rule']))}»: "
+                       f"не чаще раза в {S.period_text(hit['rule'].hours)}")
     return {
         "id": sub.id, "status": sub.status, "reward": money(sub.reward),
         "task": {"id": task.id, "title": task.title},
         "worker": {"id": worker.id, "name": worker.full_name, "username": worker.username,
                    "approved": wst["approved"], "rejected": wst["rejected"],
                    "level": S.LEVELS[(await S.user_level(session, worker.id))["index"]], "flag": flag},
+        "similar": similar,
         "revisions": sub.revisions, "revision_limit": S.REVISION_LIMIT,
         "started_at": iso(sub.started_at), "submitted_at": iso(sub.submitted_at), "reviewed_at": iso(sub.reviewed_at),
         "reason": sub.reject_reason or "", "rating": sub.worker_rating,
@@ -934,6 +967,64 @@ async def support_reply_user(request: web.Request) -> web.Response:
 def require_admin(request):
     if not request["is_admin"]:
         raise ApiError("forbidden", 403)
+
+
+def cooldown_json(r: CooldownRule) -> dict:
+    return {"id": r.id, "title": r.title, "categories": S.rule_categories(r), "hours": r.hours, "mode": r.mode,
+            "text": r.text, "active": r.active}
+
+
+async def staff_cooldowns(request: web.Request) -> web.Response:
+    """Правила кулдауна и все известные категории (из заданий и шаблонов), чтобы выбирать, а не вписывать."""
+    require_admin(request)
+    session = request["session"]
+    cats = set((await session.execute(select(Task.category).distinct())).scalars())
+    for t in await S.list_templates(session, request["user"], settings.admin_ids):
+        if (t.get("data") or {}).get("category"):
+            cats.add(t["data"]["category"])
+    rules = await S.cooldown_rules(session, active_only=False)
+    return web.json_response({"rules": [cooldown_json(r) for r in rules], "categories": sorted(c for c in cats if c),
+                              "default_text": S.COOLDOWN_TEXT})
+
+
+async def staff_cooldown_save(request: web.Request) -> web.Response:
+    require_admin(request)
+    session, data = request["session"], await body(request)
+    cats = []
+    for c in data.get("categories") or []:
+        c = " ".join(str(c).split())[:64]
+        if c and c not in cats:
+            cats.append(c)
+    if not cats:
+        raise ApiError("no_categories")
+    try:
+        hours = int(data.get("hours") or 0)
+    except (TypeError, ValueError):
+        hours = 0
+    if not 1 <= hours <= 24 * 60:
+        raise ApiError("bad_hours")
+    rid = data.get("id")
+    rule = await session.get(CooldownRule, int(rid)) if rid else CooldownRule()
+    if rule is None:
+        raise ApiError("not_found", 404)
+    rule.title = str(data.get("title") or "").strip()[:64]
+    rule.categories = json.dumps(cats, ensure_ascii=False)
+    rule.hours = hours
+    rule.mode = "block" if data.get("mode") == "block" else "warn"
+    rule.text = str(data.get("text") or "").strip()[:500]
+    rule.active = bool(data.get("active", True))
+    session.add(rule)
+    await session.flush()
+    return web.json_response({"rule": cooldown_json(rule)})
+
+
+async def staff_cooldown_delete(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    rule = await session.get(CooldownRule, int(request.match_info["rule_id"]))
+    if rule:
+        await session.delete(rule)
+    return web.json_response({"ok": True})
 
 
 async def staff_support(request: web.Request) -> web.Response:
@@ -1419,6 +1510,9 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/staff/withdrawals", staff_withdrawals)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/{action:paid|reject}", staff_withdrawal_action)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/cryptopay", staff_withdrawal_cryptopay)
+    r.add_get("/api/staff/cooldowns", staff_cooldowns)
+    r.add_post("/api/staff/cooldowns", staff_cooldown_save)
+    r.add_post("/api/staff/cooldowns/{rule_id}/delete", staff_cooldown_delete)
     r.add_get("/api/staff/settings", staff_settings)
     r.add_post("/api/staff/settings", staff_settings)
     r.add_get("/api/staff/finance", staff_finance)

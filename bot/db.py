@@ -112,6 +112,21 @@ class Submission(Base):
     review_stage: Mapped[int] = mapped_column(Integer, default=0)
 
 
+class CooldownRule(Base):
+    """Кулдаун на похожие задания: из этих категорий — не чаще раза в hours часов.
+    mode: warn — предупредить перед взятием и пометить отчёт для менеджера; block — не давать взять."""
+    __tablename__ = "cooldown_rules"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(64), default="")
+    categories: Mapped[str] = mapped_column(Text, default="[]")  # JSON-список названий категорий
+    hours: Mapped[int] = mapped_column(Integer, default=48)
+    mode: Mapped[str] = mapped_column(String(8), default="warn")
+    text: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class HiddenTask(Base):
     __tablename__ = "hidden_tasks"
 

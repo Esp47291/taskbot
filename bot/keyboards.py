@@ -48,13 +48,17 @@ def cancel(data: str = "cancel") -> InlineKeyboardMarkup:
 # ---------- пользователь: задания
 
 
-def categories(items: list[tuple[str, str, int]]) -> InlineKeyboardMarkup:
-    """items: (key, name, available)"""
-    rows = []
+def categories(items: list[tuple[str, str, int]], nearby: str | None = None) -> InlineKeyboardMarkup:
+    """items: (key, name, available); nearby — подпись кнопки «Рядом с тобой», если есть задания для города"""
+    rows = [[ib(nearby, "cat:~near")]] if nearby else []
     for key, name, n in items:
         rows.append([ib(f"{name} ({n})" if n else f"❗️ {name}", f"cat:{key}" if n else "cat_na")])
     rows.append([ib("⬅️ Назад в меню", "menu")])
     return ikb(*rows)
+
+
+def similar_confirm(task_id: int, cat: str) -> InlineKeyboardMarkup:
+    return ikb([ib("Всё равно начать", f"start!:{task_id}")], [ib("⬅️ Выбрать другое", f"cat:{cat}")])
 
 
 def task_list(items: list[tuple[int, str]]) -> InlineKeyboardMarkup:

@@ -121,6 +121,10 @@ html.lite nav.tabbar{background:#fff}html.lite .wizbar,html.lite .chatbar{backgr
 html.lite .card,html.lite .dark,html.lite .btn,html.lite .pick,html.lite .stepedit,html.lite .banner,html.lite nav.tabbar{box-shadow:none}
 html.lite body::before{background:linear-gradient(180deg,#F7DCE2 0%,#FBF7F3 45%)}
 html.lite *,html.lite *::before{transition:none!important;animation:none!important}
+.copy{display:inline-flex;align-items:center;gap:6px;max-width:100%;margin:2px 0;padding:3px 9px;border-radius:9px;border:1px dashed rgba(196,74,110,.45);background:rgba(196,74,110,.06);font:600 13.5px/1.35 'JetBrains Mono',ui-monospace,monospace;color:var(--ink);cursor:pointer;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;vertical-align:baseline}
+.copy svg{flex-shrink:0;color:var(--accent)}.copy.done{border-style:solid;border-color:#2E9E6A;background:rgba(46,158,106,.08)}
+.warnbox{display:flex;flex-direction:column;gap:4px;background:#FFF5E3;border:1px solid #F5DDAE;border-radius:14px;padding:10px 12px;font-size:13px;color:#6B4A10;line-height:1.45}
+.near{display:inline-flex;align-items:center;gap:3px;color:var(--accent);font-weight:700}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:rgba(43,26,31,.94);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
 .toast.show{transform:none;opacity:1}
 .skel{background:linear-gradient(90deg,rgba(255,255,255,.45) 25%,rgba(255,255,255,.85) 50%,rgba(255,255,255,.45) 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:22px}
@@ -205,6 +209,12 @@ const state = { me: null, tasks: null, cat: 'Все', photo: null, histKind: 'op
 // ---------------------------------------------------------------- utils
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const linkify = (s) => esc(s).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" data-link="$1">$1</a>');
+// [[текст]] или `текст` в инструкции — кнопка «нажми, чтобы скопировать»
+const COPY_RE = /\[\[([\s\S]+?)\]\]|`([^`\n]+)`/g;
+const COPY_ICON = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+const richText = (s) => { s = String(s ?? ''); let out = '', pos = 0;
+  for (const m of s.matchAll(COPY_RE)) { const v = (m[1] || m[2]).trim(); out += linkify(s.slice(pos, m.index)) + `<button type="button" class="copy" data-action="copy" data-v="${esc(v)}" aria-label="Скопировать: ${esc(v)}">${esc(v)}${COPY_ICON}</button>`; pos = m.index + m[0].length; }
+  return out + linkify(s.slice(pos)); };
 const rub = (n) => (Number(n) || 0).toLocaleString('ru-RU', { minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2 }) + ' ₽';
 const plural = (n, a, b, c) => { n = Math.abs(n) % 100; const d = n % 10; return n > 10 && n < 20 ? c : d > 1 && d < 5 ? b : d === 1 ? a : c; };
 const when = (iso) => { if (!iso) return ''; const d = new Date(iso); const diff = (Date.now() - d) / 1000;
@@ -219,7 +229,7 @@ const GENDER = { any: 'Все', female: 'Девушки', male: 'Мужчины'
 const PROOF = { photo: 'скриншот', text: 'текст', any: 'скриншот или текст', none: 'без отчёта' };
 const STATUS = { in_progress: ['в работе', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['отменён', ''], expired: ['просрочен', ''] };
 const ERR = { busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
-  has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
+  no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
   short_text: 'Опиши подробнее', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
@@ -287,7 +297,7 @@ async function api(path, opts = {}) {
     if (data.error === 'subscribe') { renderSubscribe(data.link); throw new Error('subscribe'); }
     if (data.error === 'banned') { renderBlocked('Аккаунт заблокирован. Напиши в поддержку через бота.'); throw new Error('banned'); }
     if (data.error === 'unauthorized') { renderBlocked('Открой приложение заново из чата с ботом.'); throw new Error('unauth'); }
-    haptic('err'); toast(errText(data)); const err = new Error(data.error); err.data = data; throw err;
+    if (data.error !== 'similar_warn') { haptic('err'); toast(errText(data)); } const err = new Error(data.error); err.data = data; throw err;
   }
   if (method === 'GET' && CACHE_PATHS.includes(path)) cacheSet(path, data);
   return data;
@@ -371,7 +381,7 @@ async function viewHome() {
 }
 function drawHome(me, data, keepScroll) {
   const y = window.scrollY;
-  state.tasks = data.categories; state.locked = data.locked || [];
+  state.tasks = data.categories; state.locked = data.locked || []; state.nearby = data.nearby || []; state.nearCity = data.city;
   const hour = new Date().getHours();
   const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
   const first = (me.user.name || '').split(' ')[0];
@@ -413,19 +423,23 @@ function drawTaskList() {
   if (!names.includes(state.cat)) state.cat = 'Все';
   document.getElementById('chips').innerHTML = names.map((n) => `<button class="chip ${n === state.cat ? 'on' : ''}" data-action="cat" data-cat="${esc(n)}">${esc(n)}</button>`).join('');
   const pick = (t) => state.cat === 'Все' || t.category === state.cat;
-  const open = cats.flatMap((c) => c.tasks).filter(pick), off = locked.filter(pick);
-  document.getElementById('count').textContent = open.length ? `${open.length} ${plural(open.length, 'доступно', 'доступно', 'доступно')}` : '';
-  const meta = (t) => `${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')} · ~${t.duration} мин${t.min_level ? ' · ' + LEVEL_SHORT[t.min_level] : ''}${t.city ? ' · ' + cityTag(t) : ''}`;
+  const near = state.cat === 'Все' ? (state.nearby || []) : [], nearIds = new Set(near.map((t) => t.id));
+  const open = cats.flatMap((c) => c.tasks).filter(pick).filter((t) => !nearIds.has(t.id)), off = locked.filter(pick);
+  document.getElementById('count').textContent = (open.length + near.length) ? `${open.length + near.length} доступно` : '';
+  const nearTxt = (t) => t.near_km == null ? '' : t.near_km === 0 ? 'твой город' : `${t.near_km} км от тебя`;
+  const meta = (t) => `${t.steps_count} ${plural(t.steps_count, 'этап', 'этапа', 'этапов')} · ~${t.duration} мин${t.min_level ? ' · ' + LEVEL_SHORT[t.min_level] : ''}${t.near_km != null ? ` · <span class="near">${PIN_ICON}${esc(t.city)}, ${nearTxt(t)}</span>` : t.city ? ' · ' + cityTag(t) : ''}`;
   const row = (t, isOff) => { const [g, bg, fg] = glyphFor(t.category);
     return `<${isOff ? 'div' : 'a'} class="trow${isOff ? ' off' : ''}"${isOff ? '' : ` href="#/task/${t.id}"`}>
       <div class="glyph" style="background:${bg};color:${fg}">${g}</div>
       <div class="col" style="flex:1;min-width:0;gap:2px"><span class="t-title">${esc(t.title)}</span>
         <span class="tiny muted">${isOff ? `<span style="display:inline-block;vertical-align:-2px;margin-right:3px">${LOCK_ICON}</span>${esc(t.reason_text)}` : esc(t.category) + ' · ' + meta(t)}</span></div>
       <span class="price">+${rub(t.price)}</span></${isOff ? 'div' : 'a'}>`; };
-  document.getElementById('list').innerHTML = (open.length || off.length)
+  document.getElementById('list').innerHTML = (near.length ? `<div class="col" style="gap:8px;margin-bottom:12px"><div class="row between" style="padding:0 4px"><b class="row" style="gap:6px">${PIN_ICON}Рядом с тобой</b><span class="tiny muted">${esc(state.nearCity || '')} и соседние</span></div>
+      <div class="card ttable">${near.map((t) => row(t, false)).join('')}</div></div>` : '') + ((open.length || off.length)
     ? `<div class="card ttable">${open.map((t) => row(t, false)).join('')}${off.map((t) => row(t, true)).join('')}</div>`
-    : `<div class="card empty">Сейчас заданий нет. Загляни позже: бот напомнит, когда появятся новые.</div>`;
+    : near.length ? '' : `<div class="card empty">Сейчас заданий нет. Загляни позже: бот напомнит, когда появятся новые.</div>`);
 }
+const PIN_ICON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>';
 
 // ---------------------------------------------------------------- первое знакомство (кнопка из приветствия бота)
 // Город спрашиваем один раз, сразу при входе: иначе человек может не заметить, что часть заданий только для жителей городов
@@ -482,7 +496,7 @@ async function viewWelcome() {
 // ---------------------------------------------------------------- задание
 async function viewTask(id) {
   render(skeleton(), 'tasks', true);
-  const { task: t, timeout_min } = await api('/api/tasks/' + id);
+  const { task: t, timeout_min, similar } = await api('/api/tasks/' + id);
   const o = t.owner;
   render(`
   <div class="hero"><div class="content">
@@ -505,6 +519,7 @@ async function viewTask(id) {
       <div class="row" style="gap:10px;align-items:flex-start;background:var(--gradsoft);border-radius:14px;padding:10px 12px">${ICON.lock || '🔒'}<span class="small" style="color:var(--ink2);line-height:1.45">Этапы и подробная инструкция откроются, когда начнёшь задание. Если передумаешь — можно отказаться.</span></div>
     </div>
     <span class="small muted" style="padding:0 4px">После старта есть ${timeout_min} мин. Проверка до ${state.me.review_days} дн.${state.me.refuse && state.me.refuse.free_left === 0 && !takeBlocked(state.me) ? ' Сегодня ты уже отказывался от задания: следующий отказ закроет взятие заданий на ' + state.me.refuse.block_hours + ' ч.' : ''}</span>
+    ${similar ? `<div class="warnbox"><b>Похожее задание было недавно</b><span>${esc(similar.text)}</span></div>` : ''}
     ${takeBlocked(state.me) ? `<button class="btn wide" disabled>Можно взять ${untilTxt(takeBlocked(state.me))}</button>` : `<button class="btn wide" data-action="start" data-id="${t.id}">Начать задание</button>`}
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn link" data-action="hide" data-id="${t.id}">Больше не показывать</button><a class="btn link" href="#/support/manager/${t.id}">Пожаловаться</a></div>
   </div>`, null, true);
@@ -537,7 +552,7 @@ async function viewWork() {
     </div>
     ${cur.revision ? `<div class="banner"><b>Этап ${cur.revision.step + 1} вернули на доработку</b><span class="small" style="color:var(--ink2);line-height:1.45">Комментарий менеджера: ${esc(cur.revision.note)}</span><span class="tiny muted">Переделай только этот этап, остальные сохранены. После него отчёт сразу уйдёт на проверку.</span></div>` : ''}
     <div class="card col" style="gap:10px"><span class="tag" style="align-self:flex-start">Этап ${idx + 1}</span><h2>${esc(st.title)}</h2>
-      ${st.instruction ? `<div class="pre" style="color:var(--ink2)">${linkify(st.instruction)}</div>` : ''}</div>
+      ${st.instruction ? `<div class="pre" style="color:var(--ink2)">${richText(st.instruction)}</div>` : ''}</div>
     ${needPhoto ? `<label class="drop" id="drop">${ICON.photo}<b id="dropTitle">Прикрепить скриншот</b><span class="small muted" id="dropSub">${st.proof === 'any' ? 'или напиши ответ ниже' : 'PNG или JPG из галереи'}</span>
       <input type="file" accept="image/*" id="file" hidden></label>` : ''}
     ${needText ? `<label class="f">${st.proof === 'text' ? 'Ответ' : 'Комментарий'}<textarea id="text" rows="4" placeholder="Напиши здесь"></textarea></label>` : ''}
@@ -817,13 +832,13 @@ async function viewStaff() {
   if (!me.is_staff) { location.hash = '#/'; return; }
   const tabs = [['overview', 'Обзор'], ['tasks', 'Задания'], ['reviews', 'Проверка']];
   if (me.is_admin) tabs.splice(1, 0, ['analytics', 'Аналитика']);
-  if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['settings', 'Настройки']);
+  if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Кулдаун'], ['settings', 'Настройки']);
   if (!tabs.some(([k]) => k === state.staffTab)) state.staffTab = 'overview';
   const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="tag">${me.is_admin ? 'админ' : 'менеджер'}</span></div>
     <div class="chips">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
-  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, payouts: staffPayouts, support: staffSupport, finance: staffFinance, settings: staffSettings }[state.staffTab];
+  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, payouts: staffPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, settings: staffSettings }[state.staffTab];
   const body = await fn();
-  render(head + `<div style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
+  render(head + `<div id="staffbody" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
   document.querySelectorAll('img[data-photo]').forEach(loadPhoto);
   const chips = document.querySelector('.chips .on'); if (chips) chips.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
@@ -881,6 +896,39 @@ async function staffFinance() {
       <span class="small muted">Пример: задание за 130 ₽ → ${rub(Math.max(130 * f.fee_percent / 100, f.fee_min))}; за 40 ₽ → ${rub(Math.max(40 * f.fee_percent / 100, f.fee_min))}.</span></div>` +
     (f.managers.length ? `<div class="card col" style="padding:6px 16px"><div class="list">${f.managers.map((m) => `<div class="row between"><div class="col" style="gap:2px"><b>${esc(m.name || 'Без имени')}</b><span class="tiny muted">${m.approved} принято · выплачено ${rub(m.paid)}${m.rating ? ' · ★ ' + m.rating.toFixed(1) : ''}</span></div><b>${rub(m.fee)}</b></div>`).join('')}</div></div>` : '');
 }
+// ---- кулдаун на похожие задания
+const cdPeriod = (h) => h % 24 === 0 ? (h === 24 ? 'день' : `${h / 24} ${plural(h / 24, 'день', 'дня', 'дней')}`) : `${h} ${plural(h, 'час', 'часа', 'часов')}`;
+async function staffCooldowns() { state.cd = await api('/api/staff/cooldowns'); return cdHtml(); }
+function cdRedraw() { const box = document.getElementById('staffbody'), y = window.scrollY; if (box) { box.innerHTML = cdHtml(); window.scrollTo(0, y); } else viewStaff(); }
+function cdHtml() {
+  const d = state.cd, e = state.cdEdit;
+  const editor = e ? (() => {
+    const cats = [...new Set([...d.categories, ...e.categories])];
+    return `<div class="card col" style="gap:14px" id="cdedit"><h2>${e.id ? 'Изменить правило' : 'Новое правило'}</h2>
+      <label class="f">Название<input type="text" id="cd_title" maxlength="64" value="${esc(e.title)}" placeholder="Например: опросы и анкеты"><span class="hint">Видно менеджеру в пометке на проверке</span></label>
+      <div class="f"><span>Похожие категории</span><span class="hint" style="margin-top:-2px">Выполнил задание из любой — следующее из этих категорий попадёт под кулдаун</span>
+        <div class="chips wrap" style="margin-top:6px">${cats.map((c) => `<button class="chip sm ${e.categories.includes(c) ? 'on' : ''}" data-action="cd-cat" data-v="${esc(c)}" aria-pressed="${e.categories.includes(c)}">${e.categories.includes(c) ? '✓ ' : ''}${esc(c)}</button>`).join('') || '<span class="small muted">Категорий пока нет — впиши свою</span>'}</div>
+        <div class="row" style="gap:8px;margin-top:8px"><input type="text" id="cd_newcat" maxlength="64" placeholder="Своя категория" aria-label="Своя категория"><button class="btn soft" style="height:44px;flex-shrink:0" data-action="cd-cat-add">Добавить</button></div></div>
+      <div class="f"><span>Не чаще раза в</span><div class="chips wrap">${[[24, '1 день'], [48, '2 дня'], [72, '3 дня'], [168, '7 дней']].map(([h, l]) => `<button class="chip sm ${+e.hours === h ? 'on' : ''}" data-action="cd-hours" data-h="${h}">${l}</button>`).join('')}</div>
+        <label class="f" style="margin-top:8px">Или своё, в часах<input type="text" inputmode="numeric" id="cd_hours" value="${esc(e.hours)}"></label></div>
+      <div class="f"><span>Если похожее было недавно</span><div class="seg">${[['warn', 'Предупредить'], ['block', 'Не давать взять']].map(([k, l]) => `<button class="${e.mode === k ? 'on' : ''}" data-action="cd-mode" data-m="${k}">${l}</button>`).join('')}</div>
+        <span class="hint">${e.mode === 'block' ? 'Задание будет недоступно до конца срока, с пояснением, когда можно снова' : 'Исполнитель увидит текст ниже перед стартом и сможет начать всё равно. Менеджер на проверке увидит пометку'}</span></div>
+      ${e.mode === 'warn' ? `<label class="f">Текст предупреждения<textarea id="cd_text" rows="4" maxlength="500" placeholder="${esc(d.default_text)}">${esc(e.text)}</textarea>
+        <span class="hint">Пусто — стандартный текст (виден серым). Подстановки: {категории}, {срок}, {когда}, {правило}</span></label>` : ''}
+      <div class="kpi"><button class="btn ghost" data-action="cd-cancel">Отмена</button><button class="btn" data-action="cd-save">Сохранить</button></div></div>`; })() : '';
+  const list = d.rules.map((r, i) => `<div class="card col" style="gap:10px;${r.active ? '' : 'opacity:.6'}">
+      <div class="row between" style="gap:8px"><b>${esc(r.title || r.categories.join(', '))}</b><span class="tag ${r.mode === 'block' ? '' : 'wait'}">${r.mode === 'block' ? 'не даём взять' : 'предупреждаем'}</span></div>
+      <div class="row wrap" style="gap:6px">${r.categories.map((c) => `<span class="tag">${esc(c)}</span>`).join('')}</div>
+      <span class="small muted">Не чаще раза в ${cdPeriod(r.hours)}${r.active ? '' : ' · выключено'}</span>
+      <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn soft" style="height:38px" data-action="cd-edit" data-i="${i}">Изменить</button>
+        <button class="btn ghost" style="height:38px" data-action="cd-toggle" data-i="${i}">${r.active ? 'Выключить' : 'Включить'}</button>
+        <button class="btn link" style="height:38px;color:var(--rose)" data-action="cd-del" data-i="${i}">Удалить</button></div></div>`).join('');
+  return `<div class="card col" style="gap:6px"><h2>Кулдаун на похожие задания</h2><span class="small" style="color:var(--ink2);line-height:1.45">Если исполнитель недавно сделал задание из группы похожих категорий, при взятии следующего ему покажем предупреждение или не дадим взять. В чате с ботом — так же.</span></div>
+    ${editor}${e ? '' : `<button class="btn wide" data-action="cd-new">+ Новое правило</button>`}
+    ${list || (e ? '' : '<div class="card empty">Правил пока нет</div>')}`;
+}
+function cdSync() { const e = state.cdEdit; if (!e) return; const v = (id) => (document.getElementById(id) || {}).value;
+  if (v('cd_title') != null) e.title = v('cd_title'); if (v('cd_hours') != null) e.hours = v('cd_hours'); if (v('cd_text') != null) e.text = v('cd_text'); }
 async function staffSettings() {
   const { settings } = await api('/api/staff/settings');
   return `<div class="card col" style="gap:12px">${settings.map((x) => `<label class="f">${esc(x.label)}${x.long ? `<textarea data-set="${x.key}" rows="4">${esc(x.value)}</textarea>` : `<input type="${x.numeric ? 'text' : 'text'}" ${x.numeric ? 'inputmode="decimal"' : ''} data-set="${x.key}" value="${esc(x.value)}">`}</label>`).join('')}
@@ -934,6 +982,7 @@ const REVISE_REASONS = ['Пришли другой скриншот', 'Сдел�
 const flagHtml = (lines, title) => lines && lines.length ? `<div class="flag"><b>⚠ ${esc(title)}</b>${lines.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : '';
 const dupHtml = (s) => s.dups && s.dups.length ? flagHtml(s.dups.map((d) => `${d.user}${d.username ? ' @' + d.username : ''} — «${d.task}», ${when(d.date)}`), 'Такой же скриншот уже присылали') : '';
 const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · ${esc(r.worker.level || '')} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
+  ${r.similar ? `<div class="warnbox"><b>⚠ Похожее задание недавно</b><span>${esc(r.similar)}</span></div>` : ''}
   ${r.worker.flag ? flagHtml(r.worker.flag.reasons, r.worker.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}`;
 const stepsHtml = (r, big) => r.steps.map((s) => `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><span class="small"><span class="mono" style="color:var(--accent)">${String(s.position + 1).padStart(2, '0')}</span> <b>${esc(s.title)}</b></span>
   ${s.has_photo ? `<img data-photo="${s.id}" alt="Скриншот этапа ${s.position + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:${big ? 220 : 140}px;background:rgba(196,74,110,.06);object-fit:${big ? 'contain' : 'cover'}">` : ''}
@@ -1414,7 +1463,7 @@ function drawPreview() {
     <div class="card col" style="gap:10px"><span class="small" style="font-weight:600">Что понадобится</span><div class="row wrap" style="gap:6px">${proofSummary(d.steps.map((s) => s.proof))}</div></div>
     <span class="small muted" style="padding:6px 2px 0">🔒 Видно только после того, как возьмут задание</span>
     <div class="card col" style="gap:12px"><div class="steps">${d.steps.map((s, i) => `<div class="step"><span class="n">${String(i + 1).padStart(2, '0')}</span>
-      <div class="col" style="gap:3px;min-width:0"><b class="small">${esc(s.title)}</b>${s.instruction.trim() ? `<span class="small muted pre">${linkify(s.instruction)}</span>` : ''}
+      <div class="col" style="gap:3px;min-width:0"><b class="small">${esc(s.title)}</b>${s.instruction.trim() ? `<span class="small muted pre">${richText(s.instruction)}</span>` : ''}
       <span class="tiny" style="color:var(--accent)">Подтверждение: ${PROOF[s.proof]}</span></div></div>`).join('')}</div></div>`;
   const w = [];
   d.steps.forEach((s, i) => { if (!s.instruction.trim()) w.push(`У этапа ${String(i + 1).padStart(2, '0')} нет инструкции. Исполнитель может не понять, что делать`); });
@@ -1441,7 +1490,8 @@ function drawSteps() {
     <div class="row between"><span class="mono small" style="color:var(--accent)">Этап ${String(i + 1).padStart(2, '0')}${s.length > 1 ? ` из ${String(s.length).padStart(2, '0')}` : ''}</span>
       <div class="row" style="gap:4px">${s.length > 1 ? `<button class="icon-btn" data-action="step-up" data-i="${i}" aria-label="Поднять этап ${i + 1}" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button><button class="icon-btn" data-action="step-down" data-i="${i}" aria-label="Опустить этап ${i + 1}" ${i === s.length - 1 ? 'disabled' : ''}>${ICON.down}</button><button class="icon-btn" data-action="step-del" data-i="${i}" aria-label="Удалить этап ${i + 1}">${ICON.x}</button>` : ''}</div></div>
     <label class="f">Название этапа<input type="text" data-step="${i}" data-k="title" value="${esc(st.title)}" maxlength="128" placeholder="Например: пройти опрос"><span class="err" data-err="step${i}"></span></label>
-    <label class="f">Что сделать<textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Открой ссылку https://… и ответь на все вопросы">${esc(st.instruction)}</textarea><span class="hint">Пиши по шагам. Ссылки станут кликабельными</span></label>
+    <label class="f">Что сделать<textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Открой ссылку https://… и ответь на все вопросы">${esc(st.instruction)}</textarea><span class="hint">Пиши по шагам. Ссылки станут кликабельными. Текст в [[двойных скобках]] исполнитель скопирует одним нажатием</span></label>
+    <button type="button" class="btn soft" style="height:36px;padding:0 12px;align-self:flex-start;gap:6px" data-action="copy-mark" data-i="${i}">${COPY_ICON} Текст для копирования</button>
     <div class="f"><span>Что пришлёт исполнитель</span><div class="proofs">${PROOF_OPTS.map(([k, l, h]) => `<button class="${st.proof === k ? 'on' : ''}" data-action="proof" data-i="${i}" data-p="${k}" aria-pressed="${st.proof === k}"><b>${l}</b><span>${h}</span></button>`).join('')}</div></div></div>`).join('');
 }
 function syncSteps() { document.querySelectorAll('[data-step]').forEach((el) => { state.edit.steps[+el.dataset.step][el.dataset.k] = el.value; }); }
@@ -1469,7 +1519,28 @@ document.addEventListener('click', async (e) => {
   e.preventDefault();
   try {
     if (act === 'cat') { state.cat = el.dataset.cat; haptic(); drawTaskList(); }
-    else if (act === 'start') { el.disabled = true; try { await api(`/api/tasks/${el.dataset.id}/start`, { method: 'POST' }); haptic('ok'); location.hash = '#/work'; } catch (err) { el.disabled = false; if (err.message === 'busy') location.hash = '#/work'; } }
+    else if (act === 'start') {
+      el.disabled = true; const go = (ack) => api(`/api/tasks/${el.dataset.id}/start`, { body: ack ? { ack_similar: true } : {} });
+      try {
+        try { await go(false); } catch (err) {
+          if (err.message !== 'similar_warn') throw err;
+          if (!(await confirmTg(err.data.text + '\n\nВсё равно начать?'))) { el.disabled = false; return; }
+          await go(true);
+        }
+        haptic('ok'); location.hash = '#/work';
+      } catch (err) { el.disabled = false; if (err.message === 'busy') location.hash = '#/work'; } }
+    else if (act === 'copy') {
+      const v = el.dataset.v; let ok = false;
+      try { await navigator.clipboard.writeText(v); ok = true; } catch (e2) {
+        const ta = document.createElement('textarea'); ta.value = v; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0;top:0';
+        document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e3) {} ta.remove(); }
+      haptic(ok ? 'ok' : 'err'); toast(ok ? 'Скопировано' : 'Не получилось — зажми текст пальцем и скопируй');
+      if (ok) { el.classList.add('done'); setTimeout(() => el.classList.remove('done'), 1400); } }
+    else if (act === 'copy-mark') {
+      const ta = document.querySelector(`textarea[data-step="${el.dataset.i}"][data-k="instruction"]`); if (!ta) return;
+      const a = ta.selectionStart ?? ta.value.length, b = ta.selectionEnd ?? a, sel = ta.value.slice(a, b) || 'текст';
+      ta.value = ta.value.slice(0, a) + '[[' + sel + ']]' + ta.value.slice(b); ta.focus(); ta.setSelectionRange(a + 2, a + 2 + sel.length);
+      ta.dispatchEvent(new Event('input', { bubbles: true })); haptic(); }
     else if (act === 'hide') { await api(`/api/tasks/${el.dataset.id}/hide`, { method: 'POST' }); toast('Задание скрыто'); location.hash = '#/'; }
     else if (act === 'send-step') await sendStep(el);
     else if (act === 'giveup') {
@@ -1576,6 +1647,20 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tkind') { state.ticketKind = el.dataset.k; viewStaff(); }
     else if (act === 'treply') { const ta = document.getElementById('ta' + el.dataset.id); if (!ta.value.trim()) return; await api('/api/staff/support/' + el.dataset.id, { body: { text: ta.value.trim() } }); toast('Ответ отправлен'); viewStaff(); }
     else if (act === 'tclose') { await api('/api/staff/support/' + el.dataset.id, { body: { close: true } }); toast('Закрыто'); viewStaff(); }
+    else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }
+    else if (act === 'cd-edit') { state.cdEdit = JSON.parse(JSON.stringify(state.cd.rules[+el.dataset.i])); cdRedraw(); document.getElementById('cdedit').scrollIntoView({ block: 'start' }); }
+    else if (act === 'cd-cancel') { state.cdEdit = null; cdRedraw(); }
+    else if (act === 'cd-cat') { cdSync(); const c = el.dataset.v, a = state.cdEdit.categories; state.cdEdit.categories = a.includes(c) ? a.filter((x) => x !== c) : [...a, c]; haptic(); cdRedraw(); }
+    else if (act === 'cd-cat-add') { cdSync(); const c = (document.getElementById('cd_newcat').value || '').trim(); if (!c) return; if (!state.cdEdit.categories.includes(c)) state.cdEdit.categories.push(c); cdRedraw(); }
+    else if (act === 'cd-hours') { cdSync(); state.cdEdit.hours = +el.dataset.h; haptic(); cdRedraw(); }
+    else if (act === 'cd-mode') { cdSync(); state.cdEdit.mode = el.dataset.m; haptic(); cdRedraw(); }
+    else if (act === 'cd-save') {
+      cdSync(); const e = state.cdEdit;
+      if (!e.categories.length) { toast('Выбери хотя бы одну категорию'); return; }
+      const h = parseInt(e.hours, 10); if (!(h >= 1)) { toast('Укажи срок в часах, например 48'); return; }
+      el.disabled = true; try { await api('/api/staff/cooldowns', { body: { ...e, hours: h } }); haptic('ok'); toast('Правило сохранено'); state.cdEdit = null; await viewStaff(); } catch (err) { el.disabled = false; } }
+    else if (act === 'cd-toggle') { const r = state.cd.rules[+el.dataset.i]; await api('/api/staff/cooldowns', { body: { ...r, active: !r.active } }); toast(r.active ? 'Правило выключено' : 'Правило включено'); await viewStaff(); }
+    else if (act === 'cd-del') { const r = state.cd.rules[+el.dataset.i]; if (await confirmTg(`Удалить правило «${r.title || r.categories.join(', ')}»?`)) { await api(`/api/staff/cooldowns/${r.id}/delete`, { body: {} }); toast('Правило удалено'); await viewStaff(); } }
     else if (act === 'save-settings') { const data = {}; document.querySelectorAll('[data-set]').forEach((i) => { data[i.dataset.set] = i.value; }); await api('/api/staff/settings', { body: data }); haptic('ok'); toast('Настройки сохранены'); }
   } catch (err) { /* ошибка уже показана тостом */ }
 });

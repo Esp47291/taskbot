@@ -18,6 +18,7 @@ import re
 
 from . import geo
 from .db import (
+    CooldownRule,
     TaskTemplate,
     TicketMessage,
     Message,
@@ -364,7 +365,120 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
         if wait.total_seconds() > 0:
             hours = max(1, int(wait.total_seconds() // 3600) + (1 if wait.total_seconds() % 3600 else 0))
             return "cooldown", f"Снова можно через {hours} ч"
+    hit = await cooldown_hit(session, user_id, task)
+    if hit and hit["mode"] == "block":
+        return "similar", f"Похожее было {ago_text(hit['last'])}, снова можно {to_local(hit['until']).strftime('%d.%m в %H:%M')}"
     return None, ""
+
+
+def near_km(user_city: str | None, task: Task) -> int | None:
+    """Насколько задание для города близко к человеку: 0 — его город, N — км до города задания.
+    None — задание без города или город человека не указан/не подходит."""
+    if not task.city or not user_city or not geo.same_or_near(user_city, task.city, task.city_radius or 0):
+        return None
+    u, t = (geo.canonical(x) or x.strip().lower() for x in (user_city, task.city))
+    if u.lower().replace("ё", "е") == t.lower().replace("ё", "е"):
+        return 0
+    d = geo.distance_km(user_city, task.city)
+    return int(round(d)) if d is not None else 0
+
+
+async def nearby_tasks_for_user(session: AsyncSession, user_id: int) -> list[Task]:
+    """Доступные задания для города человека и соседних — ближние первыми."""
+    user = await session.get(User, user_id)
+    if not user or not user.city:
+        return []
+    res = await session.execute(select(Task).where(Task.status == "active", Task.city.is_not(None)))
+    out = []
+    for t in res.scalars():
+        km = near_km(user.city, t)
+        if km is not None and await task_available(session, t, user_id):
+            out.append((km, -t.price, t.id, t))
+    return [x[-1] for x in sorted(out)]
+
+
+# ---------------------------------------------------------------- кулдаун на похожие задания
+
+COOLDOWN_TEXT = ("Задания из категорий {категории} можно выполнять не чаще раза в {срок}. "
+                 "Ты делал похожее {когда}, поэтому отчёт могут отклонить.")
+COOLDOWN_SUB = ("submitted", "approved", "rejected")  # участие уже было, даже если отчёт отклонили
+
+
+def plural(n: int, one: str, few: str, many: str) -> str:
+    n = abs(n) % 100
+    if 11 <= n <= 19:
+        return many
+    return one if n % 10 == 1 else few if 2 <= n % 10 <= 4 else many
+
+
+def period_text(hours: int) -> str:
+    if hours % 24 == 0:
+        d = hours // 24
+        return "день" if d == 1 else f"{d} {plural(d, 'день', 'дня', 'дней')}"
+    return f"{hours} {plural(hours, 'час', 'часа', 'часов')}"
+
+
+def ago_text(dt: datetime, now: datetime | None = None) -> str:
+    """«сегодня», «вчера», «3 дня назад» — по местному времени."""
+    days = (to_local(now or utcnow()).date() - to_local(dt).date()).days
+    if days <= 0:
+        return "сегодня"
+    if days == 1:
+        return "вчера"
+    return f"{days} {plural(days, 'день', 'дня', 'дней')} назад"
+
+
+def rule_categories(rule: CooldownRule) -> list[str]:
+    try:
+        return [str(c) for c in json.loads(rule.categories or "[]") if str(c).strip()]
+    except ValueError:
+        return []
+
+
+async def cooldown_rules(session: AsyncSession, active_only: bool = True) -> list[CooldownRule]:
+    key = "cd_rules" if active_only else "cd_rules_all"
+    if key not in session.info:  # в рамках одного запроса правила читаем один раз
+        q = select(CooldownRule).order_by(CooldownRule.id)
+        if active_only:
+            q = q.where(CooldownRule.active.is_(True))
+        session.info[key] = list((await session.execute(q)).scalars())
+    return session.info[key]
+
+
+def cooldown_text(rule: CooldownRule, last: datetime, now: datetime | None = None) -> str:
+    cats = rule_categories(rule)
+    text = (rule.text or "").strip() or COOLDOWN_TEXT
+    for k, v in {"{категории}": ", ".join(f"«{c}»" for c in cats), "{срок}": period_text(rule.hours),
+                 "{когда}": ago_text(last, now), "{правило}": rule.title or ""}.items():
+        text = text.replace(k, v)
+    return text
+
+
+async def cooldown_hit(session: AsyncSession, user_id: int, task: Task, at: datetime | None = None,
+                       exclude_sub: int | None = None) -> dict | None:
+    """Делал ли человек похожее задание слишком недавно. at — момент проверки (для отчёта — его начало).
+    Если сработало несколько правил, важнее то, что запрещает, затем то, что дольше держит."""
+    rules = [r for r in await cooldown_rules(session) if r.hours > 0 and task.category in rule_categories(r)]
+    if not rules:
+        return None
+    now = at or utcnow()
+    when = func.coalesce(Submission.submitted_at, Submission.started_at)
+    best = None
+    for r in rules:
+        q = (select(func.max(when)).join(Task, Task.id == Submission.task_id)
+             .where(Submission.user_id == user_id, Submission.status.in_(COOLDOWN_SUB),
+                    Task.category.in_(rule_categories(r)), when >= now - timedelta(hours=r.hours), when <= now))
+        if exclude_sub:
+            q = q.where(Submission.id != exclude_sub)
+        last = (await session.execute(q)).scalar()
+        if last is None:
+            continue
+        hit = {"rule": r, "mode": r.mode, "last": last, "until": last + timedelta(hours=r.hours)}
+        if best is None or (hit["mode"] == "block", hit["until"]) > (best["mode"] == "block", best["until"]):
+            best = hit
+    if best:
+        best["text"] = cooldown_text(best["rule"], best["last"], now)
+    return best
 
 
 async def task_available(session: AsyncSession, task: Task, user_id: int) -> bool:
@@ -419,7 +533,9 @@ async def tasks_for_user(session: AsyncSession, user_id: int, category: str) -> 
     res = await session.execute(
         select(Task).where(Task.status == "active", Task.category == category).order_by(Task.price.desc(), Task.id)
     )
-    return [t for t in res.scalars() if await task_available(session, t, user_id)]
+    user = await session.get(User, user_id)
+    tasks = [t for t in res.scalars() if await task_available(session, t, user_id)]
+    return sorted(tasks, key=lambda t: near_km(user.city if user else None, t) is None)
 
 
 async def category_by_key(session: AsyncSession, key: str) -> str | None:
