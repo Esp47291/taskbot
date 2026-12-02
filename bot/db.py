@@ -16,6 +16,7 @@ from sqlalchemy import (
     Text,
 )
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlalchemy import event, inspect
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -53,6 +54,9 @@ class User(Base):
     city_asked: Mapped[bool] = mapped_column(Boolean, default=False)
     # после лишнего отказа от задания брать новые нельзя до этого времени (UTC)
     take_block_until: Mapped[datetime | None] = mapped_column(DateTime)
+    # оповещения о новых заданиях: включены ли и когда отправили последнее (курсор: всё, что опубликовано позже, — новое)
+    notify_new: Mapped[bool] = mapped_column(Boolean, default=True)
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Task(Base):
@@ -74,6 +78,8 @@ class Task(Base):
     min_level: Mapped[int] = mapped_column(Integer, default=0)  # 0 — все, 1 — от «Профи», 2 — только «Мастер»
     # за сколько дней проверить отчёт (1–10); пусто — общая настройка review_days
     review_days: Mapped[int | None] = mapped_column(Integer)
+    # когда задание стало «опубликовано» (ставится само при переходе в active) — для оповещений о новых
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
     city: Mapped[str | None] = mapped_column(String(64))  # None — любой город
     city_radius: Mapped[int] = mapped_column(Integer, default=200)  # км вокруг города; 0 — только сам город
@@ -122,11 +128,24 @@ class CooldownRule(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     title: Mapped[str] = mapped_column(String(64), default="")
     categories: Mapped[str] = mapped_column(Text, default="[]")  # JSON-список названий категорий
+    titles: Mapped[str] = mapped_column(Text, default="[]")  # JSON-список названий заданий (точечно, без всей категории)
     hours: Mapped[int] = mapped_column(Integer, default=48)
     mode: Mapped[str] = mapped_column(String(8), default="warn")
     text: Mapped[str] = mapped_column(Text, default="")
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+@event.listens_for(Task, "before_insert")
+@event.listens_for(Task, "before_update")
+def _mark_published(mapper, connection, task: Task) -> None:
+    """Задание стало «опубликовано» (создано сразу таким или вышло из черновика/архива) — запоминаем когда."""
+    if task.status != "active":
+        return
+    hist = inspect(task).attrs.status.history
+    prev = hist.deleted[0] if hist.deleted else None
+    if task.published_at is None or (hist.has_changes() and prev is not None and prev != "active"):
+        task.published_at = utcnow()
 
 
 class HiddenTask(Base):
@@ -336,6 +355,14 @@ MIGRATIONS_PG = [
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city VARCHAR(64)",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS min_level INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS review_days INTEGER",
+    # уже существующие задания и пользователи считаются «оповещёнными» — иначе первая рассылка пришлёт всё старое
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS published_at TIMESTAMP DEFAULT NOW()",
+    "ALTER TABLE tasks ALTER COLUMN published_at DROP DEFAULT",
+    "CREATE INDEX IF NOT EXISTS ix_tasks_published_at ON tasks (published_at)",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_new BOOLEAN NOT NULL DEFAULT TRUE",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS notified_at TIMESTAMP DEFAULT NOW()",
+    "ALTER TABLE users ALTER COLUMN notified_at DROP DEFAULT",
+    "ALTER TABLE cooldown_rules ADD COLUMN IF NOT EXISTS titles TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city_radius INTEGER NOT NULL DEFAULT 200",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_asset VARCHAR(8)",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_amount NUMERIC(18, 6)",

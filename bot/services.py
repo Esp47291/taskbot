@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, delete, func, select
+from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -93,6 +93,10 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "stars_enabled": "1",  # вывод звёздами: админ отправляет их вручную по @username
     "stars_rub_rate": "1.65",  # сколько рублей баланса стоит 1 звезда
     "crypto_enabled": "1",  # вывод через CryptoBot (работает, только если задан CRYPTO_PAY_TOKEN)
+    "new_tasks_notify": "1",  # присылать исполнителям оповещения о новых заданиях
+    "new_tasks_gap_hours": "3",  # не чаще раза в N часов одному человеку (новое за это время — одним сообщением)
+    "new_tasks_from": "9",  # слать только с этого часа (по местному времени)...
+    "new_tasks_to": "22",  # ...и до этого часа
     "refuse_free": "1",  # отказов от задания за сутки без последствий
     "refuse_block_hours": "24",  # на сколько часов закрыть взятие заданий после лишнего отказа; 0 = выкл.
 }
@@ -122,13 +126,18 @@ SETTING_LABELS: dict[str, str] = {
     "stars_enabled": "Вывод звёздами (1/0)",
     "stars_rub_rate": "Курс: рублей за 1 звезду",
     "crypto_enabled": "Вывод через CryptoBot (1/0)",
+    "new_tasks_notify": "Оповещать о новых заданиях (1/0)",
+    "new_tasks_gap_hours": "Оповещения о новых: не чаще раза в N часов",
+    "new_tasks_from": "Оповещения о новых: с какого часа",
+    "new_tasks_to": "Оповещения о новых: до какого часа",
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
 NUMERIC_SETTINGS = {"min_withdraw", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
-                    "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours"}
+                    "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",
+                    "new_tasks_notify", "new_tasks_gap_hours", "new_tasks_from", "new_tasks_to"}
 
 
 async def get_setting(session: AsyncSession, key: str) -> str:
@@ -420,6 +429,51 @@ async def nearby_tasks_for_user(session: AsyncSession, user_id: int) -> list[Tas
     return one_per_title([x[-1] for x in sorted(out)], user.city)
 
 
+# ---------------------------------------------------------------- оповещения о новых заданиях
+
+NEW_TASKS_LOOKBACK_DAYS = 7  # старше — уже не «новое»
+
+
+async def new_tasks_window_open(session: AsyncSession) -> bool:
+    """Сейчас можно слать оповещения: включены и местное время в разрешённых часах."""
+    if await get_num(session, "new_tasks_notify") <= 0:
+        return False
+    start, end = int(await get_num(session, "new_tasks_from")), int(await get_num(session, "new_tasks_to"))
+    hour = to_local(utcnow()).hour
+    return start <= hour < end if start < end else (hour >= start or hour < end)  # «22–8» — через полночь
+
+
+async def new_tasks_for_users(session: AsyncSession) -> list[tuple[User, list[Task]]]:
+    """Кому и о каких новых заданиях сообщить. Новое для человека — опубликованное после его прошлого
+    оповещения (или регистрации), доступное ему сейчас; одинаковые по названию — одной строкой, ближние первыми."""
+    now = utcnow()
+    gap = timedelta(hours=float(await get_num(session, "new_tasks_gap_hours") or 0))
+    tasks = list((await session.execute(
+        select(Task).where(Task.status == "active", Task.published_at.is_not(None),
+                           Task.published_at >= now - timedelta(days=NEW_TASKS_LOOKBACK_DAYS))
+        .order_by(Task.price.desc(), Task.id)
+    )).scalars())
+    if not tasks:
+        return []
+    users = (await session.execute(
+        select(User).where(User.role == "user", User.is_banned.is_(False), User.bot_blocked.is_(False),
+                           User.notify_new.is_(True),
+                           func.coalesce(User.notified_at, User.created_at) < now - max(gap, timedelta(minutes=1)))
+    )).scalars().all()
+    out = []
+    for u in users:
+        cursor = u.notified_at or u.created_at
+        cand = [t for t in tasks if t.published_at > cursor and t.created_by != u.id]
+        if not cand:
+            continue
+        level = (await user_level(session, u.id))["index"]
+        ok = [t for t in cand if (await task_status(session, t, u.id, level))[0] is None]
+        ok = one_per_title(ok, u.city)
+        if ok:
+            out.append((u, sorted(ok, key=lambda t: near_km(u.city, t) is None)))
+    return out
+
+
 # ---------------------------------------------------------------- кулдаун на похожие задания
 
 COOLDOWN_TEXT = ("Задания из категорий {категории} можно выполнять не чаще раза в {срок}. "
@@ -458,6 +512,32 @@ def rule_categories(rule: CooldownRule) -> list[str]:
         return []
 
 
+def rule_titles(rule: CooldownRule) -> list[str]:
+    try:
+        return [str(c) for c in json.loads(rule.titles or "[]") if str(c).strip()]
+    except ValueError:
+        return []
+
+
+def rule_names(rule: CooldownRule) -> list[str]:
+    """Что входит в правило: целые сферы и отдельные задания — для текста и пометок."""
+    return rule_categories(rule) + rule_titles(rule)
+
+
+def rule_matches(rule: CooldownRule, task: Task) -> bool:
+    return task.category in rule_categories(rule) or title_key(task.title) in {title_key(x) for x in rule_titles(rule)}
+
+
+async def _rule_task_ids(session: AsyncSession, rule: CooldownRule) -> list[int]:
+    """id всех заданий (любого статуса) с названиями из правила — по ним ищем прошлые отчёты."""
+    keys = {title_key(x) for x in rule_titles(rule)}
+    if not keys:
+        return []
+    if "task_titles" not in session.info:
+        session.info["task_titles"] = [(i, title_key(t)) for i, t in (await session.execute(select(Task.id, Task.title))).all()]
+    return [i for i, k in session.info["task_titles"] if k in keys]
+
+
 async def cooldown_rules(session: AsyncSession, active_only: bool = True) -> list[CooldownRule]:
     key = "cd_rules" if active_only else "cd_rules_all"
     if key not in session.info:  # в рамках одного запроса правила читаем один раз
@@ -469,7 +549,7 @@ async def cooldown_rules(session: AsyncSession, active_only: bool = True) -> lis
 
 
 def cooldown_text(rule: CooldownRule, last: datetime, now: datetime | None = None) -> str:
-    cats = rule_categories(rule)
+    cats = rule_names(rule)
     text = (rule.text or "").strip() or COOLDOWN_TEXT
     for k, v in {"{категории}": ", ".join(f"«{c}»" for c in cats), "{срок}": period_text(rule.hours),
                  "{когда}": ago_text(last, now), "{правило}": rule.title or ""}.items():
@@ -481,7 +561,7 @@ async def cooldown_hit(session: AsyncSession, user_id: int, task: Task, at: date
                        exclude_sub: int | None = None) -> dict | None:
     """Делал ли человек похожее задание слишком недавно. at — момент проверки (для отчёта — его начало).
     Если сработало несколько правил, важнее то, что запрещает, затем то, что дольше держит."""
-    rules = [r for r in await cooldown_rules(session) if r.hours > 0 and task.category in rule_categories(r)]
+    rules = [r for r in await cooldown_rules(session) if r.hours > 0 and rule_matches(r, task)]
     if not rules:
         return None
     now = at or utcnow()
@@ -490,7 +570,8 @@ async def cooldown_hit(session: AsyncSession, user_id: int, task: Task, at: date
     for r in rules:
         q = (select(func.max(when)).join(Task, Task.id == Submission.task_id)
              .where(Submission.user_id == user_id, Submission.status.in_(COOLDOWN_SUB),
-                    Task.category.in_(rule_categories(r)), when >= now - timedelta(hours=r.hours), when <= now))
+                    or_(Task.category.in_(rule_categories(r)), Task.id.in_(await _rule_task_ids(session, r))),
+                    when >= now - timedelta(hours=r.hours), when <= now))
         if exclude_sub:
             q = q.where(Submission.id != exclude_sub)
         last = (await session.execute(q)).scalar()

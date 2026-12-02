@@ -84,6 +84,23 @@ def rating_kb(sub_id: int) -> InlineKeyboardMarkup:
     return kb.ikb([kb.ib("★" * n, f"rate:{sub_id}:{n}") for n in range(1, 6)])
 
 
+def new_tasks_text(tasks: list[Task], city: str | None) -> str:
+    def rub(x) -> str:
+        x = Decimal(x)
+        return f"{int(x):,} ₽".replace(",", " ") if x == int(x) else f"{x:.2f} ₽".replace(".", ",")
+    head = T.NEW_TASKS_ONE if len(tasks) == 1 else T.NEW_TASKS_MANY.format(n=len(tasks))
+    lines = [T.NEW_TASKS_LINE.format(title=h(t.title), price=rub(t.price), category=h(t.category),
+                                     city=f" · 📍 {h(t.city)}" if t.city else "") for t in tasks[:6]]
+    if len(tasks) > 6:
+        lines.append(T.NEW_TASKS_MORE.format(n=len(tasks) - 6))
+    return f"{head}\n\n" + "\n".join(lines) + f"\n\n{T.NEW_TASKS_TAIL}"
+
+
+def new_tasks_kb() -> InlineKeyboardMarkup:
+    return _kb([webapp_button("📋 Открыть задания")], [kb.ib("Выбрать в чате", "tasks")],
+               [kb.ib("🔕 Не присылать новые", "nn:off")])
+
+
 async def approved_text(session, sub: Submission, task: Task, auto: bool = False) -> str:
     """Поздравление исполнителю: что за задание, сколько начислено, баланс, сколько до вывода и уровень."""
     user = await session.get(User, sub.user_id)

@@ -128,3 +128,24 @@ async def ticket_text(message: Message, bot: Bot, session, user, is_staff: bool,
         admins_only=True,
     )
     await show_menu(message, is_staff, T.TICKET_SENT.format(id=ticket.id))
+
+
+# ---------------------------------------------------------------- оповещения о новых заданиях
+
+
+@router.callback_query(F.data == "nn:off")
+async def cb_new_tasks_off(call: CallbackQuery, session, user):
+    user.notify_new = False
+    await call.answer()
+    await call.message.edit_reply_markup(reply_markup=notify._kb([notify.webapp_button("📋 Открыть задания")],
+                                                                 [kb.ib("Выбрать в чате", "tasks")]))
+    await call.message.answer(T.NEW_TASKS_OFF)
+
+
+@router.message(Command("notify"))
+async def cmd_notify(message: Message, session, user):
+    """/notify — включить или выключить оповещения о новых заданиях."""
+    user.notify_new = not user.notify_new
+    if user.notify_new:
+        user.notified_at = S.utcnow()  # не присылать то, что вышло, пока оповещения были выключены
+    await message.answer(T.NEW_TASKS_ON if user.notify_new else T.NEW_TASKS_OFF)

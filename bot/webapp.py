@@ -235,6 +235,7 @@ async def me(request: web.Request) -> web.Response:
         "gender": user.gender,
         "city": user.city,
         "city_asked": user.city_asked,
+        "notify_new": user.notify_new,
         "refuse": refuse,
         "parser": bool(settings.PARSER_PORTAL_URL and settings.PARSER_PORTAL_SECRET),
         "level": {**await S.user_level(session, user.id), "price_gate": float(await S.get_num(session, "level_price"))},
@@ -266,6 +267,11 @@ async def set_profile(request: web.Request) -> web.Response:
         user.city_asked = True
     if data.get("city_skip"):
         user.city_asked = True
+    if "notify_new" in data:
+        on = bool(data["notify_new"])
+        if on and not user.notify_new:
+            user.notified_at = S.utcnow()  # не присылать то, что вышло, пока оповещения были выключены
+        user.notify_new = on
     return web.json_response({"ok": True, "gender": user.gender, "city": user.city})
 
 
@@ -828,7 +834,7 @@ async def review_json(session, sub: Submission) -> dict:
         hit = await S.cooldown_hit(session, worker.id, task, at=sub.started_at, exclude_sub=sub.id)
         if hit:
             similar = (f"Похожее задание {S.ago_text(hit['last'], sub.started_at)} до этого. "
-                       f"Правило «{hit['rule'].title or ', '.join(S.rule_categories(hit['rule']))}»: "
+                       f"Правило «{hit['rule'].title or ', '.join(S.rule_names(hit['rule']))}»: "
                        f"не чаще раза в {S.period_text(hit['rule'].hours)}")
     return {
         "id": sub.id, "status": sub.status, "reward": money(sub.reward),
@@ -1019,7 +1025,8 @@ def require_admin(request):
 
 
 def cooldown_json(r: CooldownRule) -> dict:
-    return {"id": r.id, "title": r.title, "categories": S.rule_categories(r), "hours": r.hours, "mode": r.mode,
+    return {"id": r.id, "title": r.title, "categories": S.rule_categories(r), "titles": S.rule_titles(r),
+            "hours": r.hours, "mode": r.mode,
             "text": r.text, "active": r.active}
 
 
@@ -1027,13 +1034,22 @@ async def staff_cooldowns(request: web.Request) -> web.Response:
     """Правила кулдауна и все известные категории (из заданий и шаблонов), чтобы выбирать, а не вписывать."""
     require_admin(request)
     session = request["session"]
-    cats = set((await session.execute(select(Task.category).distinct())).scalars())
+    # сфера → названия заданий в ней (одинаковые названия — одной строкой), чтобы выбрать точечно
+    catalog: dict[str, dict[str, str]] = {}
+    for cat, title in (await session.execute(select(Task.category, Task.title))).all():
+        if cat:
+            catalog.setdefault(cat, {}).setdefault(S.title_key(title), " ".join(title.split()))
     for t in await S.list_templates(session, request["user"], settings.admin_ids):
-        if (t.get("data") or {}).get("category"):
-            cats.add(t["data"]["category"])
+        d = t.get("data") or {}
+        if d.get("category"):
+            bucket = catalog.setdefault(d["category"], {})
+            if d.get("title"):
+                bucket.setdefault(S.title_key(d["title"]), " ".join(str(d["title"]).split()))
     rules = await S.cooldown_rules(session, active_only=False)
-    return web.json_response({"rules": [cooldown_json(r) for r in rules], "categories": sorted(c for c in cats if c),
-                              "default_text": S.COOLDOWN_TEXT})
+    return web.json_response({
+        "rules": [cooldown_json(r) for r in rules], "categories": sorted(catalog),
+        "catalog": {c: sorted(v.values(), key=str.lower) for c, v in sorted(catalog.items())},
+        "default_text": S.COOLDOWN_TEXT})
 
 
 async def staff_cooldown_save(request: web.Request) -> web.Response:
@@ -1044,7 +1060,12 @@ async def staff_cooldown_save(request: web.Request) -> web.Response:
         c = " ".join(str(c).split())[:64]
         if c and c not in cats:
             cats.append(c)
-    if not cats:
+    titles = []
+    for t in data.get("titles") or []:
+        t = " ".join(str(t).split())[:128]
+        if t and S.title_key(t) not in {S.title_key(x) for x in titles}:
+            titles.append(t)
+    if not cats and not titles:
         raise ApiError("no_categories")
     try:
         hours = int(data.get("hours") or 0)
@@ -1058,6 +1079,7 @@ async def staff_cooldown_save(request: web.Request) -> web.Response:
         raise ApiError("not_found", 404)
     rule.title = str(data.get("title") or "").strip()[:64]
     rule.categories = json.dumps(cats, ensure_ascii=False)
+    rule.titles = json.dumps(titles, ensure_ascii=False)
     rule.hours = hours
     rule.mode = "block" if data.get("mode") == "block" else "warn"
     rule.text = str(data.get("text") or "").strip()[:500]

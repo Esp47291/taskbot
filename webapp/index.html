@@ -137,6 +137,12 @@ details.ri>summary::-webkit-details-marker{display:none}
 details.ri>summary .chev{display:inline-flex;transition:transform .2s ease-out}details.ri[open]>summary .chev{transform:rotate(180deg)}
 details.ri .ri-body{display:flex;flex-direction:column;gap:8px;padding:8px 0 4px;font-size:13.5px;line-height:1.45;color:var(--ink2)}
 @media (prefers-reduced-motion:reduce){details.ri>summary .chev{transition:none}}
+.cdc{border:1px solid var(--line);border-radius:16px;padding:8px 10px;background:#fff}.cdc.on{border-color:rgba(196,74,110,.35);background:rgba(196,74,110,.04)}
+.cdc-main{display:flex;align-items:center;gap:10px;min-width:0;flex:1;background:none;border:0;padding:4px 0;cursor:pointer;color:var(--ink);font:inherit}
+.cdc .box{width:22px;height:22px;flex-shrink:0;border-radius:7px;border:1.5px solid rgba(60,30,40,.25);display:inline-flex;align-items:center;justify-content:center;color:#fff;font-weight:800;background:#fff}
+.cdc .box.on{background:var(--accent);border-color:var(--accent)}.cdc .box.part{border-color:var(--accent);color:var(--accent)}
+.cdt{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;background:none;border:0;padding:4px 0;cursor:pointer;text-align:left;font:inherit;font-size:14px;color:var(--ink);line-height:1.3}
+.cdt .box{width:20px;height:20px;border-radius:6px}.cdt:disabled{cursor:default;opacity:.7}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:rgba(43,26,31,.94);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
 .toast.show{transform:none;opacity:1}
 .skel{background:linear-gradient(90deg,rgba(255,255,255,.45) 25%,rgba(255,255,255,.85) 50%,rgba(255,255,255,.45) 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:22px}
@@ -739,6 +745,8 @@ function profileCard(me) {
     <div class="seg three">${[['female', 'Девушка'], ['male', 'Мужчина'], ['', 'Не указан']].map(([k, l]) => `<button class="${(me.gender || '') === k ? 'on' : ''}" data-action="gender" data-g="${k}">${l}</button>`).join('')}</div>
     <span class="small muted" style="margin-top:4px">Город, по желанию. Нужен для заданий в твоём городе, адрес не спрашиваем</span>
     ${cityForm(me)}</div>
+    ${me.role === 'user' ? `<div class="card col" style="gap:8px"><h2>Новые задания в чате</h2><span class="small muted" style="line-height:1.4">Бот пришлёт сообщение, когда появятся задания, которые тебе подходят. Не чаще раза в несколько часов и не ночью</span>
+      <div class="seg">${[[true, 'Присылать'], [false, 'Не присылать']].map(([v, l]) => `<button class="${me.notify_new === v ? 'on' : ''}" data-action="notify-new" data-v="${v ? 1 : 0}">${l}</button>`).join('')}</div></div>` : ''}
     ${liteCard()}
     <a class="card row between" href="#/support" style="text-decoration:none"><div class="col" style="gap:2px"><b>Поддержка</b><span class="small muted">Баг, вопрос или жалоба на менеджера</span></div>${me.open_tickets ? `<span class="badge" style="position:static">${me.open_tickets}</span>` : '<span class="muted">›</span>'}</a>`;
 }
@@ -918,9 +926,10 @@ function cdHtml() {
     const cats = [...new Set([...d.categories, ...e.categories])];
     return `<div class="card col" style="gap:14px" id="cdedit"><h2>${e.id ? 'Изменить правило' : 'Новое правило'}</h2>
       <label class="f">Название<input type="text" id="cd_title" maxlength="64" value="${esc(e.title)}" placeholder="Например: опросы и анкеты"><span class="hint">Видно менеджеру в пометке на проверке</span></label>
-      <div class="f"><span>Похожие категории</span><span class="hint" style="margin-top:-2px">Выполнил задание из любой — следующее из этих категорий попадёт под кулдаун</span>
-        <div class="chips wrap" style="margin-top:6px">${cats.map((c) => `<button class="chip sm ${e.categories.includes(c) ? 'on' : ''}" data-action="cd-cat" data-v="${esc(c)}" aria-pressed="${e.categories.includes(c)}">${e.categories.includes(c) ? '✓ ' : ''}${esc(c)}</button>`).join('') || '<span class="small muted">Категорий пока нет — впиши свою</span>'}</div>
-        <div class="row" style="gap:8px;margin-top:8px"><input type="text" id="cd_newcat" maxlength="64" placeholder="Своя категория" aria-label="Своя категория"><button class="btn soft" style="height:44px;flex-shrink:0" data-action="cd-cat-add">Добавить</button></div></div>
+      <div class="f"><span>Что считать похожим</span><span class="hint" style="margin-top:-2px">Отметь сферу целиком или нажми «Задания» и выбери конкретные. Сделал любое из отмеченного — следующее попадёт под кулдаун</span>
+        <div class="col" style="gap:8px;margin-top:6px">${cats.map((c) => cdCatRow(c, d, e)).join('') || '<span class="small muted">Сфер пока нет — впиши свою</span>'}</div>
+        ${cdExtra(d, e)}
+        <div class="row" style="gap:8px;margin-top:8px"><input type="text" id="cd_newcat" maxlength="64" placeholder="Своя сфера" aria-label="Своя сфера"><button class="btn soft" style="height:44px;flex-shrink:0" data-action="cd-cat-add">Добавить</button></div></div>
       <div class="f"><span>Не чаще раза в</span><div class="chips wrap">${[[24, '1 день'], [48, '2 дня'], [72, '3 дня'], [168, '7 дней']].map(([h, l]) => `<button class="chip sm ${+e.hours === h ? 'on' : ''}" data-action="cd-hours" data-h="${h}">${l}</button>`).join('')}</div>
         <label class="f" style="margin-top:8px">Или своё, в часах<input type="text" inputmode="numeric" id="cd_hours" value="${esc(e.hours)}"></label></div>
       <div class="f"><span>Если похожее было недавно</span><div class="seg">${[['warn', 'Предупредить'], ['block', 'Не давать взять']].map(([k, l]) => `<button class="${e.mode === k ? 'on' : ''}" data-action="cd-mode" data-m="${k}">${l}</button>`).join('')}</div>
@@ -929,15 +938,32 @@ function cdHtml() {
         <span class="hint">Пусто — стандартный текст (виден серым). Подстановки: {категории}, {срок}, {когда}, {правило}</span></label>` : ''}
       <div class="kpi"><button class="btn ghost" data-action="cd-cancel">Отмена</button><button class="btn" data-action="cd-save">Сохранить</button></div></div>`; })() : '';
   const list = d.rules.map((r, i) => `<div class="card col" style="gap:10px;${r.active ? '' : 'opacity:.6'}">
-      <div class="row between" style="gap:8px"><b>${esc(r.title || r.categories.join(', '))}</b><span class="tag ${r.mode === 'block' ? '' : 'wait'}">${r.mode === 'block' ? 'не даём взять' : 'предупреждаем'}</span></div>
-      <div class="row wrap" style="gap:6px">${r.categories.map((c) => `<span class="tag">${esc(c)}</span>`).join('')}</div>
+      <div class="row between" style="gap:8px"><b>${esc(r.title || [...r.categories, ...(r.titles || [])].join(', '))}</b><span class="tag ${r.mode === 'block' ? '' : 'wait'}">${r.mode === 'block' ? 'не даём взять' : 'предупреждаем'}</span></div>
+      <div class="row wrap" style="gap:6px">${r.categories.map((c) => `<span class="tag">${esc(c)} · вся сфера</span>`).join('')}${(r.titles || []).map((t) => `<span class="tag" style="background:var(--gradsoft)">«${esc(t)}»</span>`).join('')}</div>
       <span class="small muted">Не чаще раза в ${cdPeriod(r.hours)}${r.active ? '' : ' · выключено'}</span>
       <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn soft" style="height:38px" data-action="cd-edit" data-i="${i}">Изменить</button>
         <button class="btn ghost" style="height:38px" data-action="cd-toggle" data-i="${i}">${r.active ? 'Выключить' : 'Включить'}</button>
         <button class="btn link" style="height:38px;color:var(--rose)" data-action="cd-del" data-i="${i}">Удалить</button></div></div>`).join('');
-  return `<div class="card col" style="gap:6px"><h2>Кулдаун на похожие задания</h2><span class="small" style="color:var(--ink2);line-height:1.45">Если исполнитель недавно сделал задание из группы похожих категорий, при взятии следующего ему покажем предупреждение или не дадим взять. В чате с ботом — так же.</span></div>
+  return `<div class="card col" style="gap:6px"><h2>Кулдаун на похожие задания</h2><span class="small" style="color:var(--ink2);line-height:1.45">Если исполнитель недавно сделал похожее задание — из отмеченных сфер или конкретных заданий, — при взятии следующего ему покажем предупреждение или не дадим взять. В чате с ботом — так же.</span></div>
     ${editor}${e ? '' : `<button class="btn wide" data-action="cd-new">+ Новое правило</button>`}
     ${list || (e ? '' : '<div class="card empty">Правил пока нет</div>')}`;
+}
+const CHECK = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+function cdCatRow(c, d, e) {
+  const titles = (d.catalog || {})[c] || [], whole = e.categories.includes(c), keys = new Set(e.titles.map(tkey));
+  const picked = titles.filter((t) => keys.has(tkey(t))).length, open = state.cdOpen && state.cdOpen.has(c);
+  const sub = whole ? 'вся сфера' : picked ? `выбрано ${picked} из ${titles.length}` : titles.length ? `${titles.length} ${plural(titles.length, 'задание', 'задания', 'заданий')}` : 'пока без заданий';
+  return `<div class="cdc${whole || picked ? ' on' : ''}"><div class="row between" style="gap:8px">
+      <button class="cdc-main" data-action="cd-cat" data-v="${esc(c)}" aria-pressed="${whole}"><span class="box${whole ? ' on' : picked ? ' part' : ''}">${whole ? CHECK : picked ? '–' : ''}</span><span class="col" style="gap:1px;min-width:0;text-align:left"><b>${esc(c)}</b><span class="tiny muted">${sub}</span></span></button>
+      ${titles.length ? `<button class="btn link" style="height:36px;padding:0 6px;gap:4px;flex-shrink:0" data-action="cd-open" data-v="${esc(c)}" aria-expanded="${!!open}">${open ? 'Скрыть' : 'Задания'}<span style="display:inline-flex;transform:rotate(${open ? 180 : 0}deg)">${ICON.down}</span></button>` : ''}</div>
+    ${open ? `<div class="col" style="gap:2px;padding:6px 0 2px 30px">${titles.map((t) => { const on = whole || keys.has(tkey(t));
+      return `<button class="cdt" data-action="cd-title" data-v="${esc(t)}" aria-pressed="${on}" ${whole ? 'disabled' : ''}><span class="box${on ? ' on' : ''}">${on ? CHECK : ''}</span><span>${esc(t)}</span></button>`; }).join('')}
+      ${whole ? '<span class="tiny muted" style="padding:4px 0 0">Отмечена вся сфера — сюда попадут и новые задания в ней</span>' : ''}</div>` : ''}</div>`;
+}
+// выбранные задания, которых уже нет в каталоге (удалены) — чтобы их можно было снять
+function cdExtra(d, e) {
+  const known = new Set(Object.values(d.catalog || {}).flat().map(tkey)), extra = e.titles.filter((t) => !known.has(tkey(t)));
+  return extra.length ? `<div class="row wrap" style="gap:6px;margin-top:8px"><span class="tiny muted" style="width:100%">Ещё выбрано:</span>${extra.map((t) => `<button class="chip sm on" data-action="cd-title" data-v="${esc(t)}">«${esc(t)}» ✕</button>`).join('')}</div>` : '';
 }
 function cdSync() { const e = state.cdEdit; if (!e) return; const v = (id) => (document.getElementById(id) || {}).value;
   if (v('cd_title') != null) e.title = v('cd_title'); if (v('cd_hours') != null) e.hours = v('cd_hours'); if (v('cd_text') != null) e.text = v('cd_text'); }
@@ -1665,6 +1691,8 @@ document.addEventListener('click', async (e) => {
     else if (act === 'parser') { el.disabled = true; try { const { url } = await api('/api/parser-link', { method: 'POST' }); haptic('ok'); if (tg && tg.openLink) tg.openLink(url); else window.open(url, '_blank', 'noopener'); } finally { el.disabled = false; } }
     else if (act === 'wcrypto') { el.disabled = true; try { const r = await api(`/api/staff/withdrawals/${el.dataset.id}/cryptopay`, { method: 'POST' }); haptic('ok'); toast(`Отправлено: ${fmtCoins(r.coins, r.asset)}`); viewStaff(); } catch (err) { el.disabled = false; } }
     else if (act === 'copy') { const v = el.dataset.v; let ok = false; try { await navigator.clipboard.writeText(v); ok = true; } catch (err) { const t = document.createElement('textarea'); t.value = v; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.select(); try { ok = document.execCommand('copy'); } catch (e2) {} t.remove(); } haptic(ok ? 'ok' : 'err'); toast(ok ? `Скопировано: ${v}` : 'Не получилось скопировать'); }
+    else if (act === 'notify-new') { const on = el.dataset.v === '1'; await api('/api/profile', { body: { notify_new: on } }); state.me.notify_new = on;
+      el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic('ok'); toast(on ? 'Будем присылать новые задания' : 'Больше не пришлём'); }
     else if (act === 'close-app') { if (tg && tg.close) tg.close(); }
     else if (act === 'lite') { const v = el.dataset.v; try { if (v === 'auto') localStorage.removeItem('tb:lite'); else localStorage.setItem('tb:lite', v); } catch (e2) {} document.documentElement.classList.toggle('lite', v === '1' || (v === 'auto' && liteAuto())); el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); }
     else if (act === 'my-tasks') { state.histKind = 'tasks'; location.hash = '#/wallet'; }
@@ -1719,20 +1747,22 @@ document.addEventListener('click', async (e) => {
     else if (act === 'ri-all') { state.riOpen = !state.riOpen; try { localStorage.setItem('tb:ri', state.riOpen ? '1' : '0'); } catch (e2) {}
       document.querySelectorAll('details.ri').forEach((d) => { d.open = state.riOpen; }); document.querySelectorAll('[data-action="ri-all"]').forEach((b) => { b.textContent = state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции'; }); haptic(); }
     else if (act === 'st-group' || act === 'st-filter') { state[act === 'st-group' ? 'stGroup' : 'stFilter'] = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) box.innerHTML = staffTasksHtml(state.me); }
-    else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }
-    else if (act === 'cd-edit') { state.cdEdit = JSON.parse(JSON.stringify(state.cd.rules[+el.dataset.i])); cdRedraw(); document.getElementById('cdedit').scrollIntoView({ block: 'start' }); }
+    else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], titles: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }
+    else if (act === 'cd-edit') { state.cdEdit = JSON.parse(JSON.stringify(state.cd.rules[+el.dataset.i])); state.cdEdit.titles = state.cdEdit.titles || []; cdRedraw(); document.getElementById('cdedit').scrollIntoView({ block: 'start' }); }
     else if (act === 'cd-cancel') { state.cdEdit = null; cdRedraw(); }
     else if (act === 'cd-cat') { cdSync(); const c = el.dataset.v, a = state.cdEdit.categories; state.cdEdit.categories = a.includes(c) ? a.filter((x) => x !== c) : [...a, c]; haptic(); cdRedraw(); }
     else if (act === 'cd-cat-add') { cdSync(); const c = (document.getElementById('cd_newcat').value || '').trim(); if (!c) return; if (!state.cdEdit.categories.includes(c)) state.cdEdit.categories.push(c); cdRedraw(); }
+    else if (act === 'cd-open') { cdSync(); const c = el.dataset.v; state.cdOpen = state.cdOpen || new Set(); state.cdOpen.has(c) ? state.cdOpen.delete(c) : state.cdOpen.add(c); cdRedraw(); }
+    else if (act === 'cd-title') { cdSync(); const t = el.dataset.v, k = tkey(t), a = state.cdEdit.titles; state.cdEdit.titles = a.some((x) => tkey(x) === k) ? a.filter((x) => tkey(x) !== k) : [...a, t]; haptic(); cdRedraw(); }
     else if (act === 'cd-hours') { cdSync(); state.cdEdit.hours = +el.dataset.h; haptic(); cdRedraw(); }
     else if (act === 'cd-mode') { cdSync(); state.cdEdit.mode = el.dataset.m; haptic(); cdRedraw(); }
     else if (act === 'cd-save') {
       cdSync(); const e = state.cdEdit;
-      if (!e.categories.length) { toast('Выбери хотя бы одну категорию'); return; }
+      if (!e.categories.length && !e.titles.length) { toast('Отметь сферу или хотя бы одно задание'); return; }
       const h = parseInt(e.hours, 10); if (!(h >= 1)) { toast('Укажи срок в часах, например 48'); return; }
       el.disabled = true; try { await api('/api/staff/cooldowns', { body: { ...e, hours: h } }); haptic('ok'); toast('Правило сохранено'); state.cdEdit = null; await viewStaff(); } catch (err) { el.disabled = false; } }
     else if (act === 'cd-toggle') { const r = state.cd.rules[+el.dataset.i]; await api('/api/staff/cooldowns', { body: { ...r, active: !r.active } }); toast(r.active ? 'Правило выключено' : 'Правило включено'); await viewStaff(); }
-    else if (act === 'cd-del') { const r = state.cd.rules[+el.dataset.i]; if (await confirmTg(`Удалить правило «${r.title || r.categories.join(', ')}»?`)) { await api(`/api/staff/cooldowns/${r.id}/delete`, { body: {} }); toast('Правило удалено'); await viewStaff(); } }
+    else if (act === 'cd-del') { const r = state.cd.rules[+el.dataset.i]; if (await confirmTg(`Удалить правило «${r.title || [...r.categories, ...(r.titles || [])].join(', ')}»?`)) { await api(`/api/staff/cooldowns/${r.id}/delete`, { body: {} }); toast('Правило удалено'); await viewStaff(); } }
     else if (act === 'save-settings') { const data = {}; document.querySelectorAll('[data-set]').forEach((i) => { data[i.dataset.set] = i.value; }); await api('/api/staff/settings', { body: data }); haptic('ok'); toast('Настройки сохранены'); }
   } catch (err) { /* ошибка уже показана тостом */ }
 });
