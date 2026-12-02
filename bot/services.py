@@ -106,7 +106,7 @@ SETTING_LABELS: dict[str, str] = {
     "min_withdraw": "Мин. вывод, ₽",
     "ref_l1_percent": "Реферал 1 ур., %",
     "ref_l2_percent": "Реферал 2 ур., %",
-    "review_days": "Срок проверки, дней",
+    "review_days": "Срок проверки по умолчанию, дней (1–10)",
     "task_timeout_min": "Таймаут задания, мин",
     "reject_bonus": "Бонус за отказ, ₽",
     "welcome_bonus": "Приветственный бонус, ₽",
@@ -144,6 +144,7 @@ async def get_num(session: AsyncSession, key: str) -> Decimal:
 
 
 async def set_setting(session: AsyncSession, key: str, value: str) -> None:
+    session.info.pop(key, None)
     row = await session.get(Setting, key)
     if row:
         row.value = value
@@ -383,6 +384,28 @@ def near_km(user_city: str | None, task: Task) -> int | None:
     return int(round(d)) if d is not None else 0
 
 
+def title_key(title: str) -> str:
+    return " ".join(str(title or "").lower().replace("ё", "е").split())
+
+
+def one_per_title(tasks: list[Task], user_city: str | None) -> list[Task]:
+    """Задания с одинаковым названием выдаём по одному: ближайшее к человеку по городу,
+    при равных — раньше созданное (очередь). Порядок списка сохраняется."""
+    best: dict[str, tuple] = {}
+    for t in tasks:
+        km = near_km(user_city, t)
+        rank = (km is None, km or 0, t.id)
+        k = title_key(t.title)
+        if k not in best or rank < best[k][0]:
+            best[k] = (rank, t.id)
+    keep = {v[1] for v in best.values()}
+    return [t for t in tasks if t.id in keep]
+
+
+# недоступные по этим причинам в ленту не попадают: закончились или человек уже выполнил
+HIDDEN_LOCK = ("hidden", "inactive", "sold_out", "daily", "done")
+
+
 async def nearby_tasks_for_user(session: AsyncSession, user_id: int) -> list[Task]:
     """Доступные задания для города человека и соседних — ближние первыми."""
     user = await session.get(User, user_id)
@@ -394,7 +417,7 @@ async def nearby_tasks_for_user(session: AsyncSession, user_id: int) -> list[Tas
         km = near_km(user.city, t)
         if km is not None and await task_available(session, t, user_id):
             out.append((km, -t.price, t.id, t))
-    return [x[-1] for x in sorted(out)]
+    return one_per_title([x[-1] for x in sorted(out)], user.city)
 
 
 # ---------------------------------------------------------------- кулдаун на похожие задания
@@ -535,7 +558,8 @@ async def tasks_for_user(session: AsyncSession, user_id: int, category: str) -> 
     )
     user = await session.get(User, user_id)
     tasks = [t for t in res.scalars() if await task_available(session, t, user_id)]
-    return sorted(tasks, key=lambda t: near_km(user.city if user else None, t) is None)
+    city = user.city if user else None
+    return sorted(one_per_title(tasks, city), key=lambda t: near_km(city, t) is None)
 
 
 async def category_by_key(session: AsyncSession, key: str) -> str | None:
@@ -842,15 +866,31 @@ async def return_for_revision(session: AsyncSession, sub_id: int, reviewer_id: i
     return sub, None
 
 
+REVIEW_DAYS_MAX = 10
+
+
+async def review_days_for(session: AsyncSession, task: Task | None) -> int:
+    """Срок проверки отчёта по заданию: свой у задания или общий из настроек, от 1 до 10 дней."""
+    if task is not None and task.review_days:
+        days = task.review_days
+    else:
+        if "review_days" not in session.info:  # общую настройку читаем один раз за запрос
+            session.info["review_days"] = int(await get_num(session, "review_days") or 3)
+        days = session.info["review_days"]
+    return max(1, min(REVIEW_DAYS_MAX, days))
+
+
 async def stale_reviews(session: AsyncSession) -> dict[str, list[Submission]]:
-    """Зависшие проверки: напомнить менеджеру, предупредить админа, принять самим. Раз в полчаса."""
+    """Зависшие проверки: напомнить менеджеру, предупредить админа, принять самим. Раз в полчаса.
+    Срок у каждого задания свой (review_days), out["days"][sub.id] — какой."""
     remind_h = float(await get_num(session, "review_remind_hours")) or 24
-    days = float(await get_num(session, "review_days")) or 3
     auto = await get_num(session, "auto_approve") > 0
     now = utcnow()
-    out: dict[str, list[Submission]] = {"remind": [], "escalate": [], "auto": []}
+    out: dict = {"remind": [], "escalate": [], "auto": [], "days": {}}
     subs = (await session.execute(select(Submission).where(Submission.status == "submitted"))).scalars().all()
     for sub in subs:
+        days = await review_days_for(session, await session.get(Task, sub.task_id))
+        out["days"][sub.id] = days
         hours = (now - (sub.submitted_at or sub.started_at)).total_seconds() / 3600
         if auto and hours >= days * 24:
             out["auto"].append(sub)
@@ -1136,6 +1176,7 @@ async def task_stats(session: AsyncSession, task_id: int) -> dict:
         "approved": rows.get("approved", 0),
         "rejected": rows.get("rejected", 0),
         "pending": rows.get("submitted", 0),
+        "in_work": rows.get("in_progress", 0),
         "completion": round(sent / taken * 100) if taken else 0,
         "today": await _count(session, Submission.task_id == task_id, Submission.started_at >= local_day_start_utc()),
     }

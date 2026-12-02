@@ -160,6 +160,7 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
         "min_level": t.min_level or 0,
         "per_user_limit": t.per_user_limit,
     }
+    out["review_days"] = await S.review_days_for(session, t)
     if reveal:
         out["steps"] = steps
     elif full:
@@ -305,20 +306,30 @@ async def tasks_list(request: web.Request) -> web.Response:
     locked = []
     rows = (await session.execute(
         select(Task).where(Task.status == "active").order_by(Task.price.desc(), Task.id))).scalars().all()
-    nearby = []
+    open_tasks, locked_raw = [], []
     for t in rows:
         code, why = await S.task_status(session, t, user.id, level)
-        if code == "hidden":
-            continue
         if code is None:
-            tj = await task_json(session, t, owner_cache=cache)
-            km = S.near_km(user.city, t)
-            if km is not None:
-                tj["near_km"] = km
-                nearby.append(tj)
-            open_by_cat.setdefault(t.category, []).append(tj)
-        elif len(locked) < 40:
-            locked.append({**await task_json(session, t, owner_cache=cache), "reason": code, "reason_text": why})
+            open_tasks.append(t)
+        elif code not in S.HIDDEN_LOCK:  # закончившиеся просто не показываем
+            locked_raw.append((t, code, why))
+    # одинаковые по названию выдаём по одному: ближайшее по городу, иначе раньше созданное
+    open_titles = {S.title_key(t.title) for t in open_tasks}
+    nearby = []
+    for t in S.one_per_title(open_tasks, user.city):
+        tj = await task_json(session, t, owner_cache=cache)
+        km = S.near_km(user.city, t)
+        if km is not None:
+            tj["near_km"] = km
+            nearby.append(tj)
+        open_by_cat.setdefault(t.category, []).append(tj)
+    seen = set()
+    for t, code, why in locked_raw:
+        k = S.title_key(t.title)
+        if k in open_titles or k in seen or len(locked) >= 40:
+            continue
+        seen.add(k)
+        locked.append({**await task_json(session, t, owner_cache=cache), "reason": code, "reason_text": why})
     # в каждой категории задания для своего города — первыми
     for lst in open_by_cat.values():
         lst.sort(key=lambda x: x.get("near_km") is None)
@@ -433,7 +444,7 @@ async def current_step(request: web.Request) -> web.Response:
         "ok": True,
         "finished": finished,
         "reward": money(sub.reward),
-        "review_days": int(await S.get_num(session, "review_days")),
+        "review_days": await S.review_days_for(session, task),
         "current": None if finished else await current_json(session, user.id),
     })
 
@@ -443,7 +454,7 @@ async def _already_sent(session, user_id: int, sub, task_id: int, idx: int) -> d
     if sub is not None and sub.task_id == task_id:
         if sub.step_index > idx and sub.revision_step is None:
             return {"ok": True, "duplicate": True, "finished": False, "reward": money(sub.reward),
-                    "review_days": int(await S.get_num(session, "review_days")),
+                    "review_days": await S.review_days_for(session, await session.get(Task, task_id)),
                     "current": await current_json(session, user_id)}
         return None
     last = (await session.execute(
@@ -452,7 +463,7 @@ async def _already_sent(session, user_id: int, sub, task_id: int, idx: int) -> d
     if last and last.status in ("submitted", "approved") and last.submitted_at \
             and (S.utcnow() - last.submitted_at).total_seconds() < 3600:
         return {"ok": True, "duplicate": True, "finished": True, "reward": money(last.reward),
-                "review_days": int(await S.get_num(session, "review_days")), "current": None}
+                "review_days": await S.review_days_for(session, await session.get(Task, task_id)), "current": None}
     return None
 
 
@@ -608,6 +619,23 @@ def scope(request) -> int | None:
     return None if request["is_admin"] else request["user"].id
 
 
+def left_slots(t: Task, st: dict) -> int | None:
+    """Сколько выполнений ещё можно взять (None — без общего лимита)."""
+    if not t.total_limit:
+        return None
+    return max(0, t.total_limit - st["in_work"] - st["pending"] - st["approved"])
+
+
+def view_status(t: Task, st: dict) -> str:
+    """Для панели: опубликованное, но разобранное задание — «на проверке», пока есть непроверенные отчёты,
+    и «выполнено», когда проверены все."""
+    if t.status != "active":
+        return t.status
+    if left_slots(t, st) == 0:
+        return "review" if st["pending"] else "done"
+    return "active"
+
+
 async def staff_task_json(session, t: Task) -> dict:
     st = await S.task_stats(session, t.id)
     owner = await session.get(User, t.created_by) if t.created_by else None
@@ -617,7 +645,9 @@ async def staff_task_json(session, t: Task) -> dict:
         "total_limit": t.total_limit, "repeat_hours": t.repeat_hours, "min_seconds": t.min_seconds,
         "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0,
         "funnel": await S.step_funnel(session, t),
-        "status": t.status, "owner": {"id": owner.id, "name": owner.full_name} if owner else None,
+        "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
+        "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t),
+        "owner": {"id": owner.id, "name": owner.full_name} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
     }
 
@@ -713,6 +743,18 @@ def _validate_task(data: dict, partial: bool) -> dict:
         if lvl not in (0, 1, 2):
             raise ApiError("bad_field", 400, field="min_level")
         out["min_level"] = lvl
+    if "review_days" in data:
+        v = data["review_days"]
+        if v in (None, "", 0, "0"):
+            out["review_days"] = None
+        else:
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                raise ApiError("bad_field", 400, field="review_days")
+            if not 1 <= v <= S.REVIEW_DAYS_MAX:
+                raise ApiError("bad_field", 400, field="review_days")
+            out["review_days"] = v
     if "status" in data:
         if data["status"] not in ("draft", "active", "archived"):
             raise ApiError("bad_field", 400, field="status")
@@ -1293,7 +1335,8 @@ async def staff_settings(request: web.Request) -> web.Response:
                 if num is None and key == "digest_hour" and value.strip() == "-1":
                     num = S.Decimal(-1)
                 if num is None or (num < 0 and key != "digest_hour") or (key.endswith("percent") and num > 100) \
-                        or (key == "digest_hour" and not -1 <= num <= 23):
+                        or (key == "digest_hour" and not -1 <= num <= 23) \
+                        or (key == "review_days" and not 1 <= num <= S.REVIEW_DAYS_MAX):
                     raise ApiError("bad_field", 400, field=key)
                 value = format(num.normalize(), "f")
             await S.set_setting(session, key, value)

@@ -179,7 +179,7 @@ async def test_levels_radius_and_locked_reasons():
         assert me["level"]["name"] == "Профи"
         st, r = await call(W1, "GET", "/api/tasks")
         assert pro in [t["id"] for c in r["categories"] for t in c["tasks"]]
-        assert {t["id"]: t["reason"] for t in r["locked"]}[easy] == "done"
+        assert easy not in {t["id"] for t in r["locked"]}  # выполненное больше не висит в ленте
 
         # дорогие задания только с «Профи», если админ включил порог
         await call(ADMIN, "POST", "/api/staff/settings", json={"level_price": "40"})

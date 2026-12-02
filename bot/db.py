@@ -72,6 +72,8 @@ class Task(Base):
     min_seconds: Mapped[int] = mapped_column(Integer, default=30)
     per_user_limit: Mapped[int] = mapped_column(Integer, default=1)  # сколько раз один человек; 0 = без лимита
     min_level: Mapped[int] = mapped_column(Integer, default=0)  # 0 — все, 1 — от «Профи», 2 — только «Мастер»
+    # за сколько дней проверить отчёт (1–10); пусто — общая настройка review_days
+    review_days: Mapped[int | None] = mapped_column(Integer)
     gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
     city: Mapped[str | None] = mapped_column(String(64))  # None — любой город
     city_radius: Mapped[int] = mapped_column(Integer, default=200)  # км вокруг города; 0 — только сам город
@@ -333,6 +335,7 @@ MIGRATIONS_PG = [
     "CREATE INDEX IF NOT EXISTS ix_users_city ON users (city)",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city VARCHAR(64)",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS min_level INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS review_days INTEGER",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city_radius INTEGER NOT NULL DEFAULT 200",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_asset VARCHAR(8)",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_amount NUMERIC(18, 6)",

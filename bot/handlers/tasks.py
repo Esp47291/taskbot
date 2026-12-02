@@ -265,7 +265,7 @@ async def handle_proof(message: Message, bot: Bot, session, user, state: FSMCont
         await message.answer(T.STEP_DONE)
         await show_step(message, session, sub, task)
         return
-    days = int(await S.get_num(session, "review_days"))
+    days = await S.review_days_for(session, task)
     await message.answer(T.PROOF_OK.format(days=days, price=S.fmt_money(sub.reward)), reply_markup=kb.back_menu())
     await notify.new_report(bot, session, sub, task, user)
 

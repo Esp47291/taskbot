@@ -125,6 +125,12 @@ html.lite *,html.lite *::before{transition:none!important;animation:none!importa
 .copy svg{flex-shrink:0;color:var(--accent)}.copy.done{border-style:solid;border-color:#2E9E6A;background:rgba(46,158,106,.08)}
 .warnbox{display:flex;flex-direction:column;gap:4px;background:#FFF5E3;border:1px solid #F5DDAE;border-radius:14px;padding:10px 12px;font-size:13px;color:#6B4A10;line-height:1.45}
 .near{display:inline-flex;align-items:center;gap:3px;color:var(--accent);font-weight:700}
+details.grp{background:rgba(255,255,255,.45);border:1px solid rgba(196,74,110,.12);border-radius:20px;padding:12px 14px}
+details.grp summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:12px;cursor:pointer}
+details.grp summary::-webkit-details-marker{display:none}
+details.grp .chev{display:inline-flex;transition:transform .2s ease-out}details.grp[open]>summary .chev{transform:rotate(180deg)}
+details.grp .card{box-shadow:none}details.grp details.grp{background:rgba(196,74,110,.04)}
+@media (prefers-reduced-motion:reduce){details.grp .chev{transition:none}}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:rgba(43,26,31,.94);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
 .toast.show{transform:none;opacity:1}
 .skel{background:linear-gradient(90deg,rgba(255,255,255,.45) 25%,rgba(255,255,255,.85) 50%,rgba(255,255,255,.45) 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:22px}
@@ -518,7 +524,7 @@ async function viewTask(id) {
       <div class="row wrap" style="gap:6px">${proofSummary(t.proofs || [], false)}</div>
       <div class="row" style="gap:10px;align-items:flex-start;background:var(--gradsoft);border-radius:14px;padding:10px 12px">${ICON.lock || '🔒'}<span class="small" style="color:var(--ink2);line-height:1.45">Этапы и подробная инструкция откроются, когда начнёшь задание. Если передумаешь — можно отказаться.</span></div>
     </div>
-    <span class="small muted" style="padding:0 4px">После старта есть ${timeout_min} мин. Проверка до ${state.me.review_days} дн.${state.me.refuse && state.me.refuse.free_left === 0 && !takeBlocked(state.me) ? ' Сегодня ты уже отказывался от задания: следующий отказ закроет взятие заданий на ' + state.me.refuse.block_hours + ' ч.' : ''}</span>
+    <span class="small muted" style="padding:0 4px">После старта есть ${timeout_min} мин. Проверка до ${t.review_days || state.me.review_days} дн.${state.me.refuse && state.me.refuse.free_left === 0 && !takeBlocked(state.me) ? ' Сегодня ты уже отказывался от задания: следующий отказ закроет взятие заданий на ' + state.me.refuse.block_hours + ' ч.' : ''}</span>
     ${similar ? `<div class="warnbox"><b>Похожее задание было недавно</b><span>${esc(similar.text)}</span></div>` : ''}
     ${takeBlocked(state.me) ? `<button class="btn wide" disabled>Можно взять ${untilTxt(takeBlocked(state.me))}</button>` : `<button class="btn wide" data-action="start" data-id="${t.id}">Начать задание</button>`}
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn link" data-action="hide" data-id="${t.id}">Больше не показывать</button><a class="btn link" href="#/support/manager/${t.id}">Пожаловаться</a></div>
@@ -968,14 +974,52 @@ function funnelHtml(f) {
     ${f.map((x, i) => { const p = Math.round((x.reached / top) * 100); return `<div class="col" style="gap:4px"><div class="row between small"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${i < f.length - 1 ? `<span class="mono" style="color:var(--accent)">${String(i + 1).padStart(2, '0')}</span> ` : ''}${esc(x.title)}</span><span><b>${x.reached}</b> <span class="muted">${p}%</span></span></div><div class="meter"><i style="width:${p}%"></i></div></div>`; }).join('')}
     ${funnelDrop(f)}</div>`;
 }
+const VSTATUS = { active: ['опубликовано', 'ok'], review: ['на проверке', 'wait'], done: ['выполнено', ''], draft: ['черновик', 'wait'], archived: ['архив', ''] };
+const ST_FILTERS = [['all', 'Все', () => true], ['active', 'Опубликовано', (t) => t.view_status === 'active'], ['review', 'На проверке', (t) => t.stats.pending > 0],
+  ['done', 'Выполнено', (t) => t.view_status === 'done'], ['draft', 'Черновики', (t) => t.status === 'draft'], ['archived', 'Архив', (t) => t.status === 'archived']];
+const tkey = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean).join(' ');
 async function staffTasks(me) {
   const { tasks } = await api('/api/staff/tasks');
-  const ic = { active: ['опубликовано', 'ok'], draft: ['черновик', 'wait'], archived: ['архив', ''] };
-  return `<a class="btn wide" href="#/staff/task/new">Создать задание</a>` + (tasks.length ? tasks.map((t) => `<a class="card col" style="gap:8px;text-decoration:none" href="#/staff/task/${t.id}">
-    <div class="row between"><b style="min-width:0">${esc(t.title)}</b><span class="tag ${ic[t.status][1]}">${ic[t.status][0]}</span></div>
-    <span class="small muted">${esc(t.category)} · ${rub(t.price)} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
-    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Ждут ${t.stats.pending}</span><span>Принято ${t.stats.approved}</span><span>Выполнение ${t.stats.completion}%</span></div>${funnelDrop(t.funnel)}</a>`).join('')
-    : '<div class="card empty">Заданий пока нет</div>');
+  state.stAll = tasks; state.stGroup = state.stGroup || 'cat'; state.stFilter = state.stFilter || 'all';
+  return staffTasksHtml(me);
+}
+function staffTaskCard(t, me, inTitleGroup) {
+  const [lbl, cls] = VSTATUS[t.view_status] || VSTATUS[t.status];
+  const pend = t.stats.pending, left = t.left;
+  return `<a class="card col" style="gap:8px;text-decoration:none" href="#/staff/task/${t.id}">
+    <div class="row between" style="gap:8px;align-items:flex-start"><b style="min-width:0">${inTitleGroup ? (t.city ? esc(t.city) + (t.city_radius ? ` +${t.city_radius} км` : '') : 'Без города') : esc(t.title)}</b>
+      <span class="row" style="gap:4px;flex-shrink:0">${t.view_status === 'review' ? `<span class="tag wait">на проверке · ${pend}</span>` : `<span class="tag ${cls}">${lbl}</span>`}${pend && t.view_status !== 'review' ? `<span class="tag wait">${pend} ждут</span>` : ''}</span></div>
+    <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}${rub(t.price)} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''} · проверка ${t.review_days_eff} дн.${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
+    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span></div>${funnelDrop(t.funnel)}</a>`;
+}
+function staffTasksHtml(me) {
+  const all = state.stAll || [], f = ST_FILTERS.find((x) => x[0] === state.stFilter) || ST_FILTERS[0];
+  const list = all.filter(f[2]);
+  const ctrl = `<a class="btn wide" href="#/staff/task/new">Создать задание</a>
+    <div class="seg three">${[['cat', 'Категории'], ['title', 'Названия'], ['new', 'Новые']].map(([k, l]) => `<button class="${state.stGroup === k ? 'on' : ''}" data-action="st-group" data-v="${k}">${l}</button>`).join('')}</div>
+    <div class="chips">${ST_FILTERS.map(([k, l, fn]) => { const n = all.filter(fn).length; return n || k === 'all' ? `<button class="chip ${state.stFilter === k ? 'on' : ''}" data-action="st-filter" data-v="${k}">${l} · ${n}</button>` : ''; }).join('')}</div>`;
+  if (!list.length) return ctrl + `<div class="card empty">${all.length ? 'Здесь пусто' : 'Заданий пока нет'}</div>`;
+  const byTitle = (a, b) => tkey(a.title).localeCompare(tkey(b.title), 'ru') || a.id - b.id;
+  const group = (name, sub, items, inner, closed) => `<details class="grp"${closed ? '' : ' open'}><summary><span class="col" style="gap:2px;min-width:0"><b>${esc(name)}</b><span class="tiny muted">${sub}</span></span><span class="chev">${ICON.down}</span></summary>
+    <div class="col" style="gap:10px;padding-top:10px">${typeof items === 'string' ? items : items.map((t) => staffTaskCard(t, me, inner)).join('')}</div></details>`;
+  // копии одного задания (одинаковое название) — одной свёрнутой группой
+  const titled = (items) => { const g = {}; items.forEach((t) => (g[tkey(t.title)] = g[tkey(t.title)] || []).push(t));
+    return Object.values(g).sort((a, b) => byTitle(a[0], b[0])).map((it) => it.length > 1
+      ? group(it[0].title, `${it.length} ${plural(it.length, 'копия', 'копии', 'копий')}${it.some((t) => t.stats.pending) ? ` · ${it.reduce((a, t) => a + t.stats.pending, 0)} на проверке` : ''} · ${[...new Set(it.map((t) => t.city || 'без города'))].join(', ')}`, it.sort((a, b) => a.id - b.id), true, true)
+      : staffTaskCard(it[0], me, false)).join(''); };
+  const sumLine = (items) => { const p = items.reduce((a, t) => a + t.stats.pending, 0); return `${items.length} ${plural(items.length, 'задание', 'задания', 'заданий')}${p ? ` · ${p} на проверке` : ''}`; };
+  let body = '';
+  if (state.stGroup === 'new') body = [...list].sort((a, b) => b.id - a.id).map((t) => staffTaskCard(t, me, false)).join('');
+  else if (state.stGroup === 'cat') {
+    const cats = {}; list.forEach((t) => (cats[t.category] = cats[t.category] || []).push(t));
+    body = Object.keys(cats).sort((a, b) => a.localeCompare(b, 'ru')).map((c) => group(c, sumLine(cats[c]), titled(cats[c]), false)).join('');
+  } else {
+    const g = {}; list.forEach((t) => (g[tkey(t.title)] = g[tkey(t.title)] || []).push(t));
+    body = Object.values(g).sort((a, b) => byTitle(a[0], b[0])).map((items) => items.length > 1
+      ? group(items[0].title, `${esc(items[0].category)} · ${sumLine(items)}`, items.sort((a, b) => a.id - b.id), true)
+      : staffTaskCard(items[0], me, false)).join('');
+  }
+  return ctrl + body;
 }
 const REJECT_REASONS = ['Скриншот не тот', 'Не видно нужного на скриншоте', 'Ответ слишком короткий', 'Задание выполнено не полностью', 'Такой же скриншот уже присылали'];
 const REVISE_REASONS = ['Пришли другой скриншот', 'Сделай скриншот целиком, не обрезая', 'Ответь подробнее, 2–3 предложения', 'Не та страница, проверь ссылку'];
@@ -1278,7 +1322,7 @@ async function viewTaskEditor(id, tplData, startStep) {
   const t = isNew ? { ...blank, ...(tplData || {}) } : (await api('/api/staff/tasks/' + id)).task;
   state.templates = tpls.templates;
   state.fee = list.fee;
-  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0,
+  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, rdays: t.review_days || null,
     step: isNew ? (startStep ?? 0) : 1 };
   const draft = isNew && startStep == null ? draftLoad() : null;
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
@@ -1342,6 +1386,9 @@ async function viewTaskEditor(id, tplData, startStep) {
         <span class="err" id="e_price" data-err="price"></span>
         <div id="feeBox" class="fee"></div>
       </div>
+      <div class="card col" style="gap:10px"><h2>Срок проверки</h2>
+        <span class="small muted" style="line-height:1.45">За сколько дней проверить отчёт. Исполнитель видит срок в карточке задания. Не проверили вовремя — бот напомнит, а потом отчёт примется сам, если включено автопринятие</span>
+        <div class="chips wrap" id="rdays">${rdaysChips()}</div></div>
       <div class="card col" style="gap:10px">
         <h2>Сколько минут займёт</h2>
         <div class="qrow" style="grid-template-columns:repeat(4,minmax(0,1fr)) 76px">${[5, 10, 15, 30].map((v) => `<button class="chip sm" data-action="wdur" data-v="${v}">${v}</button>`).join('')}
@@ -1477,12 +1524,17 @@ function drawPreview() {
     ? `<div class="banner"><b>Стоит проверить</b>${w.map((x) => `<span class="small" style="color:var(--ink2)">• ${esc(x)}</span>`).join('')}<span class="tiny muted">Это подсказки. ${state.edit.isNew ? 'Опубликовать' : 'Сохранить'} можно и так</span></div>`
     : `<div class="tip ok">Всё на месте, можно публиковать</div>`;
 }
+function rdaysChips() {
+  const cur = state.edit ? state.edit.rdays : null, def = (state.me && state.me.review_days) || 3;
+  return [[null, `Как обычно · ${def} дн.`], ...[1, 2, 3, 5, 7, 10].map((d) => [d, `${d} ${plural(d, 'день', 'дня', 'дней')}`])]
+    .map(([v, l]) => `<button class="chip sm ${cur === v ? 'on' : ''}" data-action="wrdays" data-v="${v ?? ''}" aria-pressed="${cur === v}">${l}</button>`).join('');
+}
 function collectTask() {
   syncSteps();
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
+    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
@@ -1625,6 +1677,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'wgo') wizGo(+el.dataset.s);
     else if (act === 'wnext') wizGo(state.edit.step + 1);
     else if (act === 'wcat') { const i = document.getElementById('f_category'); i.value = el.dataset.v; setErr('category', ''); el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
+    else if (act === 'wrdays') { state.edit.rdays = el.dataset.v ? +el.dataset.v : null; document.getElementById('rdays').innerHTML = rdaysChips(); haptic(); draftSave(); }
     else if (act === 'wprice') { document.getElementById('f_price').value = el.dataset.v; setErr('price', ''); drawFee(); haptic(); draftSave(); }
     else if (act === 'wdur') { document.getElementById('f_duration_min').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
     else if (act === 'proof') { const st = state.edit.steps[+el.dataset.i]; st.proof = el.dataset.p; el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); }); haptic(); draftSave(); }
@@ -1647,6 +1700,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tkind') { state.ticketKind = el.dataset.k; viewStaff(); }
     else if (act === 'treply') { const ta = document.getElementById('ta' + el.dataset.id); if (!ta.value.trim()) return; await api('/api/staff/support/' + el.dataset.id, { body: { text: ta.value.trim() } }); toast('Ответ отправлен'); viewStaff(); }
     else if (act === 'tclose') { await api('/api/staff/support/' + el.dataset.id, { body: { close: true } }); toast('Закрыто'); viewStaff(); }
+    else if (act === 'st-group' || act === 'st-filter') { state[act === 'st-group' ? 'stGroup' : 'stFilter'] = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) box.innerHTML = staffTasksHtml(state.me); }
     else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }
     else if (act === 'cd-edit') { state.cdEdit = JSON.parse(JSON.stringify(state.cd.rules[+el.dataset.i])); cdRedraw(); document.getElementById('cdedit').scrollIntoView({ block: 'start' }); }
     else if (act === 'cd-cancel') { state.cdEdit = null; cdRedraw(); }

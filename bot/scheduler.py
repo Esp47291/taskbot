@@ -63,10 +63,10 @@ async def check_reviews(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     """Зависшие проверки: напоминание менеджеру → сигнал админу → автопринятие."""
     async with sessionmaker() as session:
         stale = await S.stale_reviews(session)
-        if not any(stale.values()):
+        if not (stale["remind"] or stale["escalate"] or stale["auto"]):
             await session.commit()
             return
-        days = float(await S.get_num(session, "review_days")) or 3
+        days_of = stale["days"]  # у каждого задания свой срок проверки
         auto_on = await S.get_num(session, "auto_approve") > 0
         approved = []
         for sub in stale["auto"]:
@@ -81,6 +81,7 @@ async def check_reviews(bot: Bot, sessionmaker: async_sessionmaker) -> None:
             worker = await session.get(User, sub.user_id)
             owner = await session.get(User, task.created_by) if task and task.created_by else None
             hours = int((utcnow() - (sub.submitted_at or sub.started_at)).total_seconds() // 3600)
+            days = days_of.get(sub.id, 3)
             if sub in stale["remind"]:
                 text = T.REVIEW_REMIND.format(hours=hours, title=h(task.title), worker=user_label(worker), days=f"{days:g}")
                 if owner and owner.role == "manager" and not owner.is_banned:
@@ -97,7 +98,8 @@ async def check_reviews(bot: Bot, sessionmaker: async_sessionmaker) -> None:
             await notify.review_result(bot, session, sessionmaker, res, approved=True)
             task = await session.get(Task, res.submission.task_id)
             worker = await session.get(User, res.submission.user_id)
-            text = T.AUTO_APPROVED_STAFF.format(title=h(task.title), worker=user_label(worker), days=f"{days:g}")
+            text = T.AUTO_APPROVED_STAFF.format(title=h(task.title), worker=user_label(worker),
+                                                days=days_of.get(res.submission.id, 3))
             owner = await session.get(User, task.created_by) if task.created_by else None
             if owner and owner.role == "manager":
                 await send_safe(bot, owner.id, text, sessionmaker=sessionmaker)
