@@ -97,6 +97,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "new_tasks_gap_hours": "3",  # не чаще раза в N часов одному человеку (новое за это время — одним сообщением)
     "new_tasks_from": "9",  # слать только с этого часа (по местному времени)...
     "new_tasks_to": "22",  # ...и до этого часа
+    "nearest_step_hours": "3",  # «Ближайшие исполнители»: раз в N часов радиус задания растёт на ступень
+    "parser_enabled": "0",  # кнопка пробного доступа к парсеру в Mini App (нужны ещё PARSER_PORTAL_* в .env)
     "refuse_free": "1",  # отказов от задания за сутки без последствий
     "refuse_block_hours": "24",  # на сколько часов закрыть взятие заданий после лишнего отказа; 0 = выкл.
 }
@@ -130,6 +132,8 @@ SETTING_LABELS: dict[str, str] = {
     "new_tasks_gap_hours": "Оповещения о новых: не чаще раза в N часов",
     "new_tasks_from": "Оповещения о новых: с какого часа",
     "new_tasks_to": "Оповещения о новых: до какого часа",
+    "nearest_step_hours": "«Ближайшие исполнители»: расширять радиус каждые N часов",
+    "parser_enabled": "Кнопка парсера в приложении (1/0)",
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
@@ -137,7 +141,8 @@ NUMERIC_SETTINGS = {"min_withdraw", "ref_l1_percent", "ref_l2_percent", "review_
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
                     "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",
-                    "new_tasks_notify", "new_tasks_gap_hours", "new_tasks_from", "new_tasks_to"}
+                    "new_tasks_notify", "new_tasks_gap_hours", "new_tasks_from", "new_tasks_to",
+                    "nearest_step_hours", "parser_enabled"}
 
 
 async def get_setting(session: AsyncSession, key: str) -> str:
@@ -335,9 +340,14 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
         if not u or (task.gender in ("male", "female") and u.gender != task.gender):
             who = "девушек" if task.gender == "female" else "мужчин"
             return "gender", f"Только для {who}" + ("" if u and u.gender else ", укажи пол в профиле")
-        if task.city and not geo.same_or_near(u.city, task.city, task.city_radius or 0):
-            near = f" и до {task.city_radius} км вокруг" if task.city_radius else ""
-            return "city", f"Для города {task.city}{near}" + ("" if u.city else ", укажи свой город")
+        if task.city:
+            radius = await effective_radius(session, task)
+            if radius is not None and not geo.same_or_near(u.city, task.city, radius):
+                if task.city_radius == geo.NEAREST:
+                    return "city", (f"Сейчас — для живущих ближе к городу {task.city}, круг постепенно расширяется"
+                                    + ("" if u.city else ", укажи свой город"))
+                near = f" и до {task.city_radius} км вокруг" if task.city_radius else ""
+                return "city", f"Для города {task.city}{near}" + ("" if u.city else ", укажи свой город")
     need = await required_level(session, task)
     if need:
         if level is None:
@@ -381,10 +391,45 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
     return None, ""
 
 
+NEARBY_MAX_KM = 300  # дальше — уже не «рядом с тобой», даже если задание открылось
+
+
+async def _nearest_step(session: AsyncSession) -> timedelta:
+    if "nearest_step_hours" not in session.info:  # настройку читаем один раз за запрос
+        session.info["nearest_step_hours"] = float(await get_num(session, "nearest_step_hours")) or 3
+    return timedelta(hours=session.info["nearest_step_hours"])
+
+
+async def effective_radius(session: AsyncSession, task: Task, now: datetime | None = None) -> int | None:
+    """Радиус задания сейчас. Для «Ближайших» растёт со временем после публикации: сначала сам город,
+    потом 100, 200, 300, 500, 1000 км; None — круг открыт для всех (в т.ч. без указанного города)."""
+    r = task.city_radius or 0
+    if r != geo.NEAREST:
+        return r
+    step = (await _nearest_step(session)).total_seconds()
+    k = int(((now or utcnow()) - (task.published_at or task.created_at)).total_seconds() // step)
+    return geo.NEAREST_STEPS[k] if k < len(geo.NEAREST_STEPS) else None
+
+
+async def nearest_open_since(session: AsyncSession, task: Task, user_city: str | None) -> datetime | None:
+    """Когда «Ближайшие» открылись для человека из этого города (для оповещений о новом)."""
+    if (task.city_radius or 0) != geo.NEAREST or not task.city:
+        return task.published_at
+    step = await _nearest_step(session)
+    d = 0 if user_city and geo.same_or_near(user_city, task.city, 0) else (geo.distance_km(user_city, task.city) if user_city else None)
+    k = len(geo.NEAREST_STEPS) if d is None else next((i for i, r in enumerate(geo.NEAREST_STEPS) if d <= r), len(geo.NEAREST_STEPS))
+    return (task.published_at or task.created_at) + step * k
+
+
 def near_km(user_city: str | None, task: Task) -> int | None:
     """Насколько задание для города близко к человеку: 0 — его город, N — км до города задания.
     None — задание без города или город человека не указан/не подходит."""
-    if not task.city or not user_city or not geo.same_or_near(user_city, task.city, task.city_radius or 0):
+    if not task.city or not user_city:
+        return None
+    if task.city_radius == geo.NEAREST:  # доступность уже проверена; здесь — только «рядом ли»
+        if not geo.same_or_near(user_city, task.city, NEARBY_MAX_KM):
+            return None
+    elif not geo.same_or_near(user_city, task.city, task.city_radius or 0):
         return None
     u, t = (geo.canonical(x) or x.strip().lower() for x in (user_city, task.city))
     if u.lower().replace("ё", "е") == t.lower().replace("ё", "е"):
@@ -479,7 +524,15 @@ async def new_tasks_for_users(session: AsyncSession, respect_gap: bool = True, s
     out = []
     for u in users:
         cursor = u.notified_at or u.created_at
-        cand = [t for t in tasks if (scope != "new" or t.published_at > cursor) and t.created_by != u.id]
+        cand = []
+        for t in tasks:
+            if t.created_by == u.id:
+                continue
+            if scope == "new":
+                since = await nearest_open_since(session, t, u.city)
+                if not since or since <= cursor or since > now:
+                    continue
+            cand.append(t)
         if not cand:
             continue
         level = (await user_level(session, u.id))["index"]
@@ -1367,9 +1420,66 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon", "steps")
+
+BOT_USERNAME = ""  # заполняется при запуске (bot.get_me) — для ссылки на бота в шаблонах
+
+
+def fill_bot(value):
+    """{бот} в текстах шаблона → ссылка на нашего бота."""
+    link = f"t.me/{BOT_USERNAME}" if BOT_USERNAME else "ссылка на бота"
+    if isinstance(value, str):
+        return value.replace("{бот}", link)
+    if isinstance(value, list):
+        return [fill_bot(v) for v in value]
+    if isinstance(value, dict):
+        return {k: fill_bot(v) for k, v in value.items()}
+    return value
+
+
+PROMO_TIKTOK = {"name": "Ролик в TikTok о боте", "hint": "Исполнитель снимает и выкладывает ролик про наш бот",
+                "data": {
+    "title": "Снять ролик в TikTok про наш бот", "category": "Продвижение", "icon": "social", "price": "300",
+    "duration_min": 30, "per_user_limit": 1, "min_seconds": 120, "review_days": 3,
+    "description": "Сними короткий ролик о нашем боте и выложи в TikTok. Платим за честный ролик "
+                   "с отметкой рекламы и ссылкой на бота.",
+    "steps": [
+        {"title": "Сними ролик", "proof": "none", "instruction":
+            "Ролик на 15–60 секунд о нашем боте. Проще всего — запись экрана телефона: открой бота {бот}, "
+            "покажи список заданий, одно задание и кошелёк. Можно и слайд-шоу из скриншотов.\n"
+            "Расскажи своими словами, что это за бот и сколько ты в нём получил. Говори только о том, что было у тебя."},
+        {"title": "Опубликуй в TikTok", "proof": "none", "instruction":
+            "Аккаунт должен быть открытым. В описание ролика вставь:\n"
+            "[[Платят за простые задания: опросы, оценка дизайна, тесты приложений. Бот: {бот}]]\n"
+            "Можно добавить свою ссылку из раздела «Друзья» — будешь получать процент с заданий приглашённых.\n"
+            "Перед публикацией включи «Раскрытие информации о контенте» → «Брендированный контент»: "
+            "так ролик честно помечен как реклама, и TikTok его не скроет."},
+        {"title": "Ссылка на ролик", "proof": "text", "instruction":
+            "Пришли ссылку на опубликованный ролик. Не удаляй его минимум 14 дней."},
+        {"title": "Скриншот ролика", "proof": "photo", "instruction":
+            "Скриншот ролика в твоём профиле, чтобы было видно описание со ссылкой."},
+    ]}}
+
+
+async def seed_promo_task(session: AsyncSession, owner_id: int | None) -> Task | None:
+    """Один раз кладём черновик «ролик в TikTok» в админку — проверить и опубликовать одной кнопкой."""
+    if not owner_id or await get_setting(session, "seed_promo_tiktok") == "1":
+        return None
+    d = fill_bot(PROMO_TIKTOK["data"])
+    task = Task(title=d["title"], category=d["category"], icon=d["icon"], description=d["description"],
+                price=Decimal(d["price"]), duration_min=d["duration_min"], per_user_limit=d["per_user_limit"],
+                min_seconds=d["min_seconds"], review_days=d["review_days"], status="draft", created_by=owner_id,
+                instruction="", proof_type="any")
+    session.add(task)
+    await session.flush()
+    await set_steps(session, task, [{"title": s["title"], "instruction": s["instruction"], "proof_type": s["proof"]}
+                                    for s in d["steps"]])
+    await set_setting(session, "seed_promo_tiktok", "1")
+    return task
+
 
 BUILTIN_TEMPLATES = [
+    PROMO_TIKTOK,
     {"name": "Оценка дизайна", "hint": "Сравнить варианты логотипа, баннера или экрана", "data": {"description": "Покажи 2–4 варианта и узнай, какой нравится людям и почему.", "title": "Выбрать лучший вариант дизайна", "category": "Дизайн", "price": "100",
      "duration_min": 10, "steps": [
         {"title": "Посмотреть варианты", "instruction": "Открой ссылку и посмотри все варианты", "proof": "none"},
@@ -1392,7 +1502,7 @@ BUILTIN_TEMPLATES = [
 async def list_templates(session: AsyncSession, user: User, admin_ids: set[int]) -> list[dict]:
     q = select(TaskTemplate).where((TaskTemplate.owner_id == user.id) | (TaskTemplate.owner_id.is_(None)))
     rows = (await session.execute(q.order_by(TaskTemplate.id.desc()))).scalars().all()
-    out = [{"id": None, "name": b["name"], "hint": b.get("hint", ""), "data": b["data"], "builtin": True, "mine": False}
+    out = [{"id": None, "name": b["name"], "hint": b.get("hint", ""), "data": fill_bot(b["data"]), "builtin": True, "mine": False}
            for b in BUILTIN_TEMPLATES]
     for r in rows:
         try:

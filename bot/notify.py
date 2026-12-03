@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from . import antifraud as AF
 from . import keyboards as kb
+from . import icons as I
 from . import services as S
 from . import texts as T
 from .config import settings
@@ -91,7 +92,7 @@ def new_tasks_text(tasks: list[Task], city: str | None, scope: str = "new") -> s
         return f"{int(x):,} ₽".replace(",", " ") if x == int(x) else f"{x:.2f} ₽".replace(".", ",")
     one, many = (T.NEW_TASKS_ONE, T.NEW_TASKS_MANY) if scope == "new" else (T.ALL_TASKS_ONE, T.ALL_TASKS_MANY)
     head = one if len(tasks) == 1 else many.format(n=len(tasks))
-    lines = [T.NEW_TASKS_LINE.format(title=h(t.title), price=rub(t.price), category=h(t.category),
+    lines = [T.NEW_TASKS_LINE.format(icon=I.emoji_for(t), title=h(t.title), price=rub(t.price), category=h(t.category),
                                      city=f" · 📍 {h(t.city)}" if t.city else "") for t in tasks[:6]]
     if len(tasks) > 6:
         lines.append(T.NEW_TASKS_MORE.format(n=len(tasks) - 6))

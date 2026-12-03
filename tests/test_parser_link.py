@@ -12,6 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 os.environ.setdefault("BOT_TOKEN", "123456:TEST")
 from aiogram import Bot  # noqa: E402
 
+from bot import services as S  # noqa: E402
 from bot.config import settings  # noqa: E402
 from bot.db import make_sessionmaker  # noqa: E402
 from bot.webapp import create_app  # noqa: E402
@@ -22,7 +23,8 @@ from test_webapp import TOKEN, init_data  # noqa: E402
 
 async def test_parser_link():
     engine = await fresh_engine()
-    client = TestClient(TestServer(create_app(Bot(TOKEN, session=FakeSession()), make_sessionmaker(engine), TOKEN)))
+    sm = make_sessionmaker(engine)
+    client = TestClient(TestServer(create_app(Bot(TOKEN, session=FakeSession()), sm, TOKEN)))
     await client.start_server()
     old = settings.PARSER_PORTAL_URL, settings.PARSER_PORTAL_SECRET
 
@@ -38,6 +40,14 @@ async def test_parser_link():
         assert st == 404 and r["error"] == "parser_off"
 
         settings.PARSER_PORTAL_URL, settings.PARSER_PORTAL_SECRET = "https://leads.example.test/", "s3cr3t"
+        # по умолчанию парсер выключен настройкой, даже если портал прописан
+        st, me = await call(501, "/api/me")
+        assert me["parser"] is False
+        st, r = await call(501, "/api/parser-link", "POST")
+        assert st == 404 and r["error"] == "parser_off"
+        async with sm() as s:
+            await S.set_setting(s, "parser_enabled", "1")
+            await s.commit()
         st, me = await call(501, "/api/me")
         assert me["parser"] is True and "s3cr3t" not in str(me)  # ключ не уходит в Mini App
         r = await client.post("/api/parser-link")

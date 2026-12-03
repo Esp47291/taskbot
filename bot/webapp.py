@@ -29,6 +29,7 @@ from . import analytics as A
 from . import antifraud as F
 from . import cryptopay as CP
 from . import geo as G
+from . import icons as I
 from . import notify
 from . import services as S
 from . import texts as T
@@ -159,6 +160,7 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
         "city_radius": t.city_radius or 0,
         "min_level": t.min_level or 0,
         "per_user_limit": t.per_user_limit,
+        "icon": I.key_for(t),
     }
     out["review_days"] = await S.review_days_for(session, t)
     if reveal:
@@ -237,7 +239,9 @@ async def me(request: web.Request) -> web.Response:
         "city_asked": user.city_asked,
         "notify_new": user.notify_new,
         "refuse": refuse,
-        "parser": bool(settings.PARSER_PORTAL_URL and settings.PARSER_PORTAL_SECRET),
+        "parser": bool(settings.PARSER_PORTAL_URL and settings.PARSER_PORTAL_SECRET)
+                  and await S.get_num(session, "parser_enabled") > 0,
+        "nearest_step_hours": float(await S.get_num(session, "nearest_step_hours")),
         "level": {**await S.user_level(session, user.id), "price_gate": float(await S.get_num(session, "level_price"))},
         "city_hidden": await S.city_hidden_count(session, user),
         "cities": S.POPULAR_CITIES,
@@ -288,7 +292,9 @@ def parser_trial_link(tg_user_id: int, first_name: str = "", now: float | None =
 
 
 async def parser_link(request: web.Request) -> web.Response:
-    """Новая ссылка на каждое нажатие и только для владельца проверенного initData."""
+    """Новая ссылка на каждое нажатие и только для владельца проверенного initData. Выключено настройкой parser_enabled."""
+    if await S.get_num(request["session"], "parser_enabled") <= 0:
+        raise ApiError("parser_off", 404)
     user = request["user"]
     await S.log_event(request["session"], user.id, "parser_link")
     return web.json_response({"url": parser_trial_link(user.id, request["tg_first_name"])})
@@ -649,7 +655,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "id": t.id, "title": t.title, "category": t.category, "description": t.description,
         "price": money(t.price), "duration_min": t.duration_min, "daily_limit": t.daily_limit,
         "total_limit": t.total_limit, "repeat_hours": t.repeat_hours, "min_seconds": t.min_seconds,
-        "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0,
+        "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0, "icon": t.icon, "icon_auto": I.key_for(t),
         "funnel": await S.step_funnel(session, t),
         "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
         "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t),
@@ -741,6 +747,11 @@ def _validate_task(data: dict, partial: bool) -> dict:
         if radius not in G.RADII:
             raise ApiError("bad_field", 400, field="city_radius")
         out["city_radius"] = radius
+    if "icon" in data:
+        icon = data["icon"] or None
+        if icon is not None and icon not in I.ICONS:
+            raise ApiError("bad_field", 400, field="icon")
+        out["icon"] = icon
     if "min_level" in data:
         try:
             lvl = int(data["min_level"])

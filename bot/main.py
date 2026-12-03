@@ -8,6 +8,7 @@ from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from aiogram.types import BotCommand, MenuButtonWebApp, WebAppInfo
 
+from . import services as S
 from .config import settings
 from .db import init_db, make_engine, make_sessionmaker
 from .handlers import admin, admin_tasks, common, messages, tasks, user
@@ -49,6 +50,13 @@ async def main() -> None:
         await bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(text="Открыть", web_app=WebAppInfo(url=settings.WEBAPP_URL))
         )
+    try:
+        S.BOT_USERNAME = (await bot.get_me()).username or ""
+        async with sessionmaker() as session:  # один раз: черновик «ролик в TikTok» в админку
+            if await S.seed_promo_task(session, min(settings.admin_ids, default=None)):
+                await session.commit()
+    except Exception:  # noqa: BLE001 — не мешаем запуску бота
+        logging.getLogger(__name__).exception("promo seed failed")
     dp = build_dispatcher(sessionmaker)
     sched = setup_scheduler(bot, sessionmaker)
     sched.start()

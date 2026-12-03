@@ -15,6 +15,7 @@ from .. import antifraud as AF
 from .. import notify
 from ..config import settings
 from ..utils import h
+from .. import icons as I
 
 router = Router(name="tasks")
 router.message.filter(F.chat.type == "private")
@@ -65,7 +66,7 @@ async def cb_category(call: CallbackQuery, session, user):
             return
         await call.message.edit_text(
             T.NEARBY_LIST.format(city=h(user.city or "")),
-            reply_markup=kb.task_list([(t.id, f"{t.title} · {S.fmt_money(t.price)}") for t in tasks]))
+            reply_markup=kb.task_list([(t.id, f"{I.emoji_for(t)} {t.title} · {S.fmt_money(t.price)}") for t in tasks]))
         return
     cat = await S.category_by_key(session, call.data.split(":", 1)[1])
     if not cat:
@@ -78,7 +79,7 @@ async def cb_category(call: CallbackQuery, session, user):
         return
     await call.message.edit_text(
         T.TASK_LIST.format(cat=h(cat)),
-        reply_markup=kb.task_list([(t.id, f"{t.title} · {S.fmt_money(t.price)}") for t in tasks]),
+        reply_markup=kb.task_list([(t.id, f"{I.emoji_for(t)} {t.title} · {S.fmt_money(t.price)}") for t in tasks]),
     )
 
 
@@ -102,7 +103,7 @@ async def cb_task(call: CallbackQuery, session, user):
     await call.answer()
     await call.message.edit_text(
         (f"⚠️ {h(hit['text'])}\n\n" if hit else "") + T.TASK_CARD.format(
-            title=h(task.title),
+            title=f"{I.emoji_for(task)} {h(task.title)}",
             description=h(task.description),
             price=S.fmt_money(task.price),
             duration=task.duration_min,
