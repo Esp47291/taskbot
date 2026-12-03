@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -80,7 +81,7 @@ class Task(Base):
     review_days: Mapped[int | None] = mapped_column(Integer)
     # когда задание стало «опубликовано» (ставится само при переходе в active) — для оповещений о новых
     published_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
-    icon: Mapped[str | None] = mapped_column(String(16))  # ключ из bot/icons.py; пусто — по сфере
+    icon_id: Mapped[int | None] = mapped_column(Integer)  # своя иконка (таблица icons); пусто — значок категории
     gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
     city: Mapped[str | None] = mapped_column(String(64))  # None — любой город
     city_radius: Mapped[int] = mapped_column(Integer, default=200)  # км вокруг города; 0 — только сам город
@@ -147,6 +148,17 @@ def _mark_published(mapper, connection, task: Task) -> None:
     prev = hist.deleted[0] if hist.deleted else None
     if task.published_at is None or (hist.has_changes() and prev is not None and prev != "active"):
         task.published_at = utcnow()
+
+
+class Icon(Base):
+    """Иконка задания, загруженная менеджером. Хранится уже пересобранной: квадрат 160×160, WebP."""
+    __tablename__ = "icons"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    sha: Mapped[str] = mapped_column(String(64), index=True)
+    owner_id: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class HiddenTask(Base):
@@ -364,7 +376,7 @@ MIGRATIONS_PG = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS notified_at TIMESTAMP DEFAULT NOW()",
     "ALTER TABLE users ALTER COLUMN notified_at DROP DEFAULT",
     "ALTER TABLE cooldown_rules ADD COLUMN IF NOT EXISTS titles TEXT NOT NULL DEFAULT '[]'",
-    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS icon VARCHAR(16)",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS icon_id INTEGER",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city_radius INTEGER NOT NULL DEFAULT 200",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_asset VARCHAR(8)",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_amount NUMERIC(18, 6)",

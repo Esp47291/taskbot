@@ -1,18 +1,18 @@
-"""«Ближайшие исполнители» (растущий радиус), иконки заданий, черновик «ролик в TikTok»."""
+"""«Ближайшие исполнители» (растущий радиус), свои иконки заданий, черновик «ролик в TikTok»."""
 from __future__ import annotations
 
+import io
 import os
 from datetime import timedelta
 from decimal import Decimal
 
+from aiohttp import FormData
 from aiohttp.test_utils import TestClient, TestServer
 
 os.environ.setdefault("BOT_TOKEN", "123456:TEST")
 from aiogram import Bot  # noqa: E402
 
 from bot import geo  # noqa: E402
-from bot import icons as I  # noqa: E402
-from bot import notify  # noqa: E402
 from bot import services as S  # noqa: E402
 from bot import webapp as W  # noqa: E402
 from bot.config import settings  # noqa: E402
@@ -69,19 +69,6 @@ async def test_nearest_radius_grows_and_notifies():
     await engine.dispose()
 
 
-def test_icons_auto_and_chat_text():
-    class T:  # noqa: D401 — простая заглушка задания
-        def __init__(self, title, category, icon=None):
-            self.title, self.category, self.icon = title, category, icon
-    assert I.key_for(T("Снять ролик в TikTok про наш бот", "Продвижение")) == "social"
-    assert I.key_for(T("Пройти опрос", "Опросы")) == "survey"
-    assert I.key_for(T("Что-то", "Своя сфера")) == "task"
-    assert I.key_for(T("Пройти опрос", "Опросы", icon="game")) == "game"
-    assert I.emoji_for_category("Дизайн") == "🎨"
-    t = Task(title="Оценить меню", category="Дизайн", price=Decimal(90), icon="food")
-    assert notify.new_tasks_text([t], None).splitlines()[2].startswith("🍔 «Оценить меню»")
-
-
 async def test_icon_field_tiktok_draft_and_template():
     settings.ADMIN_IDS = str(ADMIN)
     engine = await fresh_engine()
@@ -99,20 +86,44 @@ async def test_icon_field_tiktok_draft_and_template():
         await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MANAGER), "role": "manager"})
         base = {"title": "Опрос", "category": "Опросы", "price": "40", "status": "active",
                 "steps": [{"title": "Ответ", "instruction": "", "proof": "text"}]}
-        st, _ = await call(MANAGER, "POST", "/api/staff/tasks", json={**base, "icon": "bomb"})
-        assert st == 400
-        st, r = await call(MANAGER, "POST", "/api/staff/tasks", json={**base, "icon": "music", "city": "Казань", "city_radius": -1})
-        assert st == 200 and r["task"]["icon"] == "music" and r["task"]["city_radius"] == -1
+
+        # своя иконка: любая картинка → квадрат 160×160 WebP; та же картинка второй раз не дублируется
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (900, 500), (200, 60, 110)).save(buf, "JPEG")
+
+        async def upload(uid, raw, name="i.jpg"):
+            fd = FormData()
+            fd.add_field("file", raw, filename=name, content_type="image/jpeg")
+            return await call(uid, "POST", "/api/staff/icons", data=fd)
+
+        st, _ = await upload(KAZAN, buf.getvalue())
+        assert st == 403  # исполнитель не загружает
+        st, ic = await upload(MANAGER, buf.getvalue())
+        assert st == 200 and ic["url"] == f"/icons/{ic['id']}.webp"
+        st, ic2 = await upload(MANAGER, buf.getvalue())
+        assert ic2["id"] == ic["id"]
+        st, r = await upload(MANAGER, b"<svg onload=alert(1)>", "x.svg")
+        assert st == 400 and r["error"] == "bad_image"
+        resp = await client.get(ic["url"])
+        assert resp.status == 200 and resp.headers["Content-Type"] == "image/webp"
+        with Image.open(io.BytesIO(await resp.read())) as im:
+            assert im.size == (160, 160) and im.format == "WEBP"
+        _, r = await call(MANAGER, "GET", "/api/staff/icons")
+        assert [x["id"] for x in r["icons"]] == [ic["id"]]
+
+        st, r = await call(MANAGER, "POST", "/api/staff/tasks", json={**base, "icon_id": ic["id"], "city": "Казань", "city_radius": -1})
+        assert st == 200 and r["task"]["icon_url"] == ic["url"] and r["task"]["city_radius"] == -1
         await call(KAZAN, "POST", "/api/profile", json={"city": "Казань"})
         _, r = await call(KAZAN, "GET", "/api/tasks")
-        assert r["categories"][0]["tasks"][0]["icon"] == "music"
+        assert r["categories"][0]["tasks"][0]["icon_url"] == ic["url"]
 
         # черновик «ролик в TikTok» — один раз, со ссылкой на бота
         S.BOT_USERNAME = "Jobinside_bot"
         async with sm() as s:
             t = await S.seed_promo_task(s, ADMIN)
             await s.commit()
-            assert t and t.status == "draft" and t.price == Decimal(300) and t.icon == "social"
+            assert t and t.status == "draft" and t.price == Decimal(300)
             steps = await S.get_steps(s, t)
             assert "t.me/Jobinside_bot" in steps[0].instruction and "[[" in steps[1].instruction
             assert await S.seed_promo_task(s, ADMIN) is None  # второй раз не создаёт

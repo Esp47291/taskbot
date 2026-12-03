@@ -8,7 +8,6 @@ from aiogram.types import (
 )
 
 from . import texts as T
-from .icons import emoji_for_category
 
 
 def ib(text: str, data: str) -> InlineKeyboardButton:
@@ -53,8 +52,7 @@ def categories(items: list[tuple[str, str, int]], nearby: str | None = None) -> 
     """items: (key, name, available); nearby — подпись кнопки «Рядом с тобой», если есть задания для города"""
     rows = [[ib(nearby, "cat:~near")]] if nearby else []
     for key, name, n in items:
-        icon = emoji_for_category(name)
-        rows.append([ib(f"{icon} {name} ({n})" if n else f"❗️ {name}", f"cat:{key}" if n else "cat_na")])
+        rows.append([ib(f"{name} ({n})" if n else f"❗️ {name}", f"cat:{key}" if n else "cat_na")])
     rows.append([ib("⬅️ Назад в меню", "menu")])
     return ikb(*rows)
 

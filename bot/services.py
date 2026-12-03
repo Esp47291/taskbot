@@ -1420,7 +1420,7 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "steps")
 
 BOT_USERNAME = ""  # заполняется при запуске (bot.get_me) — для ссылки на бота в шаблонах
 
@@ -1439,7 +1439,7 @@ def fill_bot(value):
 
 PROMO_TIKTOK = {"name": "Ролик в TikTok о боте", "hint": "Исполнитель снимает и выкладывает ролик про наш бот",
                 "data": {
-    "title": "Снять ролик в TikTok про наш бот", "category": "Продвижение", "icon": "social", "price": "300",
+    "title": "Снять ролик в TikTok про наш бот", "category": "Продвижение", "price": "300",
     "duration_min": 30, "per_user_limit": 1, "min_seconds": 120, "review_days": 3,
     "description": "Сними короткий ролик о нашем боте и выложи в TikTok. Платим за честный ролик "
                    "с отметкой рекламы и ссылкой на бота.",
@@ -1466,7 +1466,7 @@ async def seed_promo_task(session: AsyncSession, owner_id: int | None) -> Task |
     if not owner_id or await get_setting(session, "seed_promo_tiktok") == "1":
         return None
     d = fill_bot(PROMO_TIKTOK["data"])
-    task = Task(title=d["title"], category=d["category"], icon=d["icon"], description=d["description"],
+    task = Task(title=d["title"], category=d["category"], description=d["description"],
                 price=Decimal(d["price"]), duration_min=d["duration_min"], per_user_limit=d["per_user_limit"],
                 min_seconds=d["min_seconds"], review_days=d["review_days"], status="draft", created_by=owner_id,
                 instruction="", proof_type="any")

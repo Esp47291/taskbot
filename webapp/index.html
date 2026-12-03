@@ -143,9 +143,11 @@ details.ri .ri-body{display:flex;flex-direction:column;gap:8px;padding:8px 0 4px
 .cdc .box.on{background:var(--accent);border-color:var(--accent)}.cdc .box.part{border-color:var(--accent);color:var(--accent)}
 .cdt{display:flex;align-items:center;gap:10px;width:100%;min-height:40px;background:none;border:0;padding:4px 0;cursor:pointer;text-align:left;font:inherit;font-size:14px;color:var(--ink);line-height:1.3}
 .cdt .box{width:20px;height:20px;border-radius:6px}.cdt:disabled{cursor:default;opacity:.7}
-.icogrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px}
-.ico{display:flex;flex-direction:column;align-items:center;gap:4px;min-height:60px;padding:8px 2px;border-radius:14px;border:1px solid var(--line);background:#fff;color:var(--ink2);font:600 11px/1.1 Manrope,sans-serif;cursor:pointer}
-.ico.on{border-color:var(--accent);background:rgba(196,74,110,.08);color:var(--rose)}
+.ticon{width:100%;height:100%;object-fit:cover;border-radius:inherit;display:block}
+.glyph:has(.ticon),.tile:has(.ticon){padding:0;overflow:hidden;background:#fff}
+.icolib{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.icothumb{width:48px;height:48px;padding:0;border-radius:14px;border:2px solid transparent;overflow:hidden;background:#fff;cursor:pointer}
+.icothumb img{width:100%;height:100%;object-fit:cover;display:block}.icothumb.on{border-color:var(--accent)}
 .nearest{display:flex;align-items:center;gap:10px;width:100%;margin-top:4px;padding:10px 12px;border-radius:16px;border:1px solid var(--line);background:#fff;color:var(--ink2);cursor:pointer;font:inherit;font-size:14px}
 .nearest b{color:var(--ink)}.nearest.on{border-color:var(--accent);background:rgba(196,74,110,.06);color:var(--rose)}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:rgba(43,26,31,.94);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
@@ -278,7 +280,6 @@ const ICON_SET = {
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
   task: '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
 };
-const ICON_LABEL = { design: 'Дизайн', survey: 'Опрос', ux: 'Тест', fashion: 'Мода', video: 'Видео', social: 'Соцсети', photo: 'Фото', place: 'На месте', food: 'Еда', shop: 'Покупки', text: 'Текст', data: 'Разметка', music: 'Музыка', game: 'Игры', star: 'Оценка', chat: 'Общение', task: 'Задание' };
 const AUTO_ICON = [[/tik ?tok|тик ?ток|соцсет|инст|reels|рилс|youtube|ютуб|продвиж|vk|вконтакт/i, 'social'], [/видео|ролик|клип/i, 'video'], [/диз|лого|баннер|иллюстр/i, 'design'],
   [/опрос|анкет/i, 'survey'], [/ux|тест|сайт|прилож|сценари/i, 'ux'], [/мод|одеж|стил|обув/i, 'fashion'], [/размет|данн|классиф/i, 'data'], [/фото|снимок|сфотограф/i, 'photo'],
   [/кафе|ресторан|офлайн|магазин на|точк|на месте|сходи|посети|карт/i, 'place'], [/ед[аыу]|достав|кухн|меню|рецепт/i, 'food'], [/покуп|товар|маркетплейс|корзин/i, 'shop'],
@@ -286,7 +287,7 @@ const AUTO_ICON = [[/tik ?tok|тик ?ток|соцсет|инст|reels|рил�
 const iconKey = (...texts) => { for (const x of texts) for (const [re, k] of AUTO_ICON) if (x && re.test(String(x))) return k; return 'task'; };
 const svgIcon = (k, size = 24) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_SET[k] || ICON_SET.task}</svg>`;
 const catIcon = (cat, size = 24) => svgIcon(iconKey(cat), size);
-const taskIcon = (t, size = 24) => svgIcon((t && ICON_SET[t.icon] ? t.icon : iconKey(t && t.category, t && t.title)), size);
+const taskIcon = (t, size = 24) => t && (t.icon_url || t.iconUrl) ? `<img class="ticon" src="${esc(t.icon_url || t.iconUrl)}" alt="" loading="lazy">` : svgIcon(iconKey(t && t.category, t && t.title), size);
 const glyphFor = (cat, t) => { let h = 0; for (const ch of String(cat)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return [t ? taskIcon(t) : catIcon(cat), GLYPH_BG[h % GLYPH_BG.length], 'var(--rose)']; };
 const starsTxt = (o) => o && o.rating ? `★ ${o.rating.toFixed(1)} <span class="muted">(${o.rating_count})</span>` : '<span class="muted">новый</span>';
 
@@ -1420,7 +1421,7 @@ async function viewTaskEditor(id, tplData, startStep) {
   const t = isNew ? { ...blank, ...(tplData || {}) } : (await api('/api/staff/tasks/' + id)).task;
   state.templates = tpls.templates;
   state.fee = list.fee;
-  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, rdays: t.review_days || null, icon: t.icon || null,
+  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, rdays: t.review_days || null, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
     step: isNew ? (startStep ?? 0) : 1 };
   const draft = isNew && startStep == null ? draftLoad() : null;
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
@@ -1465,8 +1466,10 @@ async function viewTaskEditor(id, tplData, startStep) {
           <div class="chips wrap" id="catChips">${cats.map((c) => `<button class="chip sm ${c === t.category ? 'on' : ''}" data-action="wcat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
           <input type="text" id="f_category" maxlength="64" value="${esc(t.category)}" placeholder="Или впиши свою" aria-label="Категория" aria-describedby="e_category">
           <span class="err" id="e_category" data-err="category"></span></div>
-        <div class="f"><span>Иконка</span><div class="icogrid" id="icoGrid">${icoGrid(t.category, t.title)}</div>
-          <span class="hint">«Авто» — подберём по категории и названию. Видна в списке заданий и в чате с ботом</span></div>
+        <div class="f"><span>Иконка <span class="muted" style="font-weight:400">· можно пропустить</span></span>
+          <div class="row" style="gap:12px;align-items:center" id="icoBox">${icoBox()}</div>
+          <span class="hint">Своя картинка, лучше квадратная и без мелкого текста. Без неё покажем значок категории</span>
+          <div class="icolib" id="icoLib"></div><input type="file" id="icoFile" accept="image/png,image/jpeg,image/webp" hidden></div>
         <label class="f"><span>Описание <span class="muted" style="font-weight:400">· можно пропустить</span></span><textarea id="f_description" rows="3" maxlength="1500" placeholder="Зачем это нужно и что получится в итоге">${esc(t.description)}</textarea>
           <span class="hint">Его видят все, ещё до взятия. Ссылки и закрытые детали пиши в этапах: их покажем только тому, кто взял задание</span></label>
       </div>
@@ -1551,8 +1554,10 @@ function drawWiz() {
   }
   document.body.classList.toggle('has-wizbar', !bar.hidden);
   if (n === 4) drawPreview();
+  if (n === 1) (state.icoLib ? icoLibDraw() : icoLibLoad());
   window.scrollTo(0, 0);
 }
+document.addEventListener('change', (ev) => { if (ev.target && ev.target.id === 'icoFile') icoUpload(ev.target.files && ev.target.files[0]); });
 function wizCheck(n) {
   const v = (k) => document.getElementById('f_' + k).value.trim();
   const errs = [];
@@ -1626,15 +1631,38 @@ function drawPreview() {
     ? `<div class="banner"><b>Стоит проверить</b>${w.map((x) => `<span class="small" style="color:var(--ink2)">• ${esc(x)}</span>`).join('')}<span class="tiny muted">Это подсказки. ${state.edit.isNew ? 'Опубликовать' : 'Сохранить'} можно и так</span></div>`
     : `<div class="tip ok">Всё на месте, можно публиковать</div>`;
 }
-function icoGrid(cat, title) {
-  const val = (id) => (document.getElementById(id) || {}).value;
-  const cur = state.edit ? state.edit.icon : null, auto = iconKey(cat ?? val('f_category'), title ?? val('f_title'));
-  return [`<button class="ico${cur ? '' : ' on'}" data-action="wicon" data-v="" aria-pressed="${!cur}" title="Авто">${svgIcon(auto, 22)}<span>Авто</span></button>`,
-    ...Object.keys(ICON_SET).filter((k) => k !== 'task').map((k) => `<button class="ico${cur === k ? ' on' : ''}" data-action="wicon" data-v="${k}" aria-pressed="${cur === k}" title="${ICON_LABEL[k]}">${svgIcon(k, 22)}<span>${ICON_LABEL[k]}</span></button>`)].join('');
+function icoBox() {
+  const e = state.edit || {}, val = (id) => (document.getElementById(id) || {}).value;
+  const prev = e.iconUrl ? `<img class="ticon" src="${esc(e.iconUrl)}" alt="Иконка задания">` : catIcon(val('f_category') || e.cat0 || '', 26);
+  return `<div class="tile" style="width:56px;height:56px;border-radius:18px;flex-shrink:0">${prev}</div>
+    <button class="btn soft" style="height:40px;padding:0 14px" data-action="ico-up">${e.iconUrl ? 'Заменить' : 'Загрузить'}</button>
+    ${e.iconUrl ? '<button class="btn link" style="height:40px;padding:0 8px" data-action="ico-clear">Убрать</button>' : ''}`;
+}
+async function icoLibLoad() {
+  const box = document.getElementById('icoLib'); if (!box) return;
+  try { const { icons } = await api('/api/staff/icons'); state.icoLib = icons; } catch (e) { return; }
+  icoLibDraw();
+}
+function icoLibDraw() {
+  const box = document.getElementById('icoLib'), icons = state.icoLib || []; if (!box) return;
+  box.innerHTML = icons.length ? `<span class="tiny muted" style="width:100%">Загруженные раньше — нажми, чтобы выбрать:</span>${icons.map((i) => `<button class="icothumb${state.edit && state.edit.iconId === i.id ? ' on' : ''}" data-action="ico-pick" data-id="${i.id}" data-url="${esc(i.url)}" aria-label="Выбрать эту иконку"><img src="${esc(i.url)}" alt="" loading="lazy"></button>`).join('')}` : '';
+}
+function icoRedraw() { const b = document.getElementById('icoBox'); if (b) b.innerHTML = icoBox(); icoLibDraw(); }
+async function icoUpload(file) {
+  if (!file) return;
+  const btn = document.querySelector('[data-action="ico-up"]'); if (btn) { btn.disabled = true; btn.textContent = 'Загружаю…'; }
+  try {
+    const small = await shrinkImage(file, 512, 0.9), fd = new FormData(); fd.append('file', small, 'icon.jpg');
+    const r = await api('/api/staff/icons', { body: fd });
+    state.edit.iconId = r.id; state.edit.iconUrl = r.url;
+    if (!(state.icoLib || []).some((i) => i.id === r.id)) state.icoLib = [r, ...(state.icoLib || [])];
+    haptic('ok'); draftSave();
+  } catch (e) {}
+  icoRedraw();
 }
 function radiusHint(r) {
   const h = (state.me && state.me.nearest_step_hours) || 3;
-  return r === -1 ? `Сначала задание видят только в самом городе. Если его не разобрали, каждые ${h} ч круг растёт: 100 → 200 → 300 → 500 → 1000 км, потом его видят все. Так берут самые ближние`
+  return r === -1 ? `Сначала задание видят только в самом городе. Если его не разобрали, каждые ${h} ч круг растёт: 100 → 200 → 300 → 500 → 1000 км, потом его видят все. Так берут самые ближние. Нажми ещё раз, чтобы выключить`
     : 'Задание увидят жители города и тех, кто живёт в радиусе от него, по прямой';
 }
 function rdaysChips() {
@@ -1647,7 +1675,7 @@ function collectTask() {
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, icon: state.edit.icon || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
+    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
@@ -1791,8 +1819,10 @@ document.addEventListener('click', async (e) => {
     else if (act === 'draft-drop') { draftDrop(); el.closest('.banner').remove(); toast('Черновик удалён'); }
     else if (act === 'wgo') wizGo(+el.dataset.s);
     else if (act === 'wnext') wizGo(state.edit.step + 1);
-    else if (act === 'wcat') { const i = document.getElementById('f_category'); i.value = el.dataset.v; if (state.edit && !state.edit.icon && document.getElementById('icoGrid')) document.getElementById('icoGrid').innerHTML = icoGrid(); setErr('category', ''); el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
-    else if (act === 'wicon') { state.edit.icon = el.dataset.v || null; document.getElementById('icoGrid').innerHTML = icoGrid(); haptic(); draftSave(); }
+    else if (act === 'wcat') { const i = document.getElementById('f_category'); i.value = el.dataset.v; if (state.edit && !state.edit.iconUrl && document.getElementById('icoBox')) document.getElementById('icoBox').innerHTML = icoBox(); setErr('category', ''); el.parentElement.querySelectorAll('.chip').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
+    else if (act === 'ico-up') { const f = document.getElementById('icoFile'); if (f) { f.value = ''; f.click(); } }
+    else if (act === 'ico-clear') { state.edit.iconId = null; state.edit.iconUrl = null; haptic(); draftSave(); icoRedraw(); }
+    else if (act === 'ico-pick') { state.edit.iconId = +el.dataset.id; state.edit.iconUrl = el.dataset.url; haptic(); draftSave(); icoRedraw(); }
     else if (act === 'wrdays') { state.edit.rdays = el.dataset.v ? +el.dataset.v : null; document.getElementById('rdays').innerHTML = rdaysChips(); haptic(); draftSave(); }
     else if (act === 'wprice') { document.getElementById('f_price').value = el.dataset.v; setErr('price', ''); drawFee(); haptic(); draftSave(); }
     else if (act === 'wdur') { document.getElementById('f_duration_min').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
@@ -1802,7 +1832,9 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tpl-del') { if (!(await confirmTg(`Удалить шаблон «${el.dataset.n}»? Задания, созданные по нему, останутся.`))) return; await api(`/api/staff/templates/${el.dataset.id}/delete`, { method: 'POST' }); toast('Шаблон удалён'); viewTaskEditor('new', null, 0); }
     else if (act === 'task-del') { if (!(await confirmTg('Удалить задание? Оно исчезнет у всех. Если по нему уже платили, в базе останется только история выплат.'))) return; el.disabled = true; try { const r = await api(`/api/staff/tasks/${state.edit.id}/delete`, { method: 'POST' }); haptic('ok'); toast(r.full ? 'Задание удалено полностью' : 'Задание удалено, история выплат сохранена'); state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff'; } catch (err) { el.disabled = false; } }
     else if (act === 'egender') { state.edit.gender = el.dataset.g; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
-    else if (act === 'eradius') { state.edit.radius = +el.dataset.r; document.querySelectorAll('#radiusBox [data-action="eradius"]').forEach((b) => { b.classList.toggle('on', +b.dataset.r === state.edit.radius); b.setAttribute('aria-pressed', +b.dataset.r === state.edit.radius); });
+    else if (act === 'eradius') { const r = +el.dataset.r;
+      if (r === -1 && state.edit.radius === -1) state.edit.radius = state.edit.prevRadius ?? 0;  // второе нажатие — выключить
+      else { if (r === -1) state.edit.prevRadius = state.edit.radius; state.edit.radius = r; } document.querySelectorAll('#radiusBox [data-action="eradius"]').forEach((b) => { b.classList.toggle('on', +b.dataset.r === state.edit.radius); b.setAttribute('aria-pressed', +b.dataset.r === state.edit.radius); });
       const hint = document.getElementById('radiusHint'); if (hint) hint.textContent = radiusHint(state.edit.radius); haptic(); draftSave(); }
     else if (act === 'elevel') { state.edit.minLevel = +el.dataset.l; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
     else if (act === 'per') { state.edit.per = Math.max(0, state.edit.per + +el.dataset.d); drawPer(); haptic(); draftSave(); }
@@ -1855,7 +1887,7 @@ document.addEventListener('input', (e) => {
     if (t.id && t.id.startsWith('f_')) setErr(t.id.slice(2), '');
     if (t.dataset.step != null && t.dataset.k === 'title') setErr('step' + t.dataset.step, '');
     if (t.id === 'f_category') document.querySelectorAll('#catChips .chip').forEach((b) => b.classList.toggle('on', b.dataset.v === t.value.trim()));
-    if ((t.id === 'f_category' || t.id === 'f_title') && state.edit && !state.edit.icon && document.getElementById('icoGrid')) document.getElementById('icoGrid').innerHTML = icoGrid();
+    if (t.id === 'f_category' && state.edit && !state.edit.iconUrl && document.getElementById('icoBox')) document.getElementById('icoBox').innerHTML = icoBox();
     if (['f_price', 'f_total_limit', 'f_duration_min'].includes(t.id)) drawFee();
     if (t.id === 'f_city') document.getElementById('radiusBox').hidden = !t.value.trim();
     draftSave(); return;

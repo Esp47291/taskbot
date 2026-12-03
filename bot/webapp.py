@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import hashlib
+import io
 import hmac
 import json
 import logging
@@ -29,12 +30,11 @@ from . import analytics as A
 from . import antifraud as F
 from . import cryptopay as CP
 from . import geo as G
-from . import icons as I
 from . import notify
 from . import services as S
 from . import texts as T
 from .config import settings
-from .db import CooldownRule, Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
+from .db import CooldownRule, Icon, Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
 from .middlewares import is_subscribed, subscribe_link
 from .utils import h
 
@@ -160,7 +160,7 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
         "city_radius": t.city_radius or 0,
         "min_level": t.min_level or 0,
         "per_user_limit": t.per_user_limit,
-        "icon": I.key_for(t),
+        "icon_url": icon_url(t.icon_id),
     }
     out["review_days"] = await S.review_days_for(session, t)
     if reveal:
@@ -655,7 +655,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "id": t.id, "title": t.title, "category": t.category, "description": t.description,
         "price": money(t.price), "duration_min": t.duration_min, "daily_limit": t.daily_limit,
         "total_limit": t.total_limit, "repeat_hours": t.repeat_hours, "min_seconds": t.min_seconds,
-        "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0, "icon": t.icon, "icon_auto": I.key_for(t),
+        "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0, "icon_id": t.icon_id, "icon_url": icon_url(t.icon_id),
         "funnel": await S.step_funnel(session, t),
         "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
         "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t),
@@ -747,11 +747,14 @@ def _validate_task(data: dict, partial: bool) -> dict:
         if radius not in G.RADII:
             raise ApiError("bad_field", 400, field="city_radius")
         out["city_radius"] = radius
-    if "icon" in data:
-        icon = data["icon"] or None
-        if icon is not None and icon not in I.ICONS:
-            raise ApiError("bad_field", 400, field="icon")
-        out["icon"] = icon
+    if "icon_id" in data:
+        icon_id = data["icon_id"] or None
+        if icon_id is not None:
+            try:
+                icon_id = int(icon_id)
+            except (TypeError, ValueError):
+                raise ApiError("bad_field", 400, field="icon_id")
+        out["icon_id"] = icon_id
     if "min_level" in data:
         try:
             lvl = int(data["min_level"])
@@ -1028,6 +1031,80 @@ async def support_reply_user(request: web.Request) -> web.Response:
     await session.commit()
     await notify.new_ticket(request.app[BOT], session, t, user, followup=text)
     return web.json_response({"ok": True})
+
+
+# ---------------------------------------------------------------- свои иконки заданий
+ICON_SIZE = 160
+ICON_MAX_UPLOAD = 5 * 1024 * 1024
+
+
+def icon_url(icon_id: int | None) -> str | None:
+    return f"/icons/{icon_id}.webp" if icon_id else None
+
+
+def make_icon(raw: bytes) -> bytes:
+    """Пересобираем картинку сами: квадрат по центру, 160×160, WebP. Наружу уходит только то, что нарисовал Pillow."""
+    from PIL import Image, ImageOps
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format not in ("PNG", "JPEG", "WEBP", "GIF"):
+                raise ApiError("bad_image", 400)
+            im.seek(0)
+            im = ImageOps.exif_transpose(im).convert("RGBA")
+            im = ImageOps.fit(im, (ICON_SIZE, ICON_SIZE), Image.LANCZOS)
+            out = io.BytesIO()
+            im.save(out, "WEBP", quality=88, method=6)
+            return out.getvalue()
+    except ApiError:
+        raise
+    except Exception:  # noqa: BLE001 — битый или не картинка
+        raise ApiError("bad_image", 400)
+
+
+async def staff_icon_upload(request: web.Request) -> web.Response:
+    if not request["is_staff"]:
+        raise ApiError("forbidden", 403)
+    form = await request.post()
+    f = form.get("file")
+    if not isinstance(f, web.FileField):
+        raise ApiError("bad_image", 400)
+    raw = f.file.read(ICON_MAX_UPLOAD + 1)
+    if len(raw) > ICON_MAX_UPLOAD:
+        raise ApiError("too_big", 413)
+    data = await asyncio.to_thread(make_icon, raw)
+    sha = hashlib.sha256(data).hexdigest()
+    session = request["session"]
+    icon = (await session.execute(select(Icon).where(Icon.sha == sha))).scalars().first()
+    if icon is None:  # та же картинка второй раз — не дублируем
+        icon = Icon(data=data, sha=sha, owner_id=request["user"].id)
+        session.add(icon)
+        await session.flush()
+    return web.json_response({"id": icon.id, "url": icon_url(icon.id)})
+
+
+async def staff_icons(request: web.Request) -> web.Response:
+    """Недавно загруженные иконки — выбрать повторно. Менеджер видит свои, админ — все."""
+    if not request["is_staff"]:
+        raise ApiError("forbidden", 403)
+    q = select(Icon.id).order_by(Icon.id.desc()).limit(40)
+    if not request["is_admin"]:
+        q = q.where(Icon.owner_id == request["user"].id)
+    ids = (await request["session"].execute(q)).scalars().all()
+    return web.json_response({"icons": [{"id": i, "url": icon_url(i)} for i in ids]})
+
+
+async def icon_file(request: web.Request) -> web.Response:
+    """Картинка иконки — без авторизации (её грузит <img>), кэш навсегда: содержимое по id не меняется."""
+    try:
+        icon_id = int(request.match_info["icon_id"])
+    except ValueError:
+        raise web.HTTPNotFound()
+    async with request.app[SM]() as session:
+        icon = await session.get(Icon, icon_id)
+    if icon is None:
+        raise web.HTTPNotFound()
+    return web.Response(body=icon.data, content_type="image/webp", headers={
+        "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"})
 
 
 def require_admin(request):
@@ -1671,6 +1748,9 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/staff/withdrawals", staff_withdrawals)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/{action:paid|reject}", staff_withdrawal_action)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/cryptopay", staff_withdrawal_cryptopay)
+    r.add_get("/icons/{icon_id}.webp", icon_file)
+    r.add_get("/api/staff/icons", staff_icons)
+    r.add_post("/api/staff/icons", staff_icon_upload)
     r.add_get("/api/staff/announce", staff_announce)
     r.add_post("/api/staff/announce", staff_announce_mode)
     r.add_post("/api/staff/announce/send", staff_announce_send)
