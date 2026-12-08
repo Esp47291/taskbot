@@ -81,6 +81,10 @@ class Task(Base):
     review_days: Mapped[int | None] = mapped_column(Integer)
     # когда задание стало «опубликовано» (ставится само при переходе в active) — для оповещений о новых
     published_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    # отлёжка: через сколько часов после выполнения человек снова может взять такое же задание (по названию,
+    # у любого менеджера) или любое из той же сферы. None — общая настройка cd_default_hours, 0 — без отлёжки
+    cd_hours: Mapped[int | None] = mapped_column(Integer)
+    cd_scope: Mapped[str] = mapped_column(String(8), default="title")  # title / category
     icon_id: Mapped[int | None] = mapped_column(Integer)  # своя иконка (таблица icons); пусто — значок категории
     gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
     city: Mapped[str | None] = mapped_column(String(64))  # None — любой город
@@ -377,6 +381,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE users ALTER COLUMN notified_at DROP DEFAULT",
     "ALTER TABLE cooldown_rules ADD COLUMN IF NOT EXISTS titles TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS icon_id INTEGER",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cd_hours INTEGER",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cd_scope VARCHAR(8) NOT NULL DEFAULT 'title'",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city_radius INTEGER NOT NULL DEFAULT 200",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_asset VARCHAR(8)",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_amount NUMERIC(18, 6)",

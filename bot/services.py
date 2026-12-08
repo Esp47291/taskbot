@@ -101,6 +101,9 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "parser_enabled": "0",  # кнопка пробного доступа к парсеру в Mini App (нужны ещё PARSER_PORTAL_* в .env)
     "refuse_free": "1",  # отказов от задания за сутки без последствий
     "refuse_block_hours": "24",  # на сколько часов закрыть взятие заданий после лишнего отказа; 0 = выкл.
+    # общая отлёжка для заданий без своей: через сколько часов снова можно такое же задание (0 — выкл.)
+    "cd_default_hours": "0",
+    "cd_default_scope": "title",  # title — такое же задание (по названию), category — любое из той же сферы
 }
 
 SETTING_LABELS: dict[str, str] = {
@@ -159,6 +162,8 @@ async def get_num(session: AsyncSession, key: str) -> Decimal:
 
 async def set_setting(session: AsyncSession, key: str, value: str) -> None:
     session.info.pop(key, None)
+    if key.startswith("cd_default"):
+        session.info.pop("cd_general", None)
     row = await session.get(Setting, key)
     if row:
         row.value = value
@@ -387,7 +392,10 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
             return "cooldown", f"Снова можно через {hours} ч"
     hit = await cooldown_hit(session, user_id, task)
     if hit and hit["mode"] == "block":
-        return "similar", f"Похожее было {ago_text(hit['last'])}, снова можно {to_local(hit['until']).strftime('%d.%m в %H:%M')}"
+        when = to_local(hit["until"]).strftime("%d.%m в %H:%M")
+        if getattr(hit["rule"], "scope", None) == "title":
+            return "similar", f"Такое задание ты делал {ago_text(hit['last'])}, снова можно {when}"
+        return "similar", f"Похожее было {ago_text(hit['last'])}, снова можно {when}"
     return None, ""
 
 
@@ -548,6 +556,44 @@ async def new_tasks_for_users(session: AsyncSession, respect_gap: bool = True, s
 COOLDOWN_TEXT = ("Задания из категорий {категории} можно выполнять не чаще раза в {срок}. "
                  "Ты делал похожее {когда}, поэтому отчёт могут отклонить.")
 COOLDOWN_SUB = ("submitted", "approved", "rejected")  # участие уже было, даже если отчёт отклонили
+CD_SCOPES = ("title", "category")
+CD_HOURS_MAX = 24 * 60
+TASK_CD_TEXT = {
+    "title": "Такое задание можно выполнять не чаще раза в {срок}. Ты делал его {когда}.",
+    "category": "Задания из категории {категории} можно выполнять не чаще раза в {срок}. Ты делал похожее {когда}.",
+}
+
+
+async def cd_general(session: AsyncSession) -> tuple[int, str]:
+    """Общая отлёжка: часы и на что действует."""
+    if "cd_general" not in session.info:
+        hours = max(0, int(await get_num(session, "cd_default_hours")))
+        scope = await get_setting(session, "cd_default_scope")
+        session.info["cd_general"] = (hours, scope if scope in CD_SCOPES else "title")
+    return session.info["cd_general"]
+
+
+async def task_cooldown(session: AsyncSession, task: Task) -> tuple[int, str, bool]:
+    """Отлёжка задания: часы, на что (title/category) и своя ли она (False — взята общая)."""
+    if task.cd_hours is not None:
+        return max(0, task.cd_hours), (task.cd_scope if task.cd_scope in CD_SCOPES else "title"), True
+    hours, scope = await cd_general(session)
+    return hours, scope, False
+
+
+async def task_cd_rule(session: AsyncSession, task: Task) -> CooldownRule | None:
+    """Отлёжка задания в виде правила кулдауна (в базу не сохраняется) — чтобы проверять её тем же кодом.
+    Своя отлёжка считает и повторы этого же задания; общая — нет: их задаёт пауза между повторами."""
+    hours, scope, own = await task_cooldown(session, task)
+    if hours <= 0:
+        return None
+    rule = CooldownRule(id=None, title="Отлёжка задания" if own else "Общая отлёжка",
+                        categories=json.dumps([task.category] if scope == "category" else [], ensure_ascii=False),
+                        titles=json.dumps([task.title] if scope == "title" else [], ensure_ascii=False),
+                        hours=hours, mode="block", text=TASK_CD_TEXT[scope], active=True)
+    rule.scope = scope
+    rule.exclude_task = None if own else task.id
+    return rule
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -631,6 +677,9 @@ async def cooldown_hit(session: AsyncSession, user_id: int, task: Task, at: date
     """Делал ли человек похожее задание слишком недавно. at — момент проверки (для отчёта — его начало).
     Если сработало несколько правил, важнее то, что запрещает, затем то, что дольше держит."""
     rules = [r for r in await cooldown_rules(session) if r.hours > 0 and rule_matches(r, task)]
+    own = await task_cd_rule(session, task)
+    if own is not None:
+        rules.append(own)
     if not rules:
         return None
     now = at or utcnow()
@@ -643,6 +692,8 @@ async def cooldown_hit(session: AsyncSession, user_id: int, task: Task, at: date
                     when >= now - timedelta(hours=r.hours), when <= now))
         if exclude_sub:
             q = q.where(Submission.id != exclude_sub)
+        if getattr(r, "exclude_task", None):
+            q = q.where(Submission.task_id != r.exclude_task)
         last = (await session.execute(q)).scalar()
         if last is None:
             continue
@@ -1420,7 +1471,7 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "steps")
 
 BOT_USERNAME = ""  # заполняется при запуске (bot.get_me) — для ссылки на бота в шаблонах
 

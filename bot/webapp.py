@@ -163,6 +163,9 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
         "icon_url": icon_url(t.icon_id),
     }
     out["review_days"] = await S.review_days_for(session, t)
+    if full:
+        cd_hours, cd_scope, _ = await S.task_cooldown(session, t)
+        out["cooldown"] = {"hours": cd_hours, "scope": cd_scope, "category": t.category} if cd_hours else None
     if reveal:
         out["steps"] = steps
     elif full:
@@ -659,6 +662,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "funnel": await S.step_funnel(session, t),
         "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
         "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t),
+        "cd_hours": t.cd_hours, "cd_scope": t.cd_scope or "title",
         "owner": {"id": owner.id, "name": owner.full_name} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
     }
@@ -708,7 +712,13 @@ async def staff_tasks(request: web.Request) -> web.Response:
     return web.json_response({"tasks": [await staff_task_json(session, t) for t in tasks],
                               "categories": await S.active_categories(session),
                               "fee": {"percent": float(await S.get_num(session, "fee_percent")),
-                                      "min": float(await S.get_num(session, "fee_min"))}})
+                                      "min": float(await S.get_num(session, "fee_min"))},
+                              "cd_general": await cd_general_json(session)})
+
+
+async def cd_general_json(session) -> dict:
+    hours, scope = await S.cd_general(session)
+    return {"hours": hours, "scope": scope}
 
 
 def _validate_task(data: dict, partial: bool) -> dict:
@@ -775,6 +785,22 @@ def _validate_task(data: dict, partial: bool) -> dict:
             if not 1 <= v <= S.REVIEW_DAYS_MAX:
                 raise ApiError("bad_field", 400, field="review_days")
             out["review_days"] = v
+    if "cd_hours" in data:  # пусто — общая отлёжка, 0 — без отлёжки, иначе своя (в часах)
+        v = data["cd_hours"]
+        if v is None or v == "":
+            out["cd_hours"] = None
+        else:
+            try:
+                v = int(v)
+            except (TypeError, ValueError):
+                raise ApiError("bad_field", 400, field="cd_hours")
+            if not 0 <= v <= S.CD_HOURS_MAX:
+                raise ApiError("bad_field", 400, field="cd_hours")
+            out["cd_hours"] = v
+    if "cd_scope" in data:
+        if data["cd_scope"] not in S.CD_SCOPES:
+            raise ApiError("bad_field", 400, field="cd_scope")
+        out["cd_scope"] = data["cd_scope"]
     if "status" in data:
         if data["status"] not in ("draft", "active", "archived"):
             raise ApiError("bad_field", 400, field="status")
@@ -1212,7 +1238,23 @@ async def staff_cooldowns(request: web.Request) -> web.Response:
     return web.json_response({
         "rules": [cooldown_json(r) for r in rules], "categories": sorted(catalog),
         "catalog": {c: sorted(v.values(), key=str.lower) for c, v in sorted(catalog.items())},
-        "default_text": S.COOLDOWN_TEXT})
+        "default_text": S.COOLDOWN_TEXT, "general": await cd_general_json(session)})
+
+
+async def staff_cooldown_general(request: web.Request) -> web.Response:
+    """Общая отлёжка — для всех заданий, где менеджер не задал свою."""
+    require_admin(request)
+    session, data = request["session"], await body(request)
+    try:
+        hours = int(data.get("hours") or 0)
+    except (TypeError, ValueError):
+        raise ApiError("bad_hours")
+    if not 0 <= hours <= S.CD_HOURS_MAX:
+        raise ApiError("bad_hours")
+    scope = data.get("scope") if data.get("scope") in S.CD_SCOPES else "title"
+    await S.set_setting(session, "cd_default_hours", str(hours))
+    await S.set_setting(session, "cd_default_scope", scope)
+    return web.json_response({"general": await cd_general_json(session)})
 
 
 async def staff_cooldown_save(request: web.Request) -> web.Response:
@@ -1757,6 +1799,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post("/api/staff/announce/preview", staff_announce_preview)
     r.add_get("/api/staff/cooldowns", staff_cooldowns)
     r.add_post("/api/staff/cooldowns", staff_cooldown_save)
+    r.add_post("/api/staff/cooldowns/general", staff_cooldown_general)
     r.add_post("/api/staff/cooldowns/{rule_id}/delete", staff_cooldown_delete)
     r.add_get("/api/staff/settings", staff_settings)
     r.add_post("/api/staff/settings", staff_settings)

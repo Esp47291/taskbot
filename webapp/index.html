@@ -563,7 +563,7 @@ async function viewTask(id) {
       <div class="row wrap" style="gap:6px">${proofSummary(t.proofs || [], false)}</div>
       <div class="row" style="gap:10px;align-items:flex-start;background:var(--gradsoft);border-radius:14px;padding:10px 12px">${ICON.lock || '🔒'}<span class="small" style="color:var(--ink2);line-height:1.45">Этапы и подробная инструкция откроются, когда начнёшь задание. Если передумаешь — можно отказаться.</span></div>
     </div>
-    <span class="small muted" style="padding:0 4px">После старта есть ${timeout_min} мин. Проверка до ${t.review_days || state.me.review_days} дн.${state.me.refuse && state.me.refuse.free_left === 0 && !takeBlocked(state.me) ? ' Сегодня ты уже отказывался от задания: следующий отказ закроет взятие заданий на ' + state.me.refuse.block_hours + ' ч.' : ''}</span>
+    <span class="small muted" style="padding:0 4px">После старта есть ${timeout_min} мин. Проверка до ${t.review_days || state.me.review_days} дн.${t.cooldown ? ` Снова взять ${t.cooldown.scope === 'category' ? `задание из сферы «${esc(t.cooldown.category)}»` : 'такое задание'} можно через ${cdPeriod(t.cooldown.hours)} после выполнения.` : ''}${state.me.refuse && state.me.refuse.free_left === 0 && !takeBlocked(state.me) ? ' Сегодня ты уже отказывался от задания: следующий отказ закроет взятие заданий на ' + state.me.refuse.block_hours + ' ч.' : ''}</span>
     ${similar ? `<div class="warnbox"><b>Похожее задание было недавно</b><span>${esc(similar.text)}</span></div>` : ''}
     ${takeBlocked(state.me) ? `<button class="btn wide" disabled>Можно взять ${untilTxt(takeBlocked(state.me))}</button>` : `<button class="btn wide" data-action="start" data-id="${t.id}">Начать задание</button>`}
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn link" data-action="hide" data-id="${t.id}">Больше не показывать</button><a class="btn link" href="#/support/manager/${t.id}">Пожаловаться</a></div>
@@ -879,7 +879,7 @@ async function viewStaff() {
   if (!me.is_staff) { location.hash = '#/'; return; }
   const tabs = [['overview', 'Обзор'], ['tasks', 'Задания'], ['reviews', 'Проверка']];
   if (me.is_admin) tabs.splice(1, 0, ['analytics', 'Аналитика']);
-  if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Кулдаун'], ['settings', 'Настройки']);
+  if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Отлёжка'], ['settings', 'Настройки']);
   if (!tabs.some(([k]) => k === state.staffTab)) state.staffTab = 'overview';
   const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="tag">${me.is_admin ? 'админ' : 'менеджер'}</span></div>
     <div class="chips">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
@@ -971,7 +971,13 @@ function cdHtml() {
       <div class="row" style="gap:6px;flex-wrap:wrap"><button class="btn soft" style="height:38px" data-action="cd-edit" data-i="${i}">Изменить</button>
         <button class="btn ghost" style="height:38px" data-action="cd-toggle" data-i="${i}">${r.active ? 'Выключить' : 'Включить'}</button>
         <button class="btn link" style="height:38px;color:var(--rose)" data-action="cd-del" data-i="${i}">Удалить</button></div></div>`).join('');
-  return `<div class="card col" style="gap:6px"><h2>Кулдаун на похожие задания</h2><span class="small" style="color:var(--ink2);line-height:1.45">Если исполнитель недавно сделал похожее задание — из отмеченных сфер или конкретных заданий, — при взятии следующего ему покажем предупреждение или не дадим взять. В чате с ботом — так же.</span></div>
+  const g = d.general || { hours: 0, scope: 'title' };
+  const general = `<div class="card col" style="gap:12px"><div class="col" style="gap:4px"><h2>Общая отлёжка</h2><span class="small" style="color:var(--ink2);line-height:1.45">Для всех заданий, где менеджер не поставил свою. Сделал задание — такое же (у любого менеджера) или из той же сферы сможет взять только через этот срок. Повторы одного и того же задания задаёт его «пауза между повторами»</span></div>
+    <div class="chips wrap">${[[0, 'Выкл.'], [24, '1 день'], [48, '2 дня'], [72, '3 дня'], [120, '5 дней'], [168, '7 дней']].map(([h, l]) => `<button class="chip sm ${g.hours === h ? 'on' : ''}" data-action="cdg-hours" data-h="${h}" aria-pressed="${g.hours === h}">${l}</button>`).join('')}</div>
+    ${g.hours && ![24, 48, 72, 120, 168].includes(g.hours) ? `<span class="small muted">Сейчас: ${cdPeriod(g.hours)}</span>` : ''}
+    <div class="f"><span>На что действует</span><div class="seg">${[['title', 'Такое же задание'], ['category', 'Вся сфера']].map(([k, l]) => `<button class="${g.scope === k ? 'on' : ''}" data-action="cdg-scope" data-s="${k}" aria-pressed="${g.scope === k}">${l}</button>`).join('')}</div>
+      <span class="hint">${g.hours ? (g.scope === 'category' ? `Сделал любое задание из сферы — следующее из неё через ${cdPeriod(g.hours)}` : `Сделал задание — такое же по названию через ${cdPeriod(g.hours)}`) : 'Выключено: без своей отлёжки задания можно брать сразу'}. Не даём взять раньше срока</span></div></div>`;
+  return `${general}<div class="card col" style="gap:6px"><h2>Особые правила</h2><span class="small" style="color:var(--ink2);line-height:1.45">Если исполнитель недавно сделал похожее задание — из отмеченных сфер или конкретных заданий, — при взятии следующего ему покажем предупреждение или не дадим взять. В чате с ботом — так же.</span></div>
     ${editor}${e ? '' : `<button class="btn wide" data-action="cd-new">+ Новое правило</button>`}
     ${list || (e ? '' : '<div class="card empty">Правил пока нет</div>')}`;
 }
@@ -1048,7 +1054,7 @@ function staffTaskCard(t, me, inTitleGroup) {
   return `<a class="card col" style="gap:8px;text-decoration:none" href="#/staff/task/${t.id}">
     <div class="row between" style="gap:8px;align-items:flex-start"><b style="min-width:0">${inTitleGroup ? (t.city ? esc(t.city) + radTxt(t.city_radius) : 'Без города') : esc(t.title)}</b>
       <span class="row" style="gap:4px;flex-shrink:0">${t.view_status === 'review' ? `<span class="tag wait">на проверке · ${pend}</span>` : `<span class="tag ${cls}">${lbl}</span>`}${pend && t.view_status !== 'review' ? `<span class="tag wait">${pend} ждут</span>` : ''}</span></div>
-    <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}${rub(t.price)} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''} · проверка ${t.review_days_eff} дн.${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
+    <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}${rub(t.price)} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''} · проверка ${t.review_days_eff} дн.${t.cd_hours ? ' · отлёжка ' + cdPeriod(t.cd_hours) : ''}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
     <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span></div>${funnelDrop(t.funnel)}</a>`;
 }
 // оповещения исполнителей о новых заданиях: авто / вручную / выкл (только админ)
@@ -1421,7 +1427,7 @@ async function viewTaskEditor(id, tplData, startStep) {
   const t = isNew ? { ...blank, ...(tplData || {}) } : (await api('/api/staff/tasks/' + id)).task;
   state.templates = tpls.templates;
   state.fee = list.fee;
-  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, rdays: t.review_days || null, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
+  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, rdays: t.review_days || null, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title', cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
     step: isNew ? (startStep ?? 0) : 1 };
   const draft = isNew && startStep == null ? draftLoad() : null;
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
@@ -1513,6 +1519,8 @@ async function viewTaskEditor(id, tplData, startStep) {
         <div class="row between" style="gap:12px;border-top:1px solid var(--line);padding-top:14px"><div class="col" style="gap:2px"><span class="small" style="font-weight:600">Сколько раз один человек</span><span class="tiny muted" id="perHint"></span></div>
           <div class="stepper"><button data-action="per" data-d="-1" aria-label="Меньше">−</button><b id="perVal"></b><button data-action="per" data-d="1" aria-label="Больше">+</button></div></div>
       </div>
+      <div class="card col" style="gap:12px"><div class="col" style="gap:2px"><h2>Отлёжка</h2><span class="small muted" style="line-height:1.45">Через сколько исполнитель сможет снова взять такое же задание — твоё или другого менеджера. Раньше бот не даст взять</span></div>
+        <div id="cdWiz"></div></div>
       <div class="card col" style="gap:14px"><div class="col" style="gap:2px"><h2>Дополнительно</h2><span class="small muted">Лимиты, пауза, защита от спешки</span></div>
           ${num('total_limit', 'Выполнений всего', '0 — без лимита. Помогает не выйти за бюджет')}
           <span class="small" id="budgetBox" style="margin-top:-6px"></span>
@@ -1535,7 +1543,23 @@ async function viewTaskEditor(id, tplData, startStep) {
     </section>
   </div>
   <div class="wizbar" id="wizBar"></div>`, null, true);
-  drawSteps(); drawPer(); drawFee(); drawWiz();
+  drawSteps(); drawPer(); drawFee(); drawCdWiz(); drawWiz();
+}
+// ---- отлёжка в мастере: общая / своя / нет
+const CD_DAYS = [1, 2, 3, 5, 7, 14];
+const cdScopeText = (scope, cat) => scope === 'category' ? `любое задание из сферы${cat ? ` «${cat}»` : ''}` : 'такое же задание';
+function drawCdWiz() {
+  const e = state.edit, box = document.getElementById('cdWiz'); if (!box) return;
+  const mode = e.cd == null ? 'general' : e.cd === 0 ? 'off' : 'own', g = e.cdGen;
+  const cat = ((document.getElementById('f_category') || {}).value || e.cat0 || '').trim();
+  let hint;
+  if (mode === 'general') hint = g.hours ? `Общая отлёжка: сделал ${cdScopeText(g.scope, cat)} — снова сможет через ${cdPeriod(g.hours)}. Меняет админ во вкладке «Отлёжка»` : 'Общая отлёжка сейчас выключена — брать можно сразу. Если нужна пауза, выбери «Своя»';
+  else if (mode === 'off') hint = 'Можно брать сразу, даже если недавно делал такое же задание';
+  else hint = `Сделал ${cdScopeText(e.cdScope, cat)} — твоё сможет взять через ${cdPeriod(e.cd)}`;
+  box.innerHTML = `<div class="seg three">${[['general', 'Общая'], ['own', 'Своя'], ['off', 'Нет']].map(([k, l]) => `<button class="${mode === k ? 'on' : ''}" data-action="cdw-mode" data-m="${k}" aria-pressed="${mode === k}">${l}</button>`).join('')}</div>
+    ${mode === 'own' ? `<div class="chips wrap" style="margin-top:10px">${CD_DAYS.map((d) => `<button class="chip sm ${e.cd === d * 24 ? 'on' : ''}" data-action="cdw-days" data-d="${d}" aria-pressed="${e.cd === d * 24}">${d} ${plural(d, 'день', 'дня', 'дней')}</button>`).join('')}</div>
+      <div class="f" style="margin-top:10px"><span>На что действует</span><div class="seg">${[['title', 'Такое же задание'], ['category', 'Вся сфера']].map(([k, l]) => `<button class="${e.cdScope === k ? 'on' : ''}" data-action="cdw-scope" data-s="${k}" aria-pressed="${e.cdScope === k}">${l}</button>`).join('')}</div></div>` : ''}
+    <span class="hint" style="display:block;margin-top:8px">${esc(hint)}</span>`;
 }
 function drawWiz() {
   const e = state.edit, n = e.step;
@@ -1553,6 +1577,7 @@ function drawWiz() {
     bar.innerHTML = n < 4 ? `<button class="btn ghost" data-action="wnext">Далее</button><button class="btn" data-action="save-task">Сохранить</button>` : `<button class="btn" style="grid-column:1/-1" data-action="save-task">Сохранить</button>`;
   }
   document.body.classList.toggle('has-wizbar', !bar.hidden);
+  if (n === 3) drawCdWiz();
   if (n === 4) drawPreview();
   if (n === 1) (state.icoLib ? icoLibDraw() : icoLibLoad());
   window.scrollTo(0, 0);
@@ -1675,7 +1700,7 @@ function collectTask() {
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
+    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
@@ -1837,6 +1862,9 @@ document.addEventListener('click', async (e) => {
       else { if (r === -1) state.edit.prevRadius = state.edit.radius; state.edit.radius = r; } document.querySelectorAll('#radiusBox [data-action="eradius"]').forEach((b) => { b.classList.toggle('on', +b.dataset.r === state.edit.radius); b.setAttribute('aria-pressed', +b.dataset.r === state.edit.radius); });
       const hint = document.getElementById('radiusHint'); if (hint) hint.textContent = radiusHint(state.edit.radius); haptic(); draftSave(); }
     else if (act === 'elevel') { state.edit.minLevel = +el.dataset.l; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
+    else if (act === 'cdw-mode') { const e = state.edit, m = el.dataset.m; e.cd = m === 'general' ? null : m === 'off' ? 0 : (e.cd > 0 ? e.cd : 72); drawCdWiz(); haptic(); draftSave(); }
+    else if (act === 'cdw-days') { state.edit.cd = +el.dataset.d * 24; drawCdWiz(); haptic(); draftSave(); }
+    else if (act === 'cdw-scope') { state.edit.cdScope = el.dataset.s; drawCdWiz(); haptic(); draftSave(); }
     else if (act === 'per') { state.edit.per = Math.max(0, state.edit.per + +el.dataset.d); drawPer(); haptic(); draftSave(); }
     else if (act === 'user-search') { state.userQuery = document.getElementById('uq').value.trim(); viewStaff(); }
     else if (act === 'urole') { await api(`/api/staff/users/${el.dataset.id}/role`, { body: { role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Теперь менеджер' : 'Теперь исполнитель'); viewStaff(); }
@@ -1876,6 +1904,8 @@ document.addEventListener('click', async (e) => {
       if (!e.categories.length && !e.titles.length) { toast('Отметь сферу или хотя бы одно задание'); return; }
       const h = parseInt(e.hours, 10); if (!(h >= 1)) { toast('Укажи срок в часах, например 48'); return; }
       el.disabled = true; try { await api('/api/staff/cooldowns', { body: { ...e, hours: h } }); haptic('ok'); toast('Правило сохранено'); state.cdEdit = null; await viewStaff(); } catch (err) { el.disabled = false; } }
+    else if (act === 'cdg-hours' || act === 'cdg-scope') { const g = { ...(state.cd.general || { hours: 0, scope: 'title' }) }; if (act === 'cdg-hours') g.hours = +el.dataset.h; else g.scope = el.dataset.s;
+      try { state.cd.general = (await api('/api/staff/cooldowns/general', { body: g })).general; haptic('ok'); toast(g.hours ? `Общая отлёжка: ${cdPeriod(g.hours)}` : 'Общая отлёжка выключена'); cdSync(); cdRedraw(); } catch (err) { /* тост об ошибке покажет api */ } }
     else if (act === 'cd-toggle') { const r = state.cd.rules[+el.dataset.i]; await api('/api/staff/cooldowns', { body: { ...r, active: !r.active } }); toast(r.active ? 'Правило выключено' : 'Правило включено'); await viewStaff(); }
     else if (act === 'cd-del') { const r = state.cd.rules[+el.dataset.i]; if (await confirmTg(`Удалить правило «${r.title || [...r.categories, ...(r.titles || [])].join(', ')}»?`)) { await api(`/api/staff/cooldowns/${r.id}/delete`, { body: {} }); toast('Правило удалено'); await viewStaff(); } }
     else if (act === 'save-settings') { const data = {}; document.querySelectorAll('[data-set]').forEach((i) => { data[i.dataset.set] = i.value; }); await api('/api/staff/settings', { body: data }); haptic('ok'); toast('Настройки сохранены'); }
