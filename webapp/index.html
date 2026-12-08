@@ -1150,7 +1150,7 @@ async function staffReviews() {
       <div class="row between"><b>${esc(r.task.title)}</b><span class="price">${rub(r.reward)}</span></div>
       ${workerLine(r)}
       ${stepsHtml(r, false)}
-      ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}">Вернуть</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>`
+      ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>`
         : `<div class="row between small"><span class="tag ${cls}">${lbl}</span>${r.rating ? `<span class="stars">${'★'.repeat(r.rating)}</span>` : ''}</div>${r.reason ? `<span class="small" style="color:var(--warn)">${esc(r.reason)}</span>` : ''}`}
       <div class="row" style="justify-content:center;flex-wrap:wrap"><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><a class="btn link" href="#/support/worker/${r.task.id}/${r.worker.id}">Пожаловаться</a></div></div>`;
   }).join('');
@@ -1189,7 +1189,7 @@ function decisionSheet(kind, r) {
       ${revise ? `<span class="small muted" style="line-height:1.45">Исполнитель переделает только выбранный этап, остальные сохранятся. ${r.revisions ? `Уже возвращали ${r.revisions} из ${r.revision_limit}.` : ''}</span>
         <div class="col" style="gap:6px" id="dsSteps">${r.steps.map((x) => `<button class="method${x.position === step ? ' on' : ''}" data-step="${x.position}" style="padding:10px 12px"><span class="mono small" style="color:var(--accent)">${String(x.position + 1).padStart(2, '0')}</span><b class="small" style="flex:1">${esc(x.title)}</b></button>`).join('')}</div>` : ''}
       <div class="chips wrap">${reasons.map((x) => `<button class="chip sm" data-reason="${esc(x)}">${esc(x)}</button>`).join('')}</div>
-      <textarea id="dsNote" rows="3" maxlength="1000" placeholder="${revise ? 'Что именно поправить' : 'Причина увидит исполнитель'}" aria-label="Комментарий"></textarea>
+      <textarea id="dsNote" rows="3" maxlength="1000" placeholder="${revise ? 'Что поправить — можно без комментария' : 'Причина увидит исполнитель'}" aria-label="Комментарий"></textarea>
       <div class="kpi"><button class="btn ghost" data-x="cancel">Отмена</button><button class="btn${revise ? '' : ' danger'}" data-x="ok">${revise ? 'Вернуть' : 'Отклонить'}</button></div></div>`;
     const done = (v) => { el.remove(); resolve(v); };
     el.addEventListener('click', (ev) => {
@@ -1200,7 +1200,6 @@ function decisionSheet(kind, r) {
       const x = ev.target.closest('[data-x]'); if (!x) return;
       if (x.dataset.x === 'cancel') return done(null);
       const note = el.querySelector('#dsNote').value.trim();
-      if (revise && note.length < 3) { toast('Напиши, что поправить'); return; }
       done({ step, note });
     });
     document.body.appendChild(el); haptic();
@@ -1233,7 +1232,7 @@ async function viewQuickReview() {
     <div class="card col" style="gap:10px">${r.steps.length ? stepsHtml(r, true) : taskInfoHtml(r) + '<span class="small muted">Отчёт без вложений: исполнитель прошёл этапы без скриншотов и текста</span>'}</div>
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn link" data-action="ri-all">${state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции'}</button><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><button class="btn link" data-action="qr-skip">Пропустить</button></div>
   </div>
-  <div class="wizbar" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" data-action="qr" data-k="revise">Вернуть</button><button class="btn danger" data-action="qr" data-k="reject">Отклонить</button><button class="btn soft" data-action="qr" data-k="approve">Принять</button></div>`, null, true);
+  <div class="wizbar" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" data-action="qr" data-k="revise" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" data-action="qr" data-k="reject">Отклонить</button><button class="btn soft" data-action="qr" data-k="approve">Принять</button></div>`, null, true);
   document.body.classList.add('has-wizbar');
   document.querySelectorAll('img[data-photo]').forEach(loadPhoto);
 }

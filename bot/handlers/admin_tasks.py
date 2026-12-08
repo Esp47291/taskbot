@@ -40,6 +40,7 @@ FIELDS = {
 }
 TEXT_LIMITS = {"title": 128, "category": 64, "description": 1500, "instruction": 3000}
 QUICK_REASONS = ["Не по инструкции", "Скриншот не подходит", "Дубликат отчёта", "Неполный ответ"]
+REVISE_REASONS = ["Пришли другой скриншот", "Скриншот целиком, не обрезая", "Ответь подробнее", "Не та страница, проверь ссылку"]
 
 
 # ------------------------------------------------------------------ панель
@@ -357,7 +358,8 @@ async def review_caption(session, sub: Submission) -> str:
 
 def review_kb(sub: Submission, in_queue: bool, photos: int = 0):
     sub_id = sub.id
-    rows = [[kb.ib("✅ Принять", f"m:ok:{sub_id}"), kb.ib("❌ Отклонить", f"m:no:{sub_id}")]]
+    rows = [[kb.ib("✅ Принять", f"m:ok:{sub_id}"), kb.ib("❌ Отклонить", f"m:no:{sub_id}")],
+            [kb.ib("↩️ На доработку", f"m:rv:{sub_id}")]]
     extra = [kb.ib("✉️ Исполнителю", f"msg:r:{sub.task_id}:{sub.user_id}")]
     if photos > 1:
         extra.insert(0, kb.ib(f"📷 Все скриншоты ({photos})", f"m:ph:{sub_id}"))
@@ -491,6 +493,106 @@ async def reject_reason(message: Message, bot: Bot, session, sessionmaker, user,
     ok = await do_reject(message, bot, session, sessionmaker, user, data["sub_id"], message.text.strip())
     await message.answer("❌ Отклонено, исполнитель уведомлён." if ok else "Этот отчёт уже обработан.")
     if message.chat.type == "private":
+        await send_next_review(message, session, user, data["sub_id"])
+
+
+# ------------------------------------------------------------------ на доработку: вернуть один этап
+
+
+def revise_reasons_kb(sub_id: int, step: int):
+    rows = [[kb.ib(r, f"m:rq:{sub_id}:{step}:{i}")] for i, r in enumerate(REVISE_REASONS)]
+    rows.append([kb.ib("✍️ Свой комментарий", f"m:rw:{sub_id}:{step}"), kb.ib("Без комментария", f"m:rq:{sub_id}:{step}:-1")])
+    rows.append([kb.ib("⬅️ Назад", f"m:rx:{sub_id}")])
+    return kb.ikb(*rows)
+
+
+@router.callback_query(F.data.startswith("m:rv:"))
+async def cb_revise(call: CallbackQuery, session, user):
+    """Какой этап вернуть. Один этап — сразу к комментарию."""
+    sub_id = int(call.data.split(":")[2])
+    sub = await session.get(Submission, sub_id)
+    if not sub or not await can_review(session, user, sub_id):
+        await call.answer("Нет доступа", show_alert=True)
+        return
+    if sub.status != "submitted":
+        await call.answer("Этот отчёт уже обработан", show_alert=True)
+        return
+    if sub.revisions >= S.REVISION_LIMIT:
+        await call.answer(f"Уже возвращали {sub.revisions} раза — прими или отклони отчёт", show_alert=True)
+        return
+    steps = await S.get_steps(session, await session.get(Task, sub.task_id))
+    await call.answer()
+    if len(steps) <= 1:
+        await call.message.edit_reply_markup(reply_markup=revise_reasons_kb(sub_id, 0))
+        return
+    rows = [[kb.ib(f"Этап {i + 1}: {st.title}"[:60], f"m:rs:{sub_id}:{i}")] for i, st in enumerate(steps)]
+    rows.append([kb.ib("⬅️ Назад", f"m:rx:{sub_id}")])
+    await call.message.edit_reply_markup(reply_markup=kb.ikb(*rows))
+
+
+@router.callback_query(F.data.startswith("m:rs:"))
+async def cb_revise_step(call: CallbackQuery):
+    _, _, sid, step = call.data.split(":")
+    await call.answer(f"Этап {int(step) + 1}: что поправить?")
+    await call.message.edit_reply_markup(reply_markup=revise_reasons_kb(int(sid), int(step)))
+
+
+@router.callback_query(F.data.startswith("m:rx:"))
+async def cb_revise_back(call: CallbackQuery, session):
+    sub = await session.get(Submission, int(call.data.split(":")[2]))
+    await call.answer()
+    if sub:
+        photos = sum(1 for s in await S.submission_steps(session, sub.id) if s.proof_file_id)
+        await call.message.edit_reply_markup(reply_markup=review_kb(sub, False, photos))
+
+
+async def do_revise(bot: Bot, session, sessionmaker, user, sub_id: int, step: int, note: str) -> str | None:
+    """Вернуть этап; None — получилось, иначе текст, почему нет."""
+    if not await can_review(session, user, sub_id):
+        return "Это отчёт по заданию другого менеджера"
+    sub, err = await S.return_for_revision(session, sub_id, user.id, step, note)
+    if err == "too_many_revisions":
+        return f"Уже возвращали {S.REVISION_LIMIT} раза — прими или отклони отчёт"
+    if err == "short_text":
+        return "Комментарий слишком короткий"
+    if err:
+        return "Этот отчёт уже обработан"
+    await session.commit()
+    await notify.revision(bot, session, sessionmaker, sub)
+    return None
+
+
+@router.callback_query(F.data.startswith("m:rq:"))
+async def cb_revise_quick(call: CallbackQuery, bot: Bot, session, sessionmaker, user):
+    _, _, sid, step, idx = call.data.split(":")
+    note = REVISE_REASONS[int(idx)] if int(idx) >= 0 else ""
+    err = await do_revise(bot, session, sessionmaker, user, int(sid), int(step), note)
+    if err:
+        await call.answer(err, show_alert=True)
+        return
+    await call.answer("↩️ Вернули на доработку")
+    await mark_message(call, f"\n\n↩️ На доработку, этап {int(step) + 1}: {h(user.full_name)}" + (f" · {h(note)}" if note else ""))
+    if call.message.chat.type == "private":
+        await send_next_review(call.message, session, user, int(sid))
+
+
+@router.callback_query(F.data.startswith("m:rw:"))
+async def cb_revise_custom(call: CallbackQuery, state: FSMContext):
+    _, _, sid, step = call.data.split(":")
+    await state.set_state(AdminForm.revise_note)
+    await state.update_data(sub_id=int(sid), step=int(step))
+    await call.answer()
+    await call.message.edit_reply_markup(reply_markup=None)
+    await call.message.answer(f"Что поправить на этапе {int(step) + 1}? Напиши комментарий (в группе: ответом на это сообщение):")
+
+
+@router.message(AdminForm.revise_note, free_text)
+async def revise_note(message: Message, bot: Bot, session, sessionmaker, user, state: FSMContext):
+    data = await state.get_data()
+    await state.clear()
+    err = await do_revise(bot, session, sessionmaker, user, data["sub_id"], data["step"], message.text.strip())
+    await message.answer(err or f"↩️ Этап {data['step'] + 1} вернули на доработку, исполнитель уведомлён.")
+    if message.chat.type == "private" and not err:
         await send_next_review(message, session, user, data["sub_id"])
 
 

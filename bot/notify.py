@@ -55,6 +55,7 @@ async def new_report(bot: Bot, session, sub: Submission, task: Task, user: User)
         caption += f"\n\n{h(sub.proof_text[:600])}"
     markup = _kb(
         [kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")],
+        [kb.ib("↩️ На доработку", f"m:rv:{sub.id}")],
         [kb.ib(f"📷 Все скриншоты ({len(photos)})", f"m:ph:{sub.id}") if len(photos) > 1 else None,
          kb.ib("✉️ Исполнителю", f"msg:r:{task.id}:{user.id}")],
     )

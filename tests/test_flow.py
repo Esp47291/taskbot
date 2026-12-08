@@ -273,3 +273,50 @@ async def test_photo_proof_without_button(env):
     async with sm() as s:
         sub = await s.get(Submission, 1)
         assert sub.status == "submitted" and sub.proof_file_id == "PHOTO_FILE"
+
+
+async def test_revise_in_chat(env):
+    """Вернуть этап на доработку прямо из чата: выбрать этап, причину или свой комментарий, или без комментария."""
+    from bot import services as S
+    from bot.db import SubmissionStep
+
+    feed, tg, sm = env
+    await feed(msg(ADMIN, "/start"))
+    await feed(msg(WORKER, "/start"))
+    async with sm() as s:
+        t = Task(title="Объявление на Авито", category="Объявления", description="", price=Decimal(80), status="active",
+                 created_by=ADMIN, min_seconds=0, instruction="", proof_type="any")
+        s.add(t)
+        await s.flush()
+        await S.set_steps(s, t, [{"title": "Выложить объявление", "instruction": "", "proof_type": "text"},
+                                 {"title": "Скрин объявления", "instruction": "", "proof_type": "text"}])
+        for _ in range(2):
+            sub = Submission(task_id=t.id, user_id=WORKER, reward=Decimal(80), status="submitted", submitted_at=S.utcnow(), step_index=2)
+            s.add(sub)
+            await s.flush()
+            s.add_all([SubmissionStep(submission_id=sub.id, position=i, title=f"Этап {i}", proof_text="готово") for i in (0, 1)])
+        await s.commit()
+
+    await feed(cb(ADMIN, "m:rv:1"))
+    assert tg.last_markup_data()[:2] == ["m:rs:1:0", "m:rs:1:1"]
+    await feed(cb(ADMIN, "m:rs:1:1"))
+    data = tg.last_markup_data()
+    assert "m:rq:1:1:0" in data and "m:rw:1:1" in data and "m:rq:1:1:-1" in data and "m:rx:1" in data
+    await feed(cb(ADMIN, "m:rq:1:1:-1"))  # без комментария
+    async with sm() as s:
+        sub = await s.get(Submission, 1)
+        assert sub.status == "in_progress" and sub.revision_step == 1 and sub.step_index == 1
+        assert sub.revision_note == S.REVISION_DEFAULT_NOTE and sub.revisions == 1
+        assert [x.position for x in await S.submission_steps(s, 1)] == [0]  # первый этап сохранён
+    assert any("вернули на доработку" in t and "Скрин объявления" in t for t in tg.texts_to(WORKER))
+    await feed(cb(ADMIN, "m:rv:1"))  # уже не на проверке — ничего не меняется
+    async with sm() as s:
+        assert (await s.get(Submission, 1)).revisions == 1
+
+    # свой комментарий
+    await feed(cb(ADMIN, "m:rw:2:0"))
+    await feed(msg(ADMIN, "Ссылка не открывается, пришли новую"))
+    async with sm() as s:
+        sub = await s.get(Submission, 2)
+        assert sub.status == "in_progress" and sub.revision_step == 0 and sub.revision_note == "Ссылка не открывается, пришли новую"
+    assert any("Этап 1 вернули на доработку" in t for t in tg.texts_to(ADMIN))

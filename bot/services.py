@@ -1039,6 +1039,7 @@ async def reject_submission(session: AsyncSession, sub_id: int, reviewer_id: int
 
 
 REVISION_LIMIT = 3  # больше трёх возвратов — уже повод отклонить или поговорить
+REVISION_DEFAULT_NOTE = "Переделай этот этап по инструкции"
 
 
 async def return_for_revision(session: AsyncSession, sub_id: int, reviewer_id: int, step: int, note: str) -> tuple[Submission | None, str | None]:
@@ -1052,7 +1053,7 @@ async def return_for_revision(session: AsyncSession, sub_id: int, reviewer_id: i
         return sub, "bad_field"
     if sub.revisions >= REVISION_LIMIT:
         return sub, "too_many_revisions"
-    note = (note or "").strip()[:1000]
+    note = (note or "").strip()[:1000] or REVISION_DEFAULT_NOTE  # без комментария — просто вернуть этап
     if len(note) < 3:
         return sub, "short_text"
     for old in (await session.execute(select(SubmissionStep).where(
