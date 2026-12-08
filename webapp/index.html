@@ -725,8 +725,10 @@ function withdrawForm(me) {
   const live = me.payout_methods.filter((x) => x.live).map((x) => x.id);
   if (!live.includes(state.method)) state.method = live[0] || 'card';
   const m = state.method, avail = Math.max(0, me.balance - (me.locked_bonus || 0));
+  const minW = +((me.payout_methods.find((x) => x.id === m) || {}).min ?? me.min_withdraw);
+  const liveMins = new Set(me.payout_methods.filter((x) => x.live).map((x) => +x.min)), minsDiffer = liveMins.size > 1;
   const methods = `<div class="col" style="gap:8px">${me.payout_methods.map((x) => `<button class="method ${x.live ? (m === x.id ? 'on' : '') : 'soon'}" data-action="${x.live ? 'method' : 'method-soon'}" data-m="${x.id}" ${x.live ? `aria-pressed="${m === x.id}"` : 'disabled'}>
-      <span class="ic tile" style="width:40px;height:40px;border-radius:13px">${METHOD_IC[x.id]}</span><span class="col" style="flex:1;gap:2px;min-width:0"><b>${esc(x.name)}</b><span class="tiny muted">${x.live ? METHOD_SUB[x.id] : 'скоро'}</span></span>
+      <span class="ic tile" style="width:40px;height:40px;border-radius:13px">${METHOD_IC[x.id]}</span><span class="col" style="flex:1;gap:2px;min-width:0"><b>${esc(x.name)}</b><span class="tiny muted">${x.live ? METHOD_SUB[x.id] + (minsDiffer ? ' · от ' + rub(x.min) : '') : 'скоро'}</span></span>
       ${x.live ? (m === x.id ? '<span class="tiny" style="color:var(--green);font-weight:700">выбрано</span>' : '') : '<span class="tag">скоро</span>'}</button>`).join('')}</div>`;
   let target = '';
   if (m === 'card') {
@@ -739,9 +741,9 @@ function withdrawForm(me) {
   }
   return `<div class="card col" style="gap:12px"><h2>Вывод</h2>${methods}
     <label class="f" for="amount">Сумма</label>
-    <div class="amount"><input id="amount" inputmode="decimal" placeholder="0" data-min="${me.min_withdraw}" data-max="${avail}"><span style="font-size:24px;font-weight:700;color:var(--mute)">₽</span></div>
-    <div class="row">${[me.min_withdraw, me.min_withdraw * 2].filter((v) => v <= avail).map((v) => `<button class="chip" style="flex:1" data-action="amount" data-v="${v}">${rub(v)}</button>`).join('')}${avail >= me.min_withdraw ? `<button class="chip" style="flex:1" data-action="amount" data-v="${avail}">Всё</button>` : ''}</div>
-    <span class="small muted" id="amountHint">Минимум ${rub(me.min_withdraw)}</span>
+    <div class="amount"><input id="amount" inputmode="decimal" placeholder="0" data-min="${minW}" data-max="${avail}"><span style="font-size:24px;font-weight:700;color:var(--mute)">₽</span></div>
+    <div class="row">${[minW, minW * 2].filter((v) => v <= avail).map((v) => `<button class="chip" style="flex:1" data-action="amount" data-v="${v}">${rub(v)}</button>`).join('')}${avail >= minW ? `<button class="chip" style="flex:1" data-action="amount" data-v="${avail}">Всё</button>` : ''}</div>
+    <span class="small muted" id="amountHint">Минимум ${rub(minW)}</span>
     <span class="small" id="amountEst" style="color:var(--ink2);font-weight:600"></span>
     ${me.locked_bonus ? `<span class="small" style="color:#7A4700">Приветственный бонус ${rub(me.locked_bonus)} откроется после первого принятого задания</span>` : ''}
     ${target}
@@ -1944,7 +1946,7 @@ function infoContent(k) {
   if (k === 'steps') return ['Как проходить задание', `<span class="small muted" style="line-height:1.5">Задание разбито на этапы. Идёшь по порядку: следующий этап откроется, когда пришлёшь подтверждение по текущему.</span>
     ${row('Скриншот', 'Фото экрана из галереи, как просит инструкция.', 'photo')}${row('Текст', 'Ответ своими словами, обычно 2–3 предложения.', 'text')}${row('Без отчёта', 'Просто сделай, что написано, и нажми «Готово».', 'done')}
     <div class="banner small" style="line-height:1.45">Менеджер проверит отчёт до ${me.review_days || 3} дн. Деньги придут на баланс сразу после проверки, бот пришлёт уведомление.</div>`];
-  if (k === 'withdraw') return ['Как вывести деньги', `${row('От ' + rub(me.min_withdraw || 0), 'Это минимальная сумма заявки. Пока меньше, копи на заданиях.', 'coin')}
+  if (k === 'withdraw') return ['Как вывести деньги', `${row('От ' + rub(me.min_withdraw || 0), (() => { const l = (me.payout_methods || []).filter((x) => x.live); return new Set(l.map((x) => +x.min)).size > 1 ? 'Минимум зависит от способа: ' + l.map((x) => `${x.id === 'card' ? 'на карту' : x.id === 'stars' ? 'звёздами' : 'в CryptoBot'} от ${rub(x.min)}`).join(', ') + '.' : 'Это минимальная сумма заявки. Пока меньше, копи на заданиях.'; })(), 'coin')}
     ${row('1–3 дня', 'Столько обычно занимает перевод. Статус заявки видно здесь же.', 'clock')}${row('Приветственный бонус', 'Выводится вместе с остальными деньгами после первого принятого задания.', 'gift')}
     <span class="small muted" style="line-height:1.5">Комиссии за вывод нет. Деньги за задание приходят на баланс после проверки менеджером.</span>`];
   if (k === 'refs') return ['Как работают приглашения', `${row('Твоя ссылка', 'Отправь её другу. Он запускает бота по ней и становится твоим приглашённым.', 'link')}

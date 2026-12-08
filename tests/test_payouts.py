@@ -69,7 +69,17 @@ async def test_stars_and_cryptobot_payouts(monkeypatch):
         settings.CRYPTO_PAY_TOKEN = ""
         st, me = await call(W1, "GET", "/api/me")
         live = {m["id"]: m["live"] for m in me["payout_methods"]}
-        assert live == {"card": True, "stars": True, "crypto": False} and me["stars_rate"] == 1.65
+        assert live == {"card": True, "stars": True, "crypto": False} and me["stars_rate"] == 1.6
+        assert me["min_withdraw"] == 100 and all(m["min"] == 100 for m in me["payout_methods"])
+
+        # своя минимальная сумма для звёзд и CryptoBot; 0 — как на карту
+        st, _ = await call(ADMIN, "POST", "/api/staff/settings", json={"min_withdraw_stars": "400", "min_withdraw_crypto": "50"})
+        assert st == 200
+        st, me = await call(W1, "GET", "/api/me")
+        mins = {m["id"]: m["min"] for m in me["payout_methods"]}
+        assert mins == {"card": 100, "stars": 400, "crypto": 50} and me["min_withdraw"] == 100  # крипта ещё «скоро»
+        st, r = await call(W1, "POST", "/api/withdraw", json={"amount": "300", "method": "stars", "target": "anna_501"})
+        assert st == 400 and r["error"] == "too_small" and r["min"] == 400
 
         # звёзды: на свой @username или на указанный, количество по курсу
         st, r = await call(W1, "POST", "/api/withdraw", json={"amount": "500", "method": "stars", "target": "@ab"})
@@ -78,14 +88,15 @@ async def test_stars_and_cryptobot_payouts(monkeypatch):
         assert st == 200, r
         st, r = await call(ADMIN, "GET", "/api/staff/withdrawals?status=pending")
         w = r["withdrawals"][0]
-        assert w["details"] == "@anna_501" and w["payout_asset"] == "XTR" and w["payout_amount"] == 303  # 500 / 1,65
+        assert w["details"] == "@anna_501" and w["payout_asset"] == "XTR" and w["payout_amount"] == 312  # 500 / 1,6
         st, _ = await call(ADMIN, "POST", f"/api/staff/withdrawals/{w['id']}/paid")
-        assert any("303 звёзд" in t and "@anna_501" in t for t in tg.texts_to(W1))
+        assert any("312 звёзд" in t and "@anna_501" in t for t in tg.texts_to(W1))
 
         # CryptoBot: курс из API, перевод по кнопке, повтор не платит второй раз
         settings.CRYPTO_PAY_TOKEN = "test-token"
         st, me = await call(W2, "GET", "/api/me")
         assert {m["id"]: m["live"] for m in me["payout_methods"]}["crypto"] and me["crypto_rate"] == 90
+        assert me["min_withdraw"] == 50  # теперь самый низкий порог — у CryptoBot
         st, r = await call(W2, "POST", "/api/withdraw", json={"amount": "500", "method": "crypto"})
         assert st == 200
         st, r = await call(ADMIN, "GET", "/api/staff/withdrawals?status=pending")
@@ -111,7 +122,7 @@ async def test_stars_and_cryptobot_payouts(monkeypatch):
         st, r = await call(ADMIN, "GET", "/api/staff/analytics?period=7")
         pays = {p["method"]: p for p in r["overview"]["payouts"]}
         assert r["overview"]["payouts_total"] == 1000
-        assert pays["stars"]["native"] == 303 and pays["stars"]["asset"] == "XTR" and pays["stars"]["rub"] == 500
+        assert pays["stars"]["native"] == 312 and pays["stars"]["asset"] == "XTR" and pays["stars"]["rub"] == 500
         assert pays["crypto"]["native"] == 5.55 and pays["crypto"]["asset"] == "USDT"
     finally:
         settings.CRYPTO_PAY_TOKEN = old_token

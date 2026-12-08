@@ -138,7 +138,7 @@ async def approved_text(session, sub: Submission, task: Task, auto: bool = False
         return f"{whole} ₽" if x == int(x) else f"{whole},{abs(x) % 1 * 100:02.0f} ₽"
     balance = Decimal(user.balance)
     available = balance - await S.locked_bonus(session, user.id)
-    min_w = await S.get_num(session, "min_withdraw")
+    min_w = await S.min_withdraw_lowest(session)
     withdraw = (T.APPROVED_CAN_WITHDRAW.format(available=rub(available)) if available >= min_w
                 else T.APPROVED_TO_WITHDRAW.format(left=rub(min_w - available), min=rub(min_w)))
     lvl = await S.user_level(session, user.id)

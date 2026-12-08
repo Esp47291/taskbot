@@ -224,7 +224,7 @@ async def me(request: web.Request) -> web.Response:
             "ref_l1": st["ref_l1"], "ref_l2": st["ref_l2"],
         },
         "details": user.payout_details or "",
-        "min_withdraw": money(await S.get_num(session, "min_withdraw")),
+        "min_withdraw": money(await S.min_withdraw_lowest(session)),
         "review_days": int(await S.get_num(session, "review_days")),
         "pending_withdrawal": money(pending_w.amount) if pending_w else None,
         "ref": {
@@ -250,7 +250,8 @@ async def me(request: web.Request) -> web.Response:
         "cities": S.POPULAR_CITIES,
         "gender_hidden": await S.gender_hidden_count(session, user),
         "locked_bonus": money(await S.locked_bonus(session, user.id)),
-        "payout_methods": [{"id": k, "name": v, "live": k in live} for k, v in S.PAYOUT_METHODS.items()],
+        "payout_methods": [{"id": k, "name": v, "live": k in live, "min": money(await S.min_withdraw_for(session, k))}
+                           for k, v in S.PAYOUT_METHODS.items()],
         "stars_rate": float(await S.get_num(session, "stars_rub_rate")),
         "crypto_rate": crypto_rate,
         "open_tickets": (await session.execute(select(func.count(Ticket.id)).where(
@@ -538,7 +539,7 @@ async def withdraw(request: web.Request) -> web.Response:
     target = str(data.get("target") or "").strip() or None
     w, err = await S.create_withdrawal(session, user.id, amount, str(data.get("method") or "card"), target)
     if err:
-        raise ApiError(err, 400, min=money(await S.get_num(session, "min_withdraw")))
+        raise ApiError(err, 400, min=money(await S.min_withdraw_for(session, str(data.get("method") or "card"))))
     await session.commit()
     await notify.new_withdrawal(bot, session, user, w)
     return web.json_response({"ok": True, "amount": money(w.amount), "balance": money(user.balance)})

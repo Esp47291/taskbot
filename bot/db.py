@@ -431,6 +431,10 @@ async def init_db(engine: AsyncEngine) -> None:
             if not (await conn.execute(text("SELECT 1 FROM user_days LIMIT 1"))).first():
                 import os
                 await conn.execute(text(BACKFILL_DAYS_PG), {"tz": os.getenv("TZ", "Europe/Moscow")})
+            # курс звёзд 1,65 → 1,6 ₽ (один раз; если админ потом поменяет — не трогаем)
+            if not (await conn.execute(text("SELECT 1 FROM settings WHERE key = 'mig_stars_16'"))).first():
+                await conn.execute(text("UPDATE settings SET value = '1.6' WHERE key = 'stars_rub_rate' AND value = '1.65'"))
+                await conn.execute(text("INSERT INTO settings (key, value) VALUES ('mig_stars_16', '1')"))
             # старые сообщения: сторона по отправителю
             await conn.execute(text(
                 "UPDATE messages SET from_staff = TRUE WHERE from_staff = FALSE AND sender_id <> worker_id"

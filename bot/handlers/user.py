@@ -106,7 +106,7 @@ async def withdraw(message: Message, session, user, state: FSMContext):
     if await S.pending_withdrawal(session, user.id):
         await message.answer(T.WITHDRAW_ERRORS["has_pending"])
         return
-    min_w = await S.get_num(session, "min_withdraw")
+    min_w = await S.min_withdraw_for(session, "card")
     await state.set_state(UserForm.withdraw_amount)
     await message.answer(
         T.WITHDRAW_ASK.format(balance=S.fmt_money(user.balance), min=S.fmt_money(min_w)),
@@ -122,7 +122,7 @@ async def withdraw_amount(message: Message, bot: Bot, session, user, state: FSMC
         return
     w, err = await S.create_withdrawal(session, user.id, amount)
     if err:
-        min_w = await S.get_num(session, "min_withdraw")
+        min_w = await S.min_withdraw_for(session, "card")
         avail = user.balance - await S.locked_bonus(session, user.id)
         await message.answer(
             T.WITHDRAW_ERRORS[err].format(min=S.fmt_money(min_w), balance=S.fmt_money(avail if err == "bonus_locked" else user.balance)),

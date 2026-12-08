@@ -75,6 +75,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "channel": "",  # @channel или -100..., пусто = без обязательной подписки
     "channel_link": "",  # ссылка-приглашение, если канал закрытый
     "min_withdraw": "100",
+    "min_withdraw_stars": "0",  # мин. вывод звёздами, ₽; 0 — как для карты
+    "min_withdraw_crypto": "0",  # мин. вывод через CryptoBot, ₽; 0 — как для карты
     "ref_l1_percent": "20",
     "ref_l2_percent": "5",
     "review_days": "3",
@@ -91,7 +93,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "level_price": "0",  # задания от этой цены только с «Профи»; 0 = выключено
     "digest_hour": "10",  # во сколько слать ежедневную сводку (по TZ); -1 = не слать
     "stars_enabled": "1",  # вывод звёздами: админ отправляет их вручную по @username
-    "stars_rub_rate": "1.65",  # сколько рублей баланса стоит 1 звезда
+    "stars_rub_rate": "1.6",  # сколько рублей баланса стоит 1 звезда
     "crypto_enabled": "1",  # вывод через CryptoBot (работает, только если задан CRYPTO_PAY_TOKEN)
     "new_tasks_notify": "1",  # оповещения о новых заданиях: 0 — выкл, 1 — автоматически, 2 — вручную (кнопкой)
     "new_tasks_gap_hours": "3",  # не чаще раза в N часов одному человеку (новое за это время — одним сообщением)
@@ -112,7 +114,9 @@ SETTING_LABELS: dict[str, str] = {
     "support_contact": "Контакт поддержки",
     "channel": "Канал для подписки",
     "channel_link": "Ссылка на канал",
-    "min_withdraw": "Мин. вывод, ₽",
+    "min_withdraw": "Мин. вывод на карту, ₽",
+    "min_withdraw_stars": "Мин. вывод звёздами, ₽ (0 — как на карту)",
+    "min_withdraw_crypto": "Мин. вывод через CryptoBot, ₽ (0 — как на карту)",
     "ref_l1_percent": "Реферал 1 ур., %",
     "ref_l2_percent": "Реферал 2 ур., %",
     "review_days": "Срок проверки по умолчанию, дней (1–10)",
@@ -140,7 +144,7 @@ SETTING_LABELS: dict[str, str] = {
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
-NUMERIC_SETTINGS = {"min_withdraw", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
+NUMERIC_SETTINGS = {"min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
                     "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",
@@ -1198,6 +1202,21 @@ async def live_methods(session: AsyncSession) -> set[str]:
     return out
 
 
+async def min_withdraw_for(session: AsyncSession, method: str = "card") -> Decimal:
+    """Минимальная сумма заявки для способа вывода. У звёзд и крипты своя, 0 — как для карты."""
+    base = await get_num(session, "min_withdraw")
+    if method in ("stars", "crypto"):
+        own = await get_num(session, f"min_withdraw_{method}")
+        if own > 0:
+            return own
+    return base
+
+
+async def min_withdraw_lowest(session: AsyncSession) -> Decimal:
+    """С какой суммы можно вывести хоть каким-то способом — для «до вывода осталось»."""
+    return min([await min_withdraw_for(session, m) for m in await live_methods(session)])
+
+
 async def stars_for(session: AsyncSession, rub: Decimal) -> int:
     rate = await get_num(session, "stars_rub_rate")
     return int(Decimal(rub) / rate) if rate > 0 else 0
@@ -1243,7 +1262,7 @@ async def create_withdrawal(
         details = f"CryptoBot, Telegram ID {user_id}"
     if await pending_withdrawal(session, user_id):
         return None, "has_pending"
-    if amount < await get_num(session, "min_withdraw"):
+    if amount < await min_withdraw_for(session, method):
         return None, "too_small"
     if amount > Decimal(user.balance):
         return None, "too_big"
