@@ -1217,29 +1217,72 @@ const stepsHtml = (r, big) => taskInfoHtml(r) + r.steps.map((s) => `<div class="
   ${s.has_photo ? `<img data-photo="${s.id}" alt="Скриншот этапа ${s.position + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:${big ? 220 : 140}px;background:rgba(196,74,110,.06);object-fit:${big ? 'contain' : 'cover'}">` : ''}
   ${s.text ? `<div class="pre small" style="background:rgba(196,74,110,.05);border-radius:12px;padding:10px">${linkify(s.text)}</div>` : ''}
   ${!s.has_photo && !s.text ? '<span class="tiny muted">без отчёта</span>' : ''}${dupHtml(s)}</div>`).join('');
-const rvQuery = () => (state.me && state.me.is_admin ? '&view=' + (state.rview || 'mine') : '');
+const rvQuery = () => (state.me && state.me.is_admin ? '&view=' + (state.rview || 'mine') : '') + (state.rworker ? '&worker=' + state.rworker : '');
+// Проверка: компактные карточки (кто, что, когда, сколько), отчёт раскрывается по нажатию; фильтр по исполнителю
+const STATUS_ICON = { approved: '✓', rejected: '✕', submitted: '…' };
+const fmtDT = (iso) => iso ? new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace('.', '') : '—';
+const spent = (a, b) => { if (!a || !b) return ''; const m = Math.round((new Date(b) - new Date(a)) / 6e4); return m < 60 ? `${m} мин` : m < 1440 ? `${Math.round(m / 60)} ч` : `${Math.round(m / 1440)} дн`; };
+function rvCard(r, rv) {
+  const [lbl, cls] = STATUS[r.status] || [r.status, ''];
+  const open = state.rOpen && state.rOpen.has(r.id);
+  const marks = [];
+  const dups = r.steps.reduce((a, s) => a + (s.dups ? s.dups.length : 0), 0);
+  if (dups) marks.push(['bad', 'повтор скрина']);
+  if (r.similar) marks.push(['wait', 'похожее недавно']);
+  if (r.worker.flag) marks.push(['bad', 'подозрительный']);
+  if (r.revisions) marks.push(['', `доработка ×${r.revisions}`]);
+  const photos = r.steps.filter((s) => s.has_photo).length;
+  return `<div class="card col rv" style="gap:8px" data-rv="${r.id}">
+    <div class="row" style="gap:10px;align-items:flex-start">
+      <div class="avatar" style="width:40px;height:40px;flex:0 0 auto;background:${glyphFor(r.worker.name || '?')[1]};color:var(--ink)">${esc((r.worker.name || '?')[0])}</div>
+      <div class="col" style="gap:2px;flex:1;min-width:0"><div class="row between" style="gap:8px"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.worker.name || 'Исполнитель')}</b><span class="price" style="flex:0 0 auto">${rub(r.reward)}</span></div>
+        <span class="tiny muted" style="overflow-wrap:anywhere">${r.worker.username ? '@' + esc(r.worker.username) + ' · ' : ''}${esc(r.worker.level || '')} · ✓${r.worker.approved} ✕${r.worker.rejected}</span></div></div>
+    <div class="col" style="gap:3px;background:rgba(196,74,110,.05);border-radius:14px;padding:10px 12px">
+      <b class="small" style="overflow-wrap:anywhere">${esc(r.task.title)}</b>
+      <span class="tiny muted">${esc(r.task.category || '')}${r.task.city ? ' · ' + esc(r.task.city) : ''} · ${r.task.steps ? r.task.steps.length : r.steps.length} ${plural(r.task.steps ? r.task.steps.length : r.steps.length, 'этап', 'этапа', 'этапов')}${photos ? ' · ' + photos + ' фото' : ''}${r.owner && rv === 'managers' ? ' · менеджер ' + esc(r.owner.name) : ''}</span>
+      <span class="tiny muted">взял ${fmtDT(r.started_at)} · сдал ${fmtDT(r.submitted_at)}${r.submitted_at ? ' (' + spent(r.started_at, r.submitted_at) + ')' : ''}</span>
+      ${r.status !== 'submitted' && r.reviewed_at ? `<span class="tiny" style="color:var(--ink2)">${r.status === 'approved' ? 'принял' : 'отклонил'} ${esc(r.reviewer || '—')} · ${fmtDT(r.reviewed_at)}${r.rating ? ' · оценка ' + '★'.repeat(r.rating) : ''}</span>` : ''}
+    </div>
+    ${marks.length || r.status !== 'submitted' ? `<div class="row wrap" style="gap:6px">${r.status !== 'submitted' ? `<span class="tag ${cls}">${lbl}</span>` : ''}${marks.map(([c, t]) => `<span class="tag ${c}">${t}</span>`).join('')}</div>` : ''}
+    ${r.reason ? `<span class="small" style="color:var(--warn)">${esc(r.reason)}</span>` : ''}
+    <button class="btn ${open ? 'ghost' : 'soft'}" style="height:40px" data-action="rexp" data-id="${r.id}" aria-expanded="${open}">${open ? 'Свернуть отчёт' : (r.status === 'submitted' ? 'Открыть отчёт и проверить' : 'Показать отчёт')}</button>
+    <div class="rvbody col" style="gap:10px">${open ? rvBody(r) : ''}</div></div>`;
+}
+function rvBody(r) {
+  return `${workerFlags(r)}${stepsHtml(r, false)}
+    ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>` : ''}
+    <div class="row" style="justify-content:center;flex-wrap:wrap"><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><a class="btn link" href="#/support/worker/${r.task.id}/${r.worker.id}">Пожаловаться</a></div>`;
+}
+const workerFlags = (r) => `${r.similar ? `<div class="warnbox"><b>⚠ Похожее задание недавно</b><span>${esc(r.similar)}</span></div>` : ''}${r.worker.flag ? flagHtml(r.worker.flag.reasons, r.worker.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}`;
+function rvList() {
+  const q = (state.rq || '').trim().toLowerCase();
+  let list = state.rlist || [];
+  if (state.rmgr && state.rview === 'managers') list = list.filter((r) => r.owner && String(r.owner.id) === state.rmgr);
+  if (q) list = list.filter((r) => [r.worker.name, r.worker.username, String(r.worker.id), r.task.title, r.task.category].some((x) => (x || '').toLowerCase().includes(q.replace(/^@/, ''))));
+  if (!list.length) return `<div class="card empty">${q ? 'Ничего не нашли' : state.reviewsKind === 'submitted' ? 'Все отчёты проверены' : 'Пока пусто'}</div>`;
+  const rv = state.me.is_admin ? (state.rview || 'mine') : null;
+  if (!state.rgroup) return list.map((r) => rvCard(r, rv)).join('');
+  const groups = new Map();
+  list.forEach((r) => { const g = groups.get(r.worker.id) || { w: r.worker, items: [] }; g.items.push(r); groups.set(r.worker.id, g); });
+  return [...groups.values()].map((g) => `<div class="col" style="gap:8px"><div class="row between" style="padding:4px 4px 0"><b>${esc(g.w.name || 'Исполнитель')}${g.w.username ? ' <span class="small muted" style="font-weight:500">@' + esc(g.w.username) + '</span>' : ''}</b><span class="small muted">${g.items.length} · ${rub(g.items.reduce((a, r) => a + r.reward, 0))}</span></div>${g.items.map((r) => rvCard(r, rv)).join('')}</div>`).join('');
+}
+function rvRedraw() { const el = document.getElementById('rvlist'); if (el) { el.innerHTML = rvList(); el.querySelectorAll('img[data-photo]').forEach(loadPhoto); } }
 async function staffReviews() {
   const rv = state.me.is_admin ? (state.rview || 'mine') : null;
-  const { reviews: all } = await api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery());
+  const { reviews: all, workers } = await api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery());
+  state.rlist = all; state.rOpen = state.rOpen || new Set();
   const owners = [...new Map(all.filter((r) => r.owner).map((r) => [r.owner.id, r.owner.name])).entries()];
-  const reviews = state.rmgr && rv === 'managers' ? all.filter((r) => r.owner && String(r.owner.id) === state.rmgr) : all;
   const vseg = rv ? `<div class="seg"><button class="${rv === 'mine' ? 'on' : ''}" data-action="rview" data-v="mine" aria-pressed="${rv === 'mine'}">Мои</button><button class="${rv === 'managers' ? 'on' : ''}" data-action="rview" data-v="managers" aria-pressed="${rv === 'managers'}">Менеджеров</button></div>
     ${rv === 'managers' && owners.length > 1 ? `<div class="chips wrap"><button class="chip sm ${!state.rmgr ? 'on' : ''}" data-action="rmgr" data-v="">Все</button>${owners.map(([id, name]) => `<button class="chip sm ${state.rmgr === String(id) ? 'on' : ''}" data-action="rmgr" data-v="${id}">${esc(name)}</button>`).join('')}</div>` : ''}` : '';
   const seg = vseg + `<div class="seg"><button class="${state.reviewsKind === 'submitted' ? 'on' : ''}" data-action="rkind" data-k="submitted">Ждут проверки</button><button class="${state.reviewsKind !== 'submitted' ? 'on' : ''}" data-action="rkind" data-k="done">Проверенные</button></div>`;
-  if (!reviews.length) return seg + `<div class="card empty">${state.reviewsKind === 'submitted' ? 'Все отчёты проверены' : 'Пока пусто'}</div>`;
-  const quick = (state.reviewsKind === 'submitted' ? `<a class="btn wide" href="#/staff/review">Проверять по одному · ${reviews.length}</a>` : '')
-    + `<button class="btn link" style="align-self:center;height:34px" data-action="ri-all">${state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции и описание'}</button>`;
-  return seg + quick + reviews.map((r) => {
-    const [lbl, cls] = STATUS[r.status] || [r.status, ''];
-    return `<div class="card col" style="gap:10px">
-      <div class="row between"><b>${esc(r.task.title)}</b><span class="price">${rub(r.reward)}</span></div>
-      ${r.owner && rv === 'managers' ? `<span class="tag" style="align-self:flex-start">Менеджер: ${esc(r.owner.name)}</span>` : ''}
-      ${workerLine(r)}
-      ${stepsHtml(r, false)}
-      ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>`
-        : `<div class="row between small"><span class="tag ${cls}">${lbl}</span>${r.rating ? `<span class="stars">${'★'.repeat(r.rating)}</span>` : ''}</div>${r.reason ? `<span class="small" style="color:var(--warn)">${esc(r.reason)}</span>` : ''}`}
-      <div class="row" style="justify-content:center;flex-wrap:wrap"><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><a class="btn link" href="#/support/worker/${r.task.id}/${r.worker.id}">Пожаловаться</a></div></div>`;
-  }).join('');
+  const sel = workers.find((w) => String(w.id) === String(state.rworker));
+  const filters = `<div class="col" style="gap:8px">
+    <input type="text" inputmode="search" enterkeyhint="search" id="rvq" placeholder="Поиск: имя, @ник, ID или задание" value="${esc(state.rq || '')}" aria-label="Поиск по отчётам" autocomplete="off">
+    ${workers.length > 1 || sel ? `<div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px"><button class="chip sm ${!state.rworker ? 'on' : ''}" data-action="rworker" data-v="">Все исполнители</button>${workers.map((w) => `<button class="chip sm ${String(state.rworker) === String(w.id) ? 'on' : ''}" data-action="rworker" data-v="${w.id}" style="white-space:nowrap">${esc(w.name)} · ${w.count}</button>`).join('')}</div>` : ''}
+    ${sel ? `<div class="card row between small" style="padding:10px 14px"><span>${esc(sel.name)}${sel.username ? ' @' + esc(sel.username) : ''} · ${sel.count} ${plural(sel.count, 'отчёт', 'отчёта', 'отчётов')}</span><b class="mono">${rub(sel.sum)}</b></div>` : ''}
+    <div class="row between"><button class="btn link" style="height:32px;padding:0" data-action="rgroup">${state.rgroup ? 'Списком' : 'По исполнителям'}</button>${all.length ? `<button class="btn link" style="height:32px;padding:0" data-action="rexp-all">${state.rOpen.size ? 'Свернуть все' : 'Раскрыть все'}</button>` : ''}</div></div>`;
+  const quick = state.reviewsKind === 'submitted' && all.length ? `<a class="btn wide" href="#/staff/review">Проверять по одному · ${all.length}</a>` : '';
+  return seg + quick + filters + `<div id="rvlist" class="col" style="gap:12px">${rvList()}</div>`;
 }
 // Решение по отчёту: причина отказа или что переделать. Возвращает {step?, note} или null
 function templateSheet(isAdmin) {
@@ -1871,18 +1914,22 @@ document.addEventListener('click', async (e) => {
     else if (act === 'send-msg') { const ta = document.getElementById('msg'); const text = ta.value.trim(); if (!text) return; el.disabled = true; const st = !!el.dataset.staff; try { await api(`/api/thread/${el.dataset.t}/${el.dataset.w}${st ? '?as=staff' : ''}`, { body: { text, intervene: !!el.dataset.watch } }); ta.value = ''; haptic(); clearTimers(); viewChat(el.dataset.t, el.dataset.w, st); } finally { el.disabled = false; } }
     else if (act === 'chatview') { state.chatView = el.dataset.v; clearTimers(); viewChats(); }
     else if (act === 'intervene') { document.getElementById('watchbar').hidden = true; const c = document.getElementById('composer'); c.hidden = false; document.getElementById('msg').focus(); toast('Сообщение увидят исполнитель и менеджер'); }
-    else if (act === 'rview') { state.rview = el.dataset.v; state.rmgr = ''; clearTimers(); viewStaff(); }
+    else if (act === 'rview') { state.rview = el.dataset.v; state.rmgr = ''; state.rworker = ''; state.rOpen = new Set(); clearTimers(); viewStaff(); }
     else if (act === 'rmgr') { state.rmgr = el.dataset.v; clearTimers(); viewStaff(); }
     else if (act === 'pubnick') { const inp = document.getElementById('pub' + el.dataset.user); const r = await api('/api/staff/public_username', { body: { user: el.dataset.user, value: inp.value } }); haptic('ok'); toast(r.public_username ? (r.public_username === '-' ? 'Ник скрыт от исполнителей' : 'Исполнители видят @' + r.public_username) : 'Показываем настоящий ник'); clearTimers(); viewStaff(); }
     else if (act === 'open-tg') { tg && tg.openTelegramLink ? tg.openTelegramLink(el.dataset.url) : window.open(el.dataset.url); }
     else if (act === 'check-sub') { const r = await api('/api/check-sub', { method: 'POST' }); if (r.subscribed) { haptic('ok'); viewHome(); } else toast('Подписка пока не видна'); }
     else if (act === 'stab') { state.staffTab = el.dataset.tab; clearTimers(); viewStaff(); }
-    else if (act === 'revise') { const r = (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('revise', r)) { clearTimers(); viewStaff(); } }
+    else if (act === 'revise') { const r = (state.rlist || []).find((x) => String(x.id) === el.dataset.id) || (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('revise', r)) { clearTimers(); viewStaff(); } }
     else if (act === 'qr') { el.disabled = true; try { if (await reviewDecide(el.dataset.k, state.qrCur)) { state.qr.i += 1; state.qr.done += 1; viewQuickReview(); } else el.disabled = false; } catch (err) { el.disabled = false; if (err.message === 'already_reviewed') { state.qr.i += 1; viewQuickReview(); } } }
     else if (act === 'qr-skip') { state.qr.i += 1; viewQuickReview(); }
-    else if (act === 'rkind') { state.reviewsKind = el.dataset.k; clearTimers(); viewStaff(); }
+    else if (act === 'rexp') { const id = +el.dataset.id; state.rOpen = state.rOpen || new Set(); state.rOpen.has(id) ? state.rOpen.delete(id) : state.rOpen.add(id); const card = el.closest('.rv'); const r = (state.rlist || []).find((x) => x.id === id); if (card && r) { const y = card.getBoundingClientRect().top; card.outerHTML = rvCard(r, state.me.is_admin ? (state.rview || 'mine') : null); const nc = document.querySelector(`[data-rv="${id}"]`); nc.querySelectorAll('img[data-photo]').forEach(loadPhoto); if (!state.rOpen.has(id) && y < 0) nc.scrollIntoView({ block: 'start' }); } haptic(); }
+    else if (act === 'rexp-all') { state.rOpen = state.rOpen && state.rOpen.size ? new Set() : new Set((state.rlist || []).map((r) => r.id)); rvRedraw(); el.textContent = state.rOpen.size ? 'Свернуть все' : 'Раскрыть все'; }
+    else if (act === 'rworker') { state.rworker = el.dataset.v; state.rOpen = new Set(); clearTimers(); viewStaff(); }
+    else if (act === 'rgroup') { state.rgroup = !state.rgroup; el.textContent = state.rgroup ? 'Списком' : 'По исполнителям'; rvRedraw(); }
+    else if (act === 'rkind') { state.reviewsKind = el.dataset.k; state.rOpen = new Set(); state.rworker = ''; clearTimers(); viewStaff(); }
     else if (act === 'approve') { el.disabled = true; await api(`/api/staff/reviews/${el.dataset.id}/approve`, { method: 'POST' }); haptic('ok'); toast('Принято, деньги начислены'); clearTimers(); viewStaff(); }
-    else if (act === 'reject') { const r = (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('reject', r)) { clearTimers(); viewStaff(); } }
+    else if (act === 'reject') { const r = (state.rlist || []).find((x) => String(x.id) === el.dataset.id) || (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('reject', r)) { clearTimers(); viewStaff(); } }
     else if (act === 'zoom') { const lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = `<img src="${el.src}" alt="">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb); }
     else if (act === 'set-role') { const user = el.dataset.user || document.getElementById('roleUser').value.trim(); if (!user) return; await api('/api/staff/role', { body: { user, role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Назначен менеджером' : 'Роль снята'); clearTimers(); viewStaff(); }
     else if (act === 'add-step') { syncSteps(); state.edit.steps.push({ title: '', instruction: '', proof: 'photo' }); drawSteps(); const last = document.querySelector(`[data-step="${state.edit.steps.length - 1}"][data-k="title"]`); last.scrollIntoView({ block: 'center' }); last.focus({ preventScroll: true }); draftSave(); }
@@ -2007,6 +2054,7 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('input', (e) => {
   const t = e.target;
+  if (t.id === 'rvq') { state.rq = t.value; clearTimeout(state.rvqT); state.rvqT = setTimeout(rvRedraw, 150); return; }
   if (state.edit && t.closest('.wiz')) {
     if (t.id && t.id.startsWith('f_')) setErr(t.id.slice(2), '');
     if (t.dataset.step != null && t.dataset.k === 'title') setErr('step' + t.dataset.step, '');

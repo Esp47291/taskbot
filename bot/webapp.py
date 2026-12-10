@@ -905,6 +905,15 @@ async def owner_json(session, task: Task) -> dict | None:
     return {"id": owner.id, "name": owner.full_name or "Менеджер", "username": owner.username}
 
 
+async def reviewer_name(session, sub: Submission) -> str | None:
+    if not sub.reviewed_at:
+        return None
+    if not sub.reviewer_id:
+        return "автоматически"
+    u = await session.get(User, sub.reviewer_id)
+    return (u.full_name if u else None) or "сотрудник"
+
+
 async def review_json(session, sub: Submission) -> dict:
     task = await session.get(Task, sub.task_id)
     worker = await session.get(User, sub.user_id)
@@ -935,6 +944,7 @@ async def review_json(session, sub: Submission) -> dict:
         "revisions": sub.revisions, "revision_limit": S.REVISION_LIMIT,
         "started_at": iso(sub.started_at), "submitted_at": iso(sub.submitted_at), "reviewed_at": iso(sub.reviewed_at),
         "reason": sub.reject_reason or "", "rating": sub.worker_rating,
+        "reviewer": await reviewer_name(session, sub),
         "steps": [{"id": s.id, "position": s.position, "title": s.title, "text": s.proof_text or "",
                    "instruction": by_pos[s.position].instruction or "" if s.position in by_pos else "",
                    "proof": by_pos[s.position].proof_type if s.position in by_pos else None,
@@ -945,10 +955,21 @@ async def review_json(session, sub: Submission) -> dict:
 async def staff_reviews(request: web.Request) -> web.Response:
     session = request["session"]
     statuses = ("submitted",) if request.query.get("status", "submitted") == "submitted" else ("approved", "rejected")
-    q = S._owned(select(Submission).where(Submission.status.in_(statuses)), view_of(request))
-    q = q.order_by(Submission.id if statuses == ("submitted",) else Submission.reviewed_at.desc()).limit(50)
+    base = S._owned(select(Submission).where(Submission.status.in_(statuses)), view_of(request))
+    q = base
+    if request.query.get("worker", "").isdigit():
+        q = q.where(Submission.user_id == int(request.query["worker"]))
+    q = q.order_by(Submission.id if statuses == ("submitted",) else Submission.reviewed_at.desc()).limit(100)
     subs = (await session.execute(q)).scalars().all()
-    return web.json_response({"reviews": [await review_json(session, s) for s in subs]})
+    # исполнители в этом списке целиком (не только в первых 100): чипы «по исполнителю»
+    agg = base.with_only_columns(Submission.user_id, func.count(Submission.id), func.sum(Submission.reward)) \
+        .group_by(Submission.user_id).order_by(func.count(Submission.id).desc()).limit(40)
+    workers = []
+    for uid, cnt, total in (await session.execute(agg)).all():
+        u = await session.get(User, uid)
+        workers.append({"id": uid, "name": (u.full_name if u else "") or "Исполнитель", "username": u.username if u else None,
+                        "count": cnt, "sum": money(total)})
+    return web.json_response({"reviews": [await review_json(session, s) for s in subs], "workers": workers})
 
 
 async def _own_submission(request) -> Submission:

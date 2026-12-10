@@ -133,3 +133,43 @@ async def test_managers_scope():
         settings.STAFF_CHAT_ID = None
         await client.close()
         await engine.dispose()
+
+
+async def test_reviews_filter_by_worker():
+    """Проверка: фильтр по исполнителю и сводка по исполнителям; кто и когда принял."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=FakeSession()), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    try:
+        for u in (ADMIN, WORKER, WORKER + 1):
+            await call(u, "GET", "/api/me")
+        tids = []
+        for i in range(3):
+            st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={
+                "title": f"Опрос {i}", "category": "Опросы", "price": "40", "status": "active", "min_seconds": 0,
+                "steps": [{"title": "Ответ", "instruction": "Ответь", "proof": "text"}]})
+            tids.append(r["task"]["id"])
+        for uid, ts in ((WORKER, tids), (WORKER + 1, tids[:1])):
+            for t in ts:
+                await call(uid, "POST", f"/api/tasks/{t}/start", json={})
+                await call(uid, "POST", "/api/current/step", data=FormData({"text": "Мой ответ на опрос"}))
+        _, r = await call(ADMIN, "GET", "/api/staff/reviews?status=submitted")
+        assert len(r["reviews"]) == 4
+        assert [(w["id"], w["count"], w["sum"]) for w in r["workers"]] == [(WORKER, 3, 120), (WORKER + 1, 1, 40)]
+        _, r = await call(ADMIN, "GET", f"/api/staff/reviews?status=submitted&worker={WORKER + 1}")
+        assert [x["worker"]["id"] for x in r["reviews"]] == [WORKER + 1] and len(r["workers"]) == 2
+        sid = r["reviews"][0]["id"]
+        await call(ADMIN, "POST", f"/api/staff/reviews/{sid}/approve")
+        _, r = await call(ADMIN, "GET", "/api/staff/reviews?status=done")
+        assert r["reviews"][0]["reviewer"] == f"User{ADMIN}" and r["reviews"][0]["reviewed_at"]
+        assert r["workers"] == [{"id": WORKER + 1, "name": f"User{WORKER + 1}", "username": f"u{WORKER + 1}", "count": 1, "sum": 40}]
+    finally:
+        await client.close()
+        await engine.dispose()
