@@ -459,13 +459,37 @@ def title_key(title: str) -> str:
     return " ".join(str(title or "").lower().replace("ё", "е").split())
 
 
-def one_per_title(tasks: list[Task], user_city: str | None) -> list[Task]:
-    """Задания с одинаковым названием выдаём по одному: ближайшее к человеку по городу,
-    при равных — раньше созданное (очередь). Порядок списка сохраняется."""
+_NEVER = datetime(2000, 1, 1)
+
+
+async def rotation(session: AsyncSession, tasks: list[Task]) -> dict[int, tuple]:
+    """Очередь выдачи «1 через 1»: кого из менеджеров (и какое его задание) давно не брали — того и показываем первым.
+    Ключ задания: (когда последний раз брали задание его автора, когда брали само задание)."""
+    ids = [t.id for t in tasks]
+    if not ids:
+        return {}
+    last_task = dict((await session.execute(
+        select(Submission.task_id, func.max(Submission.started_at)).where(Submission.task_id.in_(ids))
+        .group_by(Submission.task_id))).all())
+    owners = {t.created_by for t in tasks}
+    last_owner = dict((await session.execute(
+        select(Task.created_by, func.max(Submission.started_at)).join(Task, Task.id == Submission.task_id)
+        .where(Task.created_by.in_([o for o in owners if o is not None])).group_by(Task.created_by))).all())
+    if None in owners:
+        last_owner[None] = (await session.execute(
+            select(func.max(Submission.started_at)).join(Task, Task.id == Submission.task_id)
+            .where(Task.created_by.is_(None)))).scalar()
+    return {t.id: (last_owner.get(t.created_by) or _NEVER, last_task.get(t.id) or _NEVER) for t in tasks}
+
+
+def one_per_title(tasks: list[Task], user_city: str | None, rot: dict[int, tuple] | None = None) -> list[Task]:
+    """Задания с одинаковым названием выдаём по одному: ближайшее к человеку по городу, а среди равных —
+    по очереди «1 через 1» (rot: чьё давно не брали), без очереди — раньше созданное. Порядок списка сохраняется."""
     best: dict[str, tuple] = {}
+    rot = rot or {}
     for t in tasks:
         km = near_km(user_city, t)
-        rank = (km is None, km or 0, t.id)
+        rank = (km is None, km or 0, rot.get(t.id, (_NEVER, _NEVER)), t.id)
         k = title_key(t.title)
         if k not in best or rank < best[k][0]:
             best[k] = (rank, t.id)
@@ -487,8 +511,10 @@ async def nearby_tasks_for_user(session: AsyncSession, user_id: int) -> list[Tas
     for t in res.scalars():
         km = near_km(user.city, t)
         if km is not None and await task_available(session, t, user_id):
-            out.append((km, -t.price, t.id, t))
-    return one_per_title([x[-1] for x in sorted(out)], user.city)
+            out.append((km, t))
+    rot = await rotation(session, [t for _, t in out])
+    out.sort(key=lambda x: (x[0], rot[x[1].id], -x[1].price, x[1].id))
+    return one_per_title([t for _, t in out], user.city, rot)
 
 
 # ---------------------------------------------------------------- оповещения о новых заданиях
@@ -769,7 +795,8 @@ async def tasks_for_user(session: AsyncSession, user_id: int, category: str) -> 
     user = await session.get(User, user_id)
     tasks = [t for t in res.scalars() if await task_available(session, t, user_id)]
     city = user.city if user else None
-    return sorted(one_per_title(tasks, city), key=lambda t: near_km(city, t) is None)
+    rot = await rotation(session, tasks)
+    return sorted(one_per_title(tasks, city, rot), key=lambda t: (near_km(city, t) is None, rot[t.id], -t.price, t.id))
 
 
 async def category_by_key(session: AsyncSession, key: str) -> str | None:

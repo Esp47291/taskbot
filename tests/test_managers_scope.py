@@ -430,3 +430,58 @@ async def test_templates_edit_and_no_archive():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_round_robin_feed():
+    """Выдача «1 через 1»: одинаковые задания разных менеджеров и вся категория — по очереди, а не кто раньше выложил."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=FakeSession()), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    async def task(owner, title, price="100"):
+        st, r = await call(owner, "POST", "/api/staff/tasks", json={
+            "title": title, "category": "Отзывы", "price": price, "status": "active", "min_seconds": 0, "per_user_limit": 1,
+            "steps": [{"title": "Отзыв", "instruction": "Оставь отзыв", "proof": "text"}]})
+        assert st == 200, r
+        return r["task"]["id"]
+
+    async def feed(uid):
+        _, r = await call(uid, "GET", "/api/tasks")
+        return [t["id"] for c in r["categories"] for t in c["tasks"]]
+
+    workers = [WORKER + i for i in range(6)]
+    try:
+        for u in (ADMIN, MAN, MAN2, *workers):
+            await call(u, "GET", "/api/me")
+        for m in (MAN, MAN2):
+            await call(ADMIN, "POST", "/api/staff/role", json={"user": str(m), "role": "manager"})
+        a = await task(MAN, "Отзыв на Яндекс Картах")      # выложен первым
+        b = await task(MAN2, "Отзыв на Яндекс Картах", "90")
+        got = []
+        for w in workers[:4]:
+            ids = await feed(w)
+            mine = [x for x in ids if x in (a, b)]
+            assert len(mine) == 1  # одинаковые — по одному
+            got.append(mine[0])
+            assert (await call(w, "POST", f"/api/tasks/{mine[0]}/start", json={}))[0] == 200
+        assert got == [a, b, a, b]  # по очереди, а не всё первому
+
+        # вся категория: у МАН1 три разных задания, у МАН2 одно — после взятия у МАН1 первым идёт МАН2
+        x1, x2 = await task(MAN, "Отзыв о салоне", "300"), await task(MAN, "Отзыв о кафе", "300")
+        y = await task(MAN2, "Отзыв об аптеке", "50")
+        ids = await feed(workers[4])
+        order = [i for i in ids if i in (x1, x2, y)]
+        assert order[0] in (x1, x2)  # последним брали МАН2 — первым идёт МАН1
+        await call(workers[4], "POST", f"/api/tasks/{order[0]}/start", json={})
+        ids = await feed(workers[5])
+        order = [i for i in ids if i in (x1, x2, y)]
+        assert order[0] == y  # теперь очередь МАН2, хотя у МАН1 больше заданий и они дороже
+    finally:
+        await client.close()
+        await engine.dispose()

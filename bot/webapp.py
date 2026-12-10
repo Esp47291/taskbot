@@ -331,11 +331,14 @@ async def tasks_list(request: web.Request) -> web.Response:
             open_tasks.append(t)
         elif code not in S.HIDDEN_LOCK:  # закончившиеся просто не показываем
             locked_raw.append((t, code, why))
-    # одинаковые по названию выдаём по одному: ближайшее по городу, иначе раньше созданное
+    # одинаковые по названию выдаём по одному: ближайшее по городу, а среди равных — по очереди «1 через 1»:
+    # чьё задание давно не брали, то и первое (а не у кого раньше выложено)
     open_titles = {S.title_key(t.title) for t in open_tasks}
+    rot = await S.rotation(session, open_tasks)
     nearby = []
-    for t in S.one_per_title(open_tasks, user.city):
+    for t in S.one_per_title(open_tasks, user.city, rot):
         tj = await task_json(session, t, owner_cache=cache)
+        tj["_rot"] = rot[t.id]
         km = S.near_km(user.city, t)
         if km is not None:
             tj["near_km"] = km
@@ -348,10 +351,13 @@ async def tasks_list(request: web.Request) -> web.Response:
             continue
         seen.add(k)
         locked.append({**await task_json(session, t, owner_cache=cache), "reason": code, "reason_text": why})
-    # в каждой категории задания для своего города — первыми
+    # в каждой категории: сначала свой город, дальше очередь «1 через 1», потом цена
     for lst in open_by_cat.values():
-        lst.sort(key=lambda x: x.get("near_km") is None)
-    nearby.sort(key=lambda x: (x["near_km"], -float(x["price"])))
+        lst.sort(key=lambda x: (x.get("near_km") is None, x["_rot"], -float(x["price"])))
+    nearby.sort(key=lambda x: (x["near_km"], x["_rot"], -float(x["price"])))
+    for lst in open_by_cat.values():
+        for x in lst:
+            x.pop("_rot", None)
     cats = [{"name": c, "tasks": open_by_cat[c]} for c in sorted(open_by_cat)]
     return web.json_response({"categories": cats, "locked": locked, "nearby": nearby, "city": user.city})
 
