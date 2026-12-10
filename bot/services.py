@@ -74,6 +74,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     ),
     "support_contact": "",  # например @my_manager
     "manager_payout_days": "3",  # за сколько дней менеджер должен сам выплатить на карту за свои задания
+    "link_once_categories": "[]",  # сферы, где одну и ту же ссылку (место на картах и т.п.) человек делает один раз
     "work_username": "",  # рабочий ник админа: его видят исполнители вместо настоящего во всех заданиях админа
     "channel": "",  # @channel или -100..., пусто = без обязательной подписки
     "channel_link": "",  # ссылка-приглашение, если канал закрытый
@@ -399,6 +400,8 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
         if wait.total_seconds() > 0:
             hours = max(1, int(wait.total_seconds() // 3600) + (1 if wait.total_seconds() % 3600 else 0))
             return "cooldown", f"Снова можно через {hours} ч"
+    if await link_used(session, task, user_id):
+        return "same_link", "Ты уже делал задание по этой ссылке — возьми такое же у другого менеджера"
     hit = await cooldown_hit(session, user_id, task)
     if hit and hit["mode"] == "block":
         when = to_local(hit["until"]).strftime("%d.%m в %H:%M")
@@ -406,6 +409,75 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
             return "similar", f"Такое задание ты делал {ago_text(hit['last'])}, снова можно {when}"
         return "similar", f"Похожее было {ago_text(hit['last'])}, снова можно {when}"
     return None, ""
+
+
+# ---------------------------------------------------------------- «одна ссылка — один раз» (по сферам)
+LINK_SUB = ("in_progress", "submitted", "approved", "rejected")  # брал задание; бросил или время вышло — не считается
+
+
+def link_key(url: str | None) -> str | None:
+    """Ссылка → ключ места: Яндекс Карты и 2ГИС — по id организации, остальное — хост+путь без мусора."""
+    from urllib.parse import parse_qs, urlsplit
+    url = (url or "").strip()
+    if not url:
+        return None
+    if "://" not in url:
+        url = "https://" + url
+    try:
+        p = urlsplit(url)
+    except ValueError:
+        return None
+    host = (p.hostname or "").lower().removeprefix("www.").removeprefix("m.")
+    path = p.path.rstrip("/").lower()
+    if not host:
+        return None
+    if "yandex" in host or host == "ya.ru":
+        m = re.search(r"/org/(?:[^/]+/)?(\d+)", path)
+        oid = m.group(1) if m else (parse_qs(p.query).get("oid") or [None])[0]
+        if oid:
+            return f"ya-org:{oid}"
+    if "2gis" in host:
+        m = re.search(r"/firm/(\d+)", path)
+        if m:
+            return f"2gis:{m.group(1)}"
+    return f"{host}{path}"
+
+
+async def link_once_categories(session: AsyncSession) -> set[str]:
+    if "link_once" not in session.info:
+        try:
+            cats = json.loads(await get_setting(session, "link_once_categories") or "[]")
+        except ValueError:
+            cats = []
+        session.info["link_once"] = {str(c) for c in cats}
+    return session.info["link_once"]
+
+
+async def task_link_keys(session: AsyncSession, task_id: int) -> set[str]:
+    links = (await session.execute(select(TaskStep.link).where(TaskStep.task_id == task_id, TaskStep.link != ""))).scalars()
+    return {k for k in map(link_key, links) if k}
+
+
+async def used_link_keys(session: AsyncSession, user_id: int) -> dict[str, int]:
+    """Ссылки из заданий, которые человек уже брал: ключ → id задания. Считаем один раз за запрос."""
+    key = ("used_links", user_id)
+    if key not in session.info:
+        rows = (await session.execute(
+            select(TaskStep.link, TaskStep.task_id).join(Submission, Submission.task_id == TaskStep.task_id)
+            .where(Submission.user_id == user_id, Submission.status.in_(LINK_SUB), TaskStep.link != ""))).all()
+        session.info[key] = {k: tid for link, tid in rows if (k := link_key(link))}
+    return session.info[key]
+
+
+async def link_used(session: AsyncSession, task: Task, user_id: int) -> bool:
+    """В сферах с правилом «одна ссылка — один раз»: человек уже брал задание (у любого менеджера) с той же ссылкой."""
+    if task.category not in await link_once_categories(session):
+        return False
+    mine = await task_link_keys(session, task.id)
+    if not mine:
+        return False
+    used = await used_link_keys(session, user_id)
+    return any(k in used and used[k] != task.id for k in mine)
 
 
 NEARBY_MAX_KM = 300  # дальше — уже не «рядом с тобой», даже если задание открылось
@@ -498,7 +570,7 @@ def one_per_title(tasks: list[Task], user_city: str | None, rot: dict[int, tuple
 
 
 # недоступные по этим причинам в ленту не попадают: закончились или человек уже выполнил
-HIDDEN_LOCK = ("hidden", "inactive", "sold_out", "daily", "done")
+HIDDEN_LOCK = ("hidden", "inactive", "sold_out", "daily", "done", "same_link")
 
 
 async def nearby_tasks_for_user(session: AsyncSession, user_id: int) -> list[Task]:
@@ -895,6 +967,8 @@ class StepView:
     title: str
     instruction: str
     proof_type: str  # photo / text / any / none
+    link: str = ""
+    copy_text: str = ""
 
 
 async def get_steps(session: AsyncSession, task: Task) -> list[StepView]:
@@ -903,7 +977,7 @@ async def get_steps(session: AsyncSession, task: Task) -> list[StepView]:
         await session.execute(select(TaskStep).where(TaskStep.task_id == task.id).order_by(TaskStep.position))
     ).scalars().all()
     if rows:
-        return [StepView(i, r.title, r.instruction, r.proof_type) for i, r in enumerate(rows)]
+        return [StepView(i, r.title, r.instruction, r.proof_type, r.link or "", r.copy_text or "") for i, r in enumerate(rows)]
     return [StepView(0, "Выполнить задание", task.instruction, task.proof_type)]
 
 
@@ -919,6 +993,8 @@ async def set_steps(session: AsyncSession, task: Task, steps: list[dict]) -> Non
             title=str(st.get("title") or f"Этап {i + 1}")[:128],
             instruction=str(st.get("instruction") or "")[:3000],
             proof_type=st.get("proof_type") if st.get("proof_type") in ("photo", "text", "any", "none") else "photo",
+            link=str(st.get("link") or "").strip()[:500],
+            copy_text=str(st.get("copy_text") or "").strip()[:2000],
         ))
     if steps:  # для бота и старых экранов: первая инструкция и тип отчёта последнего этапа
         task.instruction = str(steps[0].get("instruction") or "")[:3000]

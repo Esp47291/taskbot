@@ -131,9 +131,14 @@ async def step_message(session, sub: Submission, task: Task) -> tuple[str, objec
     timeout = int(await S.get_num(session, "task_timeout_min")) or 60
     since = max(sub.started_at, sub.revision_at or sub.started_at)
     left = max(1, timeout - int((S.utcnow() - since).total_seconds() // 60))
+    extra = ""
+    if st.link:
+        extra += f"\n\n🔗 <a href=\"{h(st.link)}\">Открыть ссылку</a>\n<code>{h(st.link)}</code>"
+    if st.copy_text:
+        extra += f"\n\n📋 Скопируй (нажми на текст):\n<code>{h(st.copy_text)}</code>"
     text = T.STEP.format(
         title=h(task.title), n=idx + 1, total=len(steps), step=h(st.title),
-        instruction=T.rich(st.instruction) or "—", proof=T.PROOF_ASK[st.proof_type], left=left,
+        instruction=(T.rich(st.instruction) or ("—" if not extra else "")) + extra, proof=T.PROOF_ASK[st.proof_type], left=left,
     )
     if sub.revision_step is not None:
         text = T.REVISION_NOTE.format(note=h(sub.revision_note or "")) + "\n\n" + text

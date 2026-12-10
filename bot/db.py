@@ -296,6 +296,8 @@ class TaskStep(Base):
     title: Mapped[str] = mapped_column(String(128))
     instruction: Mapped[str] = mapped_column(Text, default="")
     proof_type: Mapped[str] = mapped_column(String(8), default="photo")  # photo / text / any / none
+    link: Mapped[str] = mapped_column(String(500), default="")  # ссылка этапа — отдельной кнопкой
+    copy_text: Mapped[str] = mapped_column(Text, default="")  # текст, который исполнитель копирует одним нажатием
 
 
 class SubmissionStep(Base):
@@ -424,6 +426,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS public_username VARCHAR(64)",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_status VARCHAR(10)",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",
+    "ALTER TABLE task_steps ADD COLUMN IF NOT EXISTS link VARCHAR(500) NOT NULL DEFAULT ''",
+    "ALTER TABLE task_steps ADD COLUMN IF NOT EXISTS copy_text TEXT NOT NULL DEFAULT ''",
     # архив и черновик — одно и то же (исполнители не видят): оставили только черновик
     "UPDATE tasks SET status = 'draft' WHERE status = 'archived'",
     "ALTER TABLE ticket_messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",

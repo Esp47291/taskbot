@@ -134,7 +134,7 @@ async def body(request: web.Request) -> dict:
 
 async def steps_json(session, task: Task) -> list[dict]:
     return [
-        {"title": s.title, "instruction": s.instruction, "proof": s.proof_type}
+        {"title": s.title, "instruction": s.instruction, "proof": s.proof_type, "link": s.link, "copy_text": s.copy_text}
         for s in await S.get_steps(session, task)
     ]
 
@@ -928,10 +928,15 @@ def _validate_task(data: dict, partial: bool) -> dict:
         for st in steps:
             if not isinstance(st, dict) or not str(st.get("title", "")).strip():
                 raise ApiError("bad_field", 400, field="steps")
+            link = str(st.get("link") or "").strip()
+            if link and not re.match(r"^(https?://|t\.me/|tg://)\S+$", link, re.I):
+                raise ApiError("bad_field", 400, field="step_link")
             clean.append({
                 "title": str(st["title"]).strip()[:128],
                 "instruction": str(st.get("instruction", "")).strip()[:3000],
                 "proof_type": st.get("proof") if st.get("proof") in PROOF_TYPES else "photo",
+                "link": link[:500],
+                "copy_text": str(st.get("copy_text") or "").strip()[:2000],
             })
         out["steps"] = clean
     return out
@@ -1023,6 +1028,8 @@ async def review_json(session, sub: Submission) -> dict:
         "reviewer": await reviewer_name(session, sub),
         "steps": [{"id": s.id, "position": s.position, "title": s.title, "text": s.proof_text or "",
                    "instruction": by_pos[s.position].instruction or "" if s.position in by_pos else "",
+                   "link": by_pos[s.position].link if s.position in by_pos else "",
+                   "copy_text": by_pos[s.position].copy_text if s.position in by_pos else "",
                    "proof": by_pos[s.position].proof_type if s.position in by_pos else None,
                    "has_photo": bool(s.proof_file_id), "dups": dups.get(s.id, [])} for s in steps],
     }
@@ -1485,7 +1492,21 @@ async def staff_cooldowns(request: web.Request) -> web.Response:
     return web.json_response({
         "rules": [cooldown_json(r) for r in rules], "categories": sorted(catalog),
         "catalog": {c: sorted(v.values(), key=str.lower) for c, v in sorted(catalog.items())},
-        "default_text": S.COOLDOWN_TEXT, "general": await cd_general_json(session)})
+        "default_text": S.COOLDOWN_TEXT, "general": await cd_general_json(session),
+        "link_once": sorted(await S.link_once_categories(session))})
+
+
+async def staff_link_once(request: web.Request) -> web.Response:
+    """Сферы, где одну ссылку человек делает один раз: снова та же ссылка — бот отдаёт задание другого менеджера."""
+    require_admin(request)
+    session, data = request["session"], await body(request)
+    cats = data.get("categories") or []
+    if not isinstance(cats, list):
+        raise ApiError("bad_field", 400, field="categories")
+    clean = sorted({str(c).strip()[:64] for c in cats if str(c).strip()})
+    await S.set_setting(session, "link_once_categories", json.dumps(clean, ensure_ascii=False))
+    session.info.pop("link_once", None)
+    return web.json_response({"link_once": clean})
 
 
 async def staff_cooldown_general(request: web.Request) -> web.Response:
@@ -2211,6 +2232,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/staff/cooldowns", staff_cooldowns)
     r.add_post("/api/staff/cooldowns", staff_cooldown_save)
     r.add_post("/api/staff/cooldowns/general", staff_cooldown_general)
+    r.add_post("/api/staff/cooldowns/links", staff_link_once)
     r.add_post("/api/staff/cooldowns/{rule_id}/delete", staff_cooldown_delete)
     r.add_get("/api/staff/settings", staff_settings)
     r.add_post("/api/staff/settings", staff_settings)

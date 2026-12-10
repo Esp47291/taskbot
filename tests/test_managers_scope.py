@@ -487,3 +487,80 @@ async def test_round_robin_feed():
     finally:
         await client.close()
         await engine.dispose()
+
+
+def test_link_key():
+    from bot import services as S
+    k = S.link_key
+    assert k("https://yandex.ru/maps/org/kofe_taym/1234567/?ll=49.1%2C55.7&z=16") == "ya-org:1234567"
+    assert k("yandex.ru/maps/org/1234567/reviews/") == "ya-org:1234567"
+    assert k("https://yandex.com/maps/?oid=1234567&ol=biz") == "ya-org:1234567"
+    assert k("https://2gis.ru/kazan/firm/70000001012345678?m=49") == "2gis:70000001012345678"
+    assert k("https://www.Example.com/Page/?utm=1") == "example.com/page" and k("") is None
+
+
+async def test_step_link_copy_and_link_once():
+    """Ссылка и текст для копирования — отдельными полями этапа. «Одна ссылка — один раз» в выбранных сферах:
+    то же место у другого менеджера скрыто, вместо него — такое же задание с другой ссылкой."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=FakeSession()), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    async def task(owner, link, cat="Отзывы", title="Отзыв на Яндекс Картах"):
+        st, r = await call(owner, "POST", "/api/staff/tasks", json={
+            "title": title, "category": cat, "price": "100", "status": "active", "min_seconds": 0,
+            "steps": [{"title": "Отзыв", "instruction": "Оставь отзыв", "proof": "text", "link": link,
+                       "copy_text": "Отличное место, рекомендую!"}]})
+        assert st == 200, r
+        return r["task"]["id"]
+
+    async def feed(uid):
+        _, r = await call(uid, "GET", "/api/tasks")
+        return [t["id"] for c in r["categories"] for t in c["tasks"]]
+
+    try:
+        for u in (ADMIN, MAN, MAN2, WORKER):
+            await call(u, "GET", "/api/me")
+        for m in (MAN, MAN2):
+            await call(ADMIN, "POST", "/api/staff/role", json={"user": str(m), "role": "manager"})
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={
+            "title": "X", "category": "Отзывы", "price": "10", "steps": [{"title": "s", "proof": "text", "link": "javascript:alert(1)"}]})
+        assert st == 400 and r["field"] == "step_link"
+
+        a = await task(MAN, "https://yandex.ru/maps/org/kofe_taym/1234567/?ll=49.1")
+        _, r = await call(WORKER, "GET", f"/api/tasks/{a}")
+        assert "steps" not in r["task"]  # до взятия ссылку не видно
+        assert (await call(WORKER, "POST", f"/api/tasks/{a}/start", json={}))[0] == 200
+        _, me = await call(WORKER, "GET", "/api/me")
+        st0 = me["current"]["task"]["steps"][0]
+        assert st0["link"].startswith("https://yandex.ru/maps/org/") and st0["copy_text"] == "Отличное место, рекомендую!"
+        await call(WORKER, "POST", "/api/current/step", data=FormData({"text": "Оставила отзыв"}))
+
+        b = await task(MAN2, "https://yandex.ru/maps/org/1234567/reviews/")   # то же место у другого менеджера
+        other = await task(MAN2, "https://yandex.ru/maps/org/drugoe/7654321/", title="Отзыв о салоне")
+        # правило выключено — то же место взять можно
+        assert b in await feed(WORKER)
+        _, r = await call(ADMIN, "POST", "/api/staff/cooldowns/links", json={"categories": ["Отзывы"]})
+        assert r["link_once"] == ["Отзывы"]
+        _, r = await call(ADMIN, "GET", "/api/staff/cooldowns")
+        assert r["link_once"] == ["Отзывы"]
+        ids = await feed(WORKER)
+        assert b not in ids and other in ids
+        st, r = await call(WORKER, "POST", f"/api/tasks/{b}/start", json={})
+        assert st == 409
+        c = await task(MAN2, "https://yandex.ru/maps/org/novoe/5555555/")  # такое же задание, но другое место
+        assert c in await feed(WORKER)
+        # в другой сфере правило не действует
+        d = await task(MAN2, "https://yandex.ru/maps/org/1234567/", cat="Фото", title="Фото витрины")
+        assert d in await feed(WORKER)
+        st, _ = await call(MAN, "POST", "/api/staff/cooldowns/links", json={"categories": ["Отзывы"]})
+        assert st == 403
+    finally:
+        await client.close()
+        await engine.dispose()
