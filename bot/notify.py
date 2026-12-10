@@ -34,11 +34,12 @@ def _kb(*rows) -> InlineKeyboardMarkup:
 async def report_recipients(session, task: Task) -> list[int]:
     """Новый отчёт: служебный чат (если задан) + менеджер-владелец задания; без них — админы."""
     out: list[int] = []
-    if settings.STAFF_CHAT_ID:
-        out.append(settings.STAFF_CHAT_ID)
     owner = await session.get(User, task.created_by) if task.created_by else None
     if owner and owner.role == "manager" and not owner.is_banned:
-        out.append(owner.id)
+        # отчёты по заданиям менеджера — только ему; админ смотрит их в приложении, отдельно от своих
+        return [owner.id]
+    if settings.STAFF_CHAT_ID:
+        out.append(settings.STAFF_CHAT_ID)
     if not out:
         out = await S.thread_staff_ids(session, task, settings.admin_ids)
     return list(dict.fromkeys(out))
@@ -203,7 +204,8 @@ async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg
             if uid != sender.id:
                 await send_safe(bot, uid, text, reply_markup=markup, sessionmaker=sessionmaker)
     else:
-        nick = f" @{h(sender.username)}" if sender.username else ""
+        pub = S.public_nick(sender)
+        nick = f" @{h(pub)}" if pub else ""
         text = f"💬 <b>Менеджер{nick} по заданию «{h(task.title)}»</b>:\n\n{h(msg.text)}"
         await send_safe(bot, msg.worker_id, text, reply_markup=markup, sessionmaker=sessionmaker)
 

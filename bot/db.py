@@ -38,6 +38,8 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)  # Telegram ID
     username: Mapped[str | None] = mapped_column(String(64))
+    # ник, который видят исполнители вместо настоящего (например, рабочий аккаунт); «-» — не показывать ник. Меняет только админ
+    public_username: Mapped[str | None] = mapped_column(String(64))
     full_name: Mapped[str] = mapped_column(String(256), default="")
     role: Mapped[str] = mapped_column(String(16), default="user")  # user / manager / admin
     balance: Mapped[Decimal] = mapped_column(MONEY, default=Decimal("0"))
@@ -382,6 +384,7 @@ MIGRATIONS_PG = [
     "ALTER TABLE cooldown_rules ADD COLUMN IF NOT EXISTS titles TEXT NOT NULL DEFAULT '[]'",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS icon_id INTEGER",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cd_hours INTEGER",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS public_username VARCHAR(64)",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cd_scope VARCHAR(8) NOT NULL DEFAULT 'title'",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city_radius INTEGER NOT NULL DEFAULT 200",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_asset VARCHAR(8)",

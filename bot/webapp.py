@@ -12,6 +12,7 @@ import hashlib
 import io
 import hmac
 import json
+import re
 import logging
 import time
 from urllib.parse import urlencode
@@ -567,16 +568,25 @@ async def _thread_access(request: web.Request) -> tuple[Task, int, str]:
     raise ApiError("forbidden", 403)
 
 
-def person(u: User | None, fallback: str) -> dict:
+def person(u: User | None, fallback: str, public: bool = False) -> dict:
+    """public — показываем исполнителю: у сотрудника вместо настоящего ника рабочий."""
     if not u:
         return {"name": fallback, "username": None}
-    return {"name": u.full_name or fallback, "username": u.username}
+    return {"name": u.full_name or fallback, "username": S.public_nick(u) if public else u.username}
+
+
+def staff_face(p: dict, u: User | None, public: bool) -> dict:
+    """Исполнитель видит админа как «Команда сервиса», а не по личному имени."""
+    if public and u and S.is_admin(u, settings.admin_ids):
+        return {**p, "name": "Команда сервиса"}
+    return p
 
 
 async def thread_get(request: web.Request) -> web.Response:
     session = request["session"]
     task, worker_id, side = await _thread_access(request)
-    msgs = await S.thread_messages(session, task.id, worker_id, side)
+    watch = side == "staff" and await observing(request, task)
+    msgs = await S.thread_messages(session, task.id, worker_id, "observer" if watch else side)
     worker = await session.get(User, worker_id)
     owner_pub = await S.owner_public(session, task, settings.admin_ids)
     owner = await session.get(User, task.created_by) if task.created_by else None
@@ -585,17 +595,21 @@ async def thread_get(request: web.Request) -> web.Response:
         if m.sender_id not in senders:
             senders[m.sender_id] = await session.get(User, m.sender_id)
     w = person(worker, "Исполнитель")
-    mgr = person(owner, owner_pub["name"])
+    mgr = person(owner, owner_pub["name"], public=side == "worker")
     if owner is None or S.is_admin(owner, settings.admin_ids):
         mgr["name"] = owner_pub["name"]
     return web.json_response({
         "task": {"id": task.id, "title": task.title},
         "side": side,
+        "observing": watch,
+        "manager": person(owner, "Менеджер") if watch else None,
         "peer": {**(mgr if side == "worker" else w), "role": "менеджер" if side == "worker" else "исполнитель",
                  "rating": owner_pub["rating"] if side == "worker" else None},
         "messages": [
             {"id": m.id, "text": m.text, "mine": m.from_staff == (side == "staff"), "from_staff": m.from_staff,
-             "sender": person(senders.get(m.sender_id), "Менеджер" if m.from_staff else "Исполнитель"),
+             "sender": staff_face(person(senders.get(m.sender_id), "Менеджер" if m.from_staff else "Исполнитель",
+                                         public=side == "worker" and m.from_staff),
+                                  senders.get(m.sender_id), side == "worker" and m.from_staff),
              "date": iso(m.created_at)}
             for m in msgs
         ],
@@ -605,7 +619,11 @@ async def thread_get(request: web.Request) -> web.Response:
 async def thread_post(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
     task, worker_id, side = await _thread_access(request)
-    text = str((await body(request)).get("text", "")).strip()
+    data = await body(request)
+    # админ в чате менеджера только смотрит; вмешаться можно явно — кнопкой «Написать от себя»
+    if side == "staff" and await observing(request, task) and not data.get("intervene"):
+        raise ApiError("observing", 403)
+    text = str(data.get("text", "")).strip()
     if not text:
         raise ApiError("empty", 400)
     msg = await S.add_message(session, task.id, worker_id, user.id, text, from_staff=side == "staff")
@@ -617,7 +635,7 @@ async def thread_post(request: web.Request) -> web.Response:
 async def threads_list(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
     if request.query.get("as") == "staff" and request["is_staff"]:
-        items = await S.threads(session, owner_id=user.id, all_threads=request["is_admin"])
+        items = await S.threads(session, owner_id=view_of(request))
     else:
         items = await S.threads(session, worker_id=user.id)
     for it in items:
@@ -633,6 +651,23 @@ TASK_INT_FIELDS = {"duration_min": (1, 600), "daily_limit": (0, 100000), "total_
 
 def scope(request) -> int | None:
     return None if request["is_admin"] else request["user"].id
+
+
+def view_of(request):
+    """Чьи отчёты и чаты смотреть. Менеджер — только свои; админ — ?view=mine (по умолчанию), managers, all или id менеджера."""
+    if not request["is_admin"]:
+        return request["user"].id
+    v = request.query.get("view", "mine")
+    if v.isdigit():
+        return int(v)
+    return v if v in S.VIEWS else "mine"
+
+
+async def observing(request, task: Task) -> bool:
+    """Админ смотрит чат по заданию менеджера — только читает, чтобы контролировать качество."""
+    if not request["is_admin"] or task.created_by == request["user"].id:
+        return False
+    return not await S.is_admin_task(request["session"], task)
 
 
 def left_slots(t: Task, st: dict) -> int | None:
@@ -685,7 +720,7 @@ async def staff_summary(request: web.Request) -> web.Response:
     if owner is not None:
         q = q.where(Task.created_by == owner)
     out = {
-        "pending_reviews": await S.count_for_review(session, owner_id=owner),
+        "pending_reviews": await S.count_for_review(session, owner_id=view_of(request)),
         "active_tasks": (await session.execute(q)).scalar_one(),
         "unread": await S.unread_count(session, user, settings.admin_ids),
         "me": await S.manager_stats(session, user.id),
@@ -693,6 +728,7 @@ async def staff_summary(request: web.Request) -> web.Response:
     out["me"]["paid"] = money(out["me"]["paid"])
     out["me"]["fee"] = money(out["me"]["fee"])
     if request["is_admin"]:
+        out["pending_reviews_managers"] = await S.count_for_review(session, owner_id="managers")
         out["pending_withdrawals"] = (await session.execute(
             select(func.count(Withdrawal.id)).where(Withdrawal.status == "pending"))).scalar_one()
         out["open_tickets"] = (await session.execute(
@@ -860,6 +896,13 @@ async def staff_task_update(request: web.Request) -> web.Response:
     return web.json_response({"task": await staff_task_json(session, task)})
 
 
+async def owner_json(session, task: Task) -> dict | None:
+    owner = await session.get(User, task.created_by) if task.created_by else None
+    if not owner or owner.role != "manager":
+        return None
+    return {"id": owner.id, "name": owner.full_name or "Менеджер", "username": owner.username}
+
+
 async def review_json(session, sub: Submission) -> dict:
     task = await session.get(Task, sub.task_id)
     worker = await session.get(User, sub.user_id)
@@ -886,6 +929,7 @@ async def review_json(session, sub: Submission) -> dict:
                    "approved": wst["approved"], "rejected": wst["rejected"],
                    "level": S.LEVELS[(await S.user_level(session, worker.id))["index"]], "flag": flag},
         "similar": similar,
+        "owner": await owner_json(session, task),
         "revisions": sub.revisions, "revision_limit": S.REVISION_LIMIT,
         "started_at": iso(sub.started_at), "submitted_at": iso(sub.submitted_at), "reviewed_at": iso(sub.reviewed_at),
         "reason": sub.reject_reason or "", "rating": sub.worker_rating,
@@ -898,11 +942,8 @@ async def review_json(session, sub: Submission) -> dict:
 
 async def staff_reviews(request: web.Request) -> web.Response:
     session = request["session"]
-    owner = scope(request)
     statuses = ("submitted",) if request.query.get("status", "submitted") == "submitted" else ("approved", "rejected")
-    q = select(Submission).where(Submission.status.in_(statuses))
-    if owner is not None:
-        q = q.join(Task, Task.id == Submission.task_id).where(Task.created_by == owner)
+    q = S._owned(select(Submission).where(Submission.status.in_(statuses)), view_of(request))
     q = q.order_by(Submission.id if statuses == ("submitted",) else Submission.reviewed_at.desc()).limit(50)
     subs = (await session.execute(q)).scalars().all()
     return web.json_response({"reviews": [await review_json(session, s) for s in subs]})
@@ -969,6 +1010,7 @@ async def staff_managers(request: web.Request) -> web.Response:
     session = request["session"]
     owner_ids = set((await session.execute(select(Task.created_by).where(Task.created_by.is_not(None)).distinct())).scalars())
     owner_ids.update(u.id for u in await S.managers(session))
+    owner_ids.add(request["user"].id)  # себя — чтобы задать свой рабочий ник
     out = []
     for oid in owner_ids:
         u = await session.get(User, oid)
@@ -978,9 +1020,25 @@ async def staff_managers(request: web.Request) -> web.Response:
         st["paid"] = money(st["paid"])
         st["fee"] = money(st["fee"])
         st["complaints"] = await S.complaints_count(session, oid)
-        out.append({"id": u.id, "name": u.full_name, "username": u.username, "role": u.role, **st})
+        out.append({"id": u.id, "name": u.full_name, "username": u.username, "public_username": u.public_username,
+                    "role": u.role, "pending": await S.count_for_review(session, owner_id=u.id), **st})
     out.sort(key=lambda x: (x["role"] != "manager", -x["approved"]))
     return web.json_response({"managers": out})
+
+
+async def staff_public_username(request: web.Request) -> web.Response:
+    """Рабочий ник, который видят исполнители (свой или менеджера). Меняет только админ."""
+    if not request["is_admin"]:
+        raise ApiError("forbidden", 403)
+    session, data = request["session"], await body(request)
+    target = await session.get(User, int(data.get("user") or 0)) if str(data.get("user", "")).isdigit() else None
+    if not target:
+        raise ApiError("user_not_found", 404)
+    v = str(data.get("value") or "").strip().lstrip("@")
+    if v and v != "-" and not re.fullmatch(r"[A-Za-z0-9_]{4,32}", v):
+        raise ApiError("bad_username", 400)
+    target.public_username = v or None
+    return web.json_response({"ok": True, "public_username": target.public_username})
 
 
 async def staff_set_role(request: web.Request) -> web.Response:
@@ -1774,6 +1832,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/revise", staff_review_revise)
     r.add_get(r"/api/staff/photo/{step_id:\d+}", staff_step_photo)
     r.add_get("/api/staff/managers", staff_managers)
+    r.add_post("/api/staff/public_username", staff_public_username)
     r.add_post("/api/staff/role", staff_set_role)
     r.add_post("/api/profile", set_profile)
     r.add_post("/api/parser-link", parser_link)

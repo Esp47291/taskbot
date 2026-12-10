@@ -62,7 +62,7 @@ def panel_title(is_admin: bool) -> str:
 
 async def panel_kb(session, user, is_admin: bool):
     pending_wd = len((await session.execute(select(Withdrawal.id).where(Withdrawal.status == "pending"))).all())
-    owner = S.owner_scope(user, settings.admin_ids)
+    owner = S.review_scope(user, settings.admin_ids)
     return kb.panel(is_admin, await S.count_for_review(session, owner_id=owner), pending_wd)
 
 
@@ -370,7 +370,7 @@ def review_kb(sub: Submission, in_queue: bool, photos: int = 0):
 
 
 async def send_next_review(message: Message, session, user, after_id: int) -> None:
-    owner = S.owner_scope(user, settings.admin_ids)
+    owner = S.review_scope(user, settings.admin_ids)  # админу — только свои; отчёты менеджеров в приложении
     sub = await S.next_for_review(session, after_id, owner_id=owner)
     if not sub:
         await message.answer("🎉 Очередь модерации пуста.", reply_markup=kb.to_panel())
@@ -601,7 +601,7 @@ async def revise_note(message: Message, bot: Bot, session, sessionmaker, user, s
 
 @router.callback_query(F.data == "a:recent")
 async def cb_recent(call: CallbackQuery, session, user):
-    subs = await S.recent_reviewed(session, 10, owner_id=S.owner_scope(user, settings.admin_ids))
+    subs = await S.recent_reviewed(session, 10, owner_id=S.review_scope(user, settings.admin_ids))
     lines = []
     for s in subs:
         task = await session.get(Task, s.task_id)

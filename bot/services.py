@@ -1124,11 +1124,31 @@ async def step_funnel(session: AsyncSession, task: Task) -> list[dict]:
     return out
 
 
-def _owned(q, owner_id: int | None):
-    """owner_id=None: все задания (админ); иначе только задания этого менеджера."""
-    if owner_id is None:
+VIEWS = ("mine", "managers", "all")
+
+
+def _manager_ids():
+    return select(User.id).where(User.role == "manager")
+
+
+def view_cond(view):
+    """Чьи задания: "all" / None — все; "mine" — админские (без автора или автор не менеджер);
+    "managers" — всех менеджеров; число — одного менеджера (или свои у менеджера)."""
+    if view is None or view == "all":
+        return None
+    if view == "mine":
+        return or_(Task.created_by.is_(None), Task.created_by.not_in(_manager_ids()))
+    if view == "managers":
+        return Task.created_by.in_(_manager_ids())
+    return Task.created_by == int(view)
+
+
+def _owned(q, owner_id):
+    """owner_id — вид из view_cond: None/"all", "mine", "managers" или id менеджера."""
+    cond = view_cond(owner_id)
+    if cond is None:
         return q
-    return q.join(Task, Task.id == Submission.task_id).where(Task.created_by == owner_id)
+    return q.join(Task, Task.id == Submission.task_id).where(cond)
 
 
 async def next_for_review(session: AsyncSession, after_id: int = 0, owner_id: int | None = None) -> Submission | None:
@@ -1151,6 +1171,29 @@ async def recent_reviewed(session: AsyncSession, limit: int = 10, owner_id: int 
 def owner_scope(user: User, admin_ids: set[int]) -> int | None:
     """Чьи задания видит сотрудник: админ все (None), менеджер свои."""
     return None if is_admin(user, admin_ids) else user.id
+
+
+def review_scope(user: User, admin_ids: set[int]):
+    """Чьи отчёты и чаты по умолчанию: админ — свои (задания не менеджеров), менеджер — свои.
+    Отчёты менеджеров админ смотрит отдельно, чтобы не путать со своими."""
+    return "mine" if is_admin(user, admin_ids) else user.id
+
+
+async def is_admin_task(session: AsyncSession, task: Task) -> bool:
+    """Задание админское: без автора или автор не менеджер."""
+    if not task.created_by:
+        return True
+    owner = await session.get(User, task.created_by)
+    return not owner or owner.role != "manager"
+
+
+def public_nick(u: User | None) -> str | None:
+    """Ник сотрудника, который видят исполнители: рабочий (если задан) вместо настоящего; «-» — без ника."""
+    if not u:
+        return None
+    if u.public_username:
+        return None if u.public_username == "-" else u.public_username
+    return u.username
 
 
 def can_manage_task(user: User, task: Task | None, admin_ids: set[int]) -> bool:
@@ -1761,19 +1804,27 @@ async def thread_messages(session: AsyncSession, task_id: int, worker_id: int, r
     for m in rows:
         if reader == "worker":
             m.read_by_worker = True
-        else:
+        elif reader == "staff":  # "observer" — админ смотрит чат менеджера: непрочитанное у менеджера не трогаем
             m.read_by_staff = True
     await session.flush()
     return rows
 
 
-async def threads(session: AsyncSession, worker_id: int | None = None, owner_id: int | None = None, all_threads: bool = False) -> list[dict]:
-    """Список тредов: для исполнителя (worker_id), для менеджера (owner_id) или все (админ)."""
+async def _owner_name(session: AsyncSession, task: Task | None) -> str | None:
+    """Имя менеджера-автора задания (для админа, который смотрит чаты менеджеров)."""
+    if not task or not task.created_by:
+        return None
+    owner = await session.get(User, task.created_by)
+    return (owner.full_name or "Менеджер") if owner and owner.role == "manager" else None
+
+
+async def threads(session: AsyncSession, worker_id: int | None = None, owner_id=None, all_threads: bool = False) -> list[dict]:
+    """Список тредов: для исполнителя (worker_id) или сотрудника; owner_id — вид из view_cond."""
     q = select(Message.task_id, Message.worker_id, func.max(Message.id)).group_by(Message.task_id, Message.worker_id)
     if worker_id is not None:
         q = q.where(Message.worker_id == worker_id)
-    elif not all_threads:
-        q = q.join(Task, Task.id == Message.task_id).where(Task.created_by == owner_id)
+    elif not all_threads and view_cond(owner_id) is not None:
+        q = q.join(Task, Task.id == Message.task_id).where(view_cond(owner_id))
     out = []
     for task_id, wid, last_id in (await session.execute(q)).all():
         last = await session.get(Message, last_id)
@@ -1788,6 +1839,8 @@ async def threads(session: AsyncSession, worker_id: int | None = None, owner_id:
             "worker_id": wid,
             "task_title": task.title if task else "",
             "worker_name": (worker.full_name if worker else "") or "Исполнитель",
+            "owner_id": task.created_by if task else None,
+            "owner_name": await _owner_name(session, task),
             "last_text": last.text[:120],
             "last_at": last.created_at,
             "last_from_worker": not last.from_staff,
@@ -1803,8 +1856,8 @@ async def unread_count(session: AsyncSession, user: User, admin_ids: set[int]) -
     )).scalar_one()
     as_staff = 0
     if is_staff(user, admin_ids):
+        # админу — только его чаты: переписку менеджеров он смотрит отдельно, и она не висит у него непрочитанной
         q = select(func.count(Message.id)).where(Message.read_by_staff.is_(False), Message.worker_id != user.id)
-        if not is_admin(user, admin_ids):
-            q = q.join(Task, Task.id == Message.task_id).where(Task.created_by == user.id)
+        q = q.join(Task, Task.id == Message.task_id).where(view_cond(review_scope(user, admin_ids)))
         as_staff = (await session.execute(q)).scalar_one()
     return as_worker + as_staff

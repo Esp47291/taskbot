@@ -257,7 +257,7 @@ const ERR = { busy: 'У тебя уже есть задание в работе'
   announce_running: 'Рассылка уже идёт', announce_empty: 'Новых заданий для рассылки нет', no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
-  short_text: 'Опиши подробнее', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
+  short_text: 'Опиши подробнее', bad_username: 'Ник: латиница, цифры и _, от 4 символов', observing: 'Это чат менеджера — нажми «Вмешаться», чтобы написать', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
 // Мягкие градиенты одной тёплой гаммы и иконка по смыслу категории
 const GLYPH_BG = ['linear-gradient(135deg,#FCE4EA,#FBEDE4)', 'linear-gradient(135deg,#FBE6DA,#FCF0E4)', 'linear-gradient(135deg,#F7E2EE,#FBEAF0)', 'linear-gradient(135deg,#FFF0D9,#FCE8DC)', 'linear-gradient(135deg,#F2E5F5,#FBE8EE)'];
 // Иконки заданий: те же ключи, что в bot/icons.py (в чате — эмодзи)
@@ -817,15 +817,21 @@ async function viewChats() {
   render(skeleton(), 'chats');
   await loadMe();
   const mine = await api('/api/threads');
-  const staff = state.me.is_staff ? await api('/api/threads?as=staff') : { threads: [] };
+  const cv = state.chatView || 'mine';
+  const staff = state.me.is_staff ? await api('/api/threads?as=staff' + (state.me.is_admin ? '&view=' + (cv === 'mine' ? 'mine' : 'managers') : '')) : { threads: [] };
+  const owners = [...new Map(staff.threads.filter((t) => t.owner_id && t.owner_name).map((t) => [t.owner_id, t.owner_name])).entries()];
+  const shown = cv === 'mine' || cv === 'managers' ? staff.threads : staff.threads.filter((t) => String(t.owner_id) === String(cv));
   const item = (t, staffSide) => `<a class="row" href="#/chat/${t.task_id}/${t.worker_id}${staffSide ? '/staff' : ''}" style="text-decoration:none">
     <div class="avatar" style="width:44px;height:44px;background:${glyphFor(t.task_title)[1]}">${esc((staffSide ? t.worker_name : t.task_title)[0] || '?')}</div>
     <div class="col" style="flex:1;min-width:0;gap:2px"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(staffSide ? t.worker_name : t.task_title)}</b>
-      <span class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${staffSide ? esc(t.task_title) + ' · ' : ''}${esc(t.last_text)}</span></div>
+      <span class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${staffSide && t.owner_name && cv !== 'mine' ? '<b style="color:var(--accent)">' + esc(t.owner_name) + '</b> · ' : ''}${staffSide ? esc(t.task_title) + ' · ' : ''}${esc(t.last_text)}</span></div>
     <div class="col" style="align-items:flex-end;gap:4px"><span class="tiny muted">${when(t.last_at)}</span>${t.unread ? `<span class="badge" style="position:static">${t.unread}</span>` : ''}</div></a>`;
   render(`<div style="padding:18px 16px;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">Чаты</h1><a class="btn ghost" style="height:40px" href="#/support">Поддержка</a></div>
-    ${state.me.is_staff ? `<div class="card col" style="padding:6px 16px"><b style="padding:12px 0 4px">С исполнителями</b><div class="list">${staff.threads.length ? staff.threads.map((t) => item(t, true)).join('') : '<div class="empty">Сообщений от исполнителей нет</div>'}</div></div>` : ''}
-    <div class="card col" style="padding:6px 16px"><b style="padding:12px 0 4px">С менеджерами</b><div class="list">${mine.threads.length ? mine.threads.map((t) => item(t, false)).join('') : '<div class="empty">Есть вопрос по заданию? Открой задание и нажми «Написать».</div>'}</div></div>
+    ${state.me.is_admin ? `<div class="seg"><button class="${cv === 'mine' ? 'on' : ''}" data-action="chatview" data-v="mine" aria-pressed="${cv === 'mine'}">Мои чаты</button><button class="${cv !== 'mine' ? 'on' : ''}" data-action="chatview" data-v="managers" aria-pressed="${cv !== 'mine'}">Чаты менеджеров</button></div>
+      ${cv !== 'mine' && owners.length > 1 ? `<div class="chips wrap"><button class="chip sm ${cv === 'managers' ? 'on' : ''}" data-action="chatview" data-v="managers">Все</button>${owners.map(([id, name]) => `<button class="chip sm ${String(cv) === String(id) ? 'on' : ''}" data-action="chatview" data-v="${id}">${esc(name)}</button>`).join('')}</div>` : ''}
+      ${cv !== 'mine' ? '<span class="small muted" style="line-height:1.45;margin-top:-4px">Только просмотр: открывай переписку, чтобы проверить, как менеджеры общаются с исполнителями. Непрочитанное у менеджера не сбрасывается.</span>' : ''}` : ''}
+    ${state.me.is_staff ? `<div class="card col" style="padding:6px 16px"><b style="padding:12px 0 4px">${cv !== 'mine' ? 'Менеджеры с исполнителями' : 'С исполнителями'}</b><div class="list">${shown.length ? shown.map((t) => item(t, true)).join('') : `<div class="empty">${cv !== 'mine' ? 'У менеджеров пока нет переписки' : 'Сообщений от исполнителей нет'}</div>`}</div></div>` : ''}
+    ${cv !== 'mine' ? '' : `<div class="card col" style="padding:6px 16px"><b style="padding:12px 0 4px">С менеджерами</b><div class="list">${mine.threads.length ? mine.threads.map((t) => item(t, false)).join('') : '<div class="empty">Есть вопрос по заданию? Открой задание и нажми «Написать».</div>'}</div></div>`}
   </div>`, 'chats');
 }
 const nick = (p) => esc(p.name || '') + (p.username ? ' · @' + esc(p.username) : '');
@@ -836,15 +842,18 @@ async function viewChat(taskId, workerId, asStaff) {
     const d = await api(`/api/thread/${taskId}/${workerId}${q}`);
     if (first) {
       const p = d.peer;
+      const watch = d.observing;
       render(`<div style="padding:12px 12px 96px;display:flex;flex-direction:column;gap:10px">
+        ${watch ? `<div class="banner"><b>Переписка менеджера ${esc(d.manager.name)}${d.manager.username ? ' · @' + esc(d.manager.username) : ''}</b><span class="small" style="color:var(--ink2);line-height:1.45">Ты смотришь как админ: менеджер и исполнитель этого не видят, непрочитанное у менеджера не сбрасывается.</span></div>` : ''}
         <div class="card row" style="gap:12px;padding:12px 14px"><div class="avatar" style="background:${glyphFor(p.name || '?')[1]}">${esc((p.name || '?')[0])}</div>
           <div class="col" style="gap:2px;min-width:0"><b>${esc(p.name)} · ${esc(p.role)}</b><span class="small muted" style="overflow-wrap:anywhere">${p.username ? '@' + esc(p.username) + ' · ' : ''}${p.rating ? '★ ' + p.rating.toFixed(1) + ' · ' : ''}«${esc(d.task.title)}»</span></div></div>
         <div class="col" id="msgs" style="gap:10px"></div></div>
-        <div class="chatbar"><textarea id="msg" rows="1" placeholder="Сообщение" aria-label="Сообщение"></textarea><button class="btn" style="width:48px;padding:0" data-action="send-msg" data-t="${taskId}" data-w="${workerId}" data-staff="${asStaff ? 1 : ''}" aria-label="Отправить">${ICON.arrow}</button></div>`, null, true);
+        ${watch ? `<div class="chatbar" id="watchbar"><button class="btn ghost wide" data-action="intervene">Вмешаться — написать от себя</button></div>` : ''}
+        <div class="chatbar"${watch ? ' hidden id="composer"' : ''}><textarea id="msg" rows="1" placeholder="Сообщение" aria-label="Сообщение"></textarea><button class="btn" style="width:48px;padding:0" data-action="send-msg" data-t="${taskId}" data-w="${workerId}" data-staff="${asStaff ? 1 : ''}" data-watch="${watch ? 1 : ''}" aria-label="Отправить">${ICON.arrow}</button></div>`, null, true);
     }
     const el = document.getElementById('msgs'); if (!el) return;
     const atBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 60;
-    el.innerHTML = d.messages.length ? d.messages.map((m) => `<div class="msgwrap ${m.mine ? 'me' : 'them'}"><span class="sender">${m.mine ? 'Вы' : nick(m.sender)}</span>
+    el.innerHTML = d.messages.length ? d.messages.map((m) => `<div class="msgwrap ${m.mine ? 'me' : 'them'}"><span class="sender">${m.mine && !d.observing ? 'Вы' : nick(m.sender)}</span>
         <div class="bubble ${m.mine ? 'me' : 'them'}">${linkify(m.text)}</div><span class="tiny muted" style="padding:0 6px">${when(m.date)}</span></div>`).join('')
       : `<div class="empty">Напиши первым: сообщение увидит ${d.side === 'worker' ? 'менеджер' : 'исполнитель'}, а бот продублирует его в Telegram.</div>`;
     if (first || atBottom) window.scrollTo(0, document.body.scrollHeight);
@@ -1010,7 +1019,7 @@ async function staffSettings() {
 async function staffOverview(me) {
   const s = await api('/api/staff/summary'); const m = s.me;
   return `<div class="kpi">
-    <a class="dark" style="border-radius:22px;padding:16px;text-decoration:none" href="#/staff" data-action="stab" data-tab="reviews"><span class="small" style="color:var(--mute)">Ждут проверки</span><b style="font-size:30px;display:block">${s.pending_reviews}</b></a>
+    <a class="dark" style="border-radius:22px;padding:16px;text-decoration:none" href="#/staff" data-action="stab" data-tab="reviews"><span class="small" style="color:var(--mute)">${me.is_admin ? 'Мои на проверке' : 'Ждут проверки'}</span><b style="font-size:30px;display:block">${s.pending_reviews}</b>${me.is_admin && s.pending_reviews_managers ? `<span class="tiny" style="color:var(--mute)">ещё ${s.pending_reviews_managers} у менеджеров</span>` : ''}</a>
     <div class="card"><span class="small muted">Активных заданий</span><b>${s.active_tasks}</b></div>
     <a class="card" href="#/chats" style="text-decoration:none"><span class="small muted">Непрочитанных</span><b>${s.unread}</b></a>
     ${me.is_admin ? `<a class="card" href="#/staff" data-action="stab" data-tab="payouts" style="text-decoration:none"><span class="small muted">Заявок на вывод</span><b>${s.pending_withdrawals}</b></a>` : `<div class="card"><span class="small muted">Мой рейтинг</span><b class="stars">${m.rating ? '★ ' + m.rating.toFixed(1) : '—'}</b></div>`}
@@ -1138,9 +1147,15 @@ const stepsHtml = (r, big) => taskInfoHtml(r) + r.steps.map((s) => `<div class="
   ${s.has_photo ? `<img data-photo="${s.id}" alt="Скриншот этапа ${s.position + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:${big ? 220 : 140}px;background:rgba(196,74,110,.06);object-fit:${big ? 'contain' : 'cover'}">` : ''}
   ${s.text ? `<div class="pre small" style="background:rgba(196,74,110,.05);border-radius:12px;padding:10px">${linkify(s.text)}</div>` : ''}
   ${!s.has_photo && !s.text ? '<span class="tiny muted">без отчёта</span>' : ''}${dupHtml(s)}</div>`).join('');
+const rvQuery = () => (state.me && state.me.is_admin ? '&view=' + (state.rview || 'mine') : '');
 async function staffReviews() {
-  const { reviews } = await api('/api/staff/reviews?status=' + state.reviewsKind);
-  const seg = `<div class="seg"><button class="${state.reviewsKind === 'submitted' ? 'on' : ''}" data-action="rkind" data-k="submitted">Ждут проверки</button><button class="${state.reviewsKind !== 'submitted' ? 'on' : ''}" data-action="rkind" data-k="done">Проверенные</button></div>`;
+  const rv = state.me.is_admin ? (state.rview || 'mine') : null;
+  const { reviews: all } = await api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery());
+  const owners = [...new Map(all.filter((r) => r.owner).map((r) => [r.owner.id, r.owner.name])).entries()];
+  const reviews = state.rmgr && rv === 'managers' ? all.filter((r) => r.owner && String(r.owner.id) === state.rmgr) : all;
+  const vseg = rv ? `<div class="seg"><button class="${rv === 'mine' ? 'on' : ''}" data-action="rview" data-v="mine" aria-pressed="${rv === 'mine'}">Мои</button><button class="${rv === 'managers' ? 'on' : ''}" data-action="rview" data-v="managers" aria-pressed="${rv === 'managers'}">Менеджеров</button></div>
+    ${rv === 'managers' && owners.length > 1 ? `<div class="chips wrap"><button class="chip sm ${!state.rmgr ? 'on' : ''}" data-action="rmgr" data-v="">Все</button>${owners.map(([id, name]) => `<button class="chip sm ${state.rmgr === String(id) ? 'on' : ''}" data-action="rmgr" data-v="${id}">${esc(name)}</button>`).join('')}</div>` : ''}` : '';
+  const seg = vseg + `<div class="seg"><button class="${state.reviewsKind === 'submitted' ? 'on' : ''}" data-action="rkind" data-k="submitted">Ждут проверки</button><button class="${state.reviewsKind !== 'submitted' ? 'on' : ''}" data-action="rkind" data-k="done">Проверенные</button></div>`;
   if (!reviews.length) return seg + `<div class="card empty">${state.reviewsKind === 'submitted' ? 'Все отчёты проверены' : 'Пока пусто'}</div>`;
   const quick = (state.reviewsKind === 'submitted' ? `<a class="btn wide" href="#/staff/review">Проверять по одному · ${reviews.length}</a>` : '')
     + `<button class="btn link" style="align-self:center;height:34px" data-action="ri-all">${state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции и описание'}</button>`;
@@ -1148,6 +1163,7 @@ async function staffReviews() {
     const [lbl, cls] = STATUS[r.status] || [r.status, ''];
     return `<div class="card col" style="gap:10px">
       <div class="row between"><b>${esc(r.task.title)}</b><span class="price">${rub(r.reward)}</span></div>
+      ${r.owner && rv === 'managers' ? `<span class="tag" style="align-self:flex-start">Менеджер: ${esc(r.owner.name)}</span>` : ''}
       ${workerLine(r)}
       ${stepsHtml(r, false)}
       ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>`
@@ -1215,7 +1231,7 @@ async function reviewDecide(kind, r) {
 // Быстрая проверка: по одному отчёту на экран, кнопки внизу, дальше сразу следующий
 async function viewQuickReview() {
   render(skeleton(), null, true);
-  if (!state.qr) { const { reviews } = await api('/api/staff/reviews?status=submitted'); state.qr = { list: reviews, i: 0, done: 0 }; }
+  if (!state.qr) { const { reviews } = await api('/api/staff/reviews?status=submitted' + rvQuery()); state.qr = { list: reviews, i: 0, done: 0 }; }
   const q = state.qr, r = q.list[q.i];
   if (!r) {
     state.qr = null;
@@ -1252,6 +1268,8 @@ async function staffManagers() {
         <div class="col" style="gap:0"><span class="tiny muted">Выплачено</span><b>${rub(m.paid)}</b></div>
         <div class="col" style="gap:0"><span class="tiny muted">Комиссия</span><b>${rub(m.fee)}</b></div>
         <div class="col" style="gap:0"><span class="tiny muted">Жалоб</span><b style="color:${m.complaints ? 'var(--warn)' : 'inherit'}">${m.complaints}</b></div></div>
+      <div class="f"><span>Ник для исполнителей${m.id === state.me.user.id ? ' (твой)' : ''}</span><div class="row"><input type="text" id="pub${m.id}" value="${esc(m.public_username || '')}" placeholder="${m.username ? '@' + esc(m.username) + ' — настоящий' : 'без ника'}" aria-label="Ник для исполнителей"><button class="btn ghost" style="flex:0 0 auto" data-action="pubnick" data-user="${m.id}">Сохранить</button></div>
+        <span class="hint">${m.public_username ? (m.public_username === '-' ? 'Исполнители не видят ник' : 'Исполнители видят @' + esc(m.public_username) + ' вместо настоящего') : 'Сейчас исполнители видят настоящий ник'}. Например, рабочий аккаунт; «-» — скрыть ник, пусто — настоящий</span></div>
       ${m.role === 'manager' ? `<button class="btn link" data-action="set-role" data-role="user" data-user="${m.id}">Снять роль менеджера</button>` : ''}</div>`).join('') : '<div class="card empty">Менеджеров пока нет</div>');
 }
 async function loadPhoto(img) {
@@ -1782,16 +1800,21 @@ document.addEventListener('click', async (e) => {
     else if (act === 'rate') { await api('/api/rate', { body: { sub_id: +el.dataset.sub, stars: +el.dataset.stars } }); haptic('ok'); toast('Спасибо за оценку'); viewWallet(); }
     else if (act === 'copy') { await navigator.clipboard.writeText(el.dataset.text).catch(() => {}); el.textContent = 'Скопировано'; haptic('ok'); }
     else if (act === 'share') { const url = 'https://t.me/share/url?url=' + encodeURIComponent(el.dataset.text) + '&text=' + encodeURIComponent('Задания за деньги: оценки, тесты, опросы. Заходи по моей ссылке'); tg && tg.openTelegramLink ? tg.openTelegramLink(url) : window.open(url); }
-    else if (act === 'send-msg') { const ta = document.getElementById('msg'); const text = ta.value.trim(); if (!text) return; el.disabled = true; const st = !!el.dataset.staff; try { await api(`/api/thread/${el.dataset.t}/${el.dataset.w}${st ? '?as=staff' : ''}`, { body: { text } }); ta.value = ''; haptic(); clearTimers(); viewChat(el.dataset.t, el.dataset.w, st); } finally { el.disabled = false; } }
+    else if (act === 'send-msg') { const ta = document.getElementById('msg'); const text = ta.value.trim(); if (!text) return; el.disabled = true; const st = !!el.dataset.staff; try { await api(`/api/thread/${el.dataset.t}/${el.dataset.w}${st ? '?as=staff' : ''}`, { body: { text, intervene: !!el.dataset.watch } }); ta.value = ''; haptic(); clearTimers(); viewChat(el.dataset.t, el.dataset.w, st); } finally { el.disabled = false; } }
+    else if (act === 'chatview') { state.chatView = el.dataset.v; clearTimers(); viewChats(); }
+    else if (act === 'intervene') { document.getElementById('watchbar').hidden = true; const c = document.getElementById('composer'); c.hidden = false; document.getElementById('msg').focus(); toast('Сообщение увидят исполнитель и менеджер'); }
+    else if (act === 'rview') { state.rview = el.dataset.v; state.rmgr = ''; clearTimers(); viewStaff(); }
+    else if (act === 'rmgr') { state.rmgr = el.dataset.v; clearTimers(); viewStaff(); }
+    else if (act === 'pubnick') { const inp = document.getElementById('pub' + el.dataset.user); const r = await api('/api/staff/public_username', { body: { user: el.dataset.user, value: inp.value } }); haptic('ok'); toast(r.public_username ? (r.public_username === '-' ? 'Ник скрыт от исполнителей' : 'Исполнители видят @' + r.public_username) : 'Показываем настоящий ник'); clearTimers(); viewStaff(); }
     else if (act === 'open-tg') { tg && tg.openTelegramLink ? tg.openTelegramLink(el.dataset.url) : window.open(el.dataset.url); }
     else if (act === 'check-sub') { const r = await api('/api/check-sub', { method: 'POST' }); if (r.subscribed) { haptic('ok'); viewHome(); } else toast('Подписка пока не видна'); }
     else if (act === 'stab') { state.staffTab = el.dataset.tab; clearTimers(); viewStaff(); }
-    else if (act === 'revise') { const r = (await api('/api/staff/reviews?status=submitted')).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('revise', r)) { clearTimers(); viewStaff(); } }
+    else if (act === 'revise') { const r = (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('revise', r)) { clearTimers(); viewStaff(); } }
     else if (act === 'qr') { el.disabled = true; try { if (await reviewDecide(el.dataset.k, state.qrCur)) { state.qr.i += 1; state.qr.done += 1; viewQuickReview(); } else el.disabled = false; } catch (err) { el.disabled = false; if (err.message === 'already_reviewed') { state.qr.i += 1; viewQuickReview(); } } }
     else if (act === 'qr-skip') { state.qr.i += 1; viewQuickReview(); }
     else if (act === 'rkind') { state.reviewsKind = el.dataset.k; clearTimers(); viewStaff(); }
     else if (act === 'approve') { el.disabled = true; await api(`/api/staff/reviews/${el.dataset.id}/approve`, { method: 'POST' }); haptic('ok'); toast('Принято, деньги начислены'); clearTimers(); viewStaff(); }
-    else if (act === 'reject') { const r = (await api('/api/staff/reviews?status=submitted')).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('reject', r)) { clearTimers(); viewStaff(); } }
+    else if (act === 'reject') { const r = (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('reject', r)) { clearTimers(); viewStaff(); } }
     else if (act === 'zoom') { const lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = `<img src="${el.src}" alt="">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb); }
     else if (act === 'set-role') { const user = el.dataset.user || document.getElementById('roleUser').value.trim(); if (!user) return; await api('/api/staff/role', { body: { user, role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Назначен менеджером' : 'Роль снята'); clearTimers(); viewStaff(); }
     else if (act === 'add-step') { syncSteps(); state.edit.steps.push({ title: '', instruction: '', proof: 'photo' }); drawSteps(); const last = document.querySelector(`[data-step="${state.edit.steps.length - 1}"][data-k="title"]`); last.scrollIntoView({ block: 'center' }); last.focus({ preventScroll: true }); draftSave(); }
