@@ -9,6 +9,7 @@ from aiogram.types import CallbackQuery, Message
 from sqlalchemy import select
 
 from .. import keyboards as kb
+from .. import notify
 from .. import services as S
 from .. import texts as T
 from ..db import Reminder, Ticket, User, Withdrawal
@@ -37,17 +38,28 @@ async def cb_withdrawals(call: CallbackQuery, session):
         return
     for w in rows:
         u = await session.get(User, w.user_id)
-        await call.message.answer(
-            f"💸 <b>Заявка #{w.id}</b> от {S.to_local(w.created_at):%d.%m %H:%M}\n{user_label(u)}\n"
-            f"Сумма: <b>{S.fmt_money(w.amount)}</b>\nРеквизиты: <code>{h(w.details)}</code>",
-            reply_markup=kb.ikb([kb.ib("✅ Выплачено", f"a:wdpay:{w.id}"), kb.ib("❌ Отклонить", f"a:wdrej:{w.id}")]),
-        )
+        text = (f"💸 <b>Заявка #{w.id}</b> от {S.to_local(w.created_at):%d.%m %H:%M}\n{user_label(u)}\n"
+                f"Сумма: <b>{S.fmt_money(w.amount)}</b>\nРеквизиты: <code>{h(w.details)}</code>")
+        parts = await S.withdrawal_parts(session, w.id)
+        mine = next((p for p in parts if not p.payer_id and p.status == "pending"), None)
+        if w.method == "card" and any(p.payer_id for p in parts):
+            # на карту менеджеры платят сами — админ отмечает только свою часть
+            text += "\n\nКто платит:\n" + await notify.parts_text(session, parts)
+            row = [kb.ib("✅ Моя часть выплачена", f"mp:pay:{mine.id}")] if mine else []
+            markup = kb.ikb(row + [kb.ib("❌ Отклонить", f"a:wdrej:{w.id}")])
+        else:
+            markup = kb.ikb([kb.ib("✅ Выплачено", f"a:wdpay:{w.id}"), kb.ib("❌ Отклонить", f"a:wdrej:{w.id}")])
+        await call.message.answer(text, reply_markup=markup)
 
 
 @router.callback_query(F.data.startswith("a:wdpay:") | F.data.startswith("a:wdrej:"))
 async def cb_withdraw_process(call: CallbackQuery, bot: Bot, session, sessionmaker, user):
     paid = call.data.startswith("a:wdpay:")
-    w = await S.process_withdrawal(session, int(call.data.split(":")[2]), user.id, paid)
+    w_id = int(call.data.split(":")[2])
+    if not paid and any(p.status in S.PART_DONE for p in await S.withdrawal_parts(session, w_id)):
+        await call.answer("Менеджер уже перевёл свою часть — целиком отклонить нельзя. Напиши исполнителю.", show_alert=True)
+        return
+    w = await S.process_withdrawal(session, w_id, user.id, paid)
     if not w:
         await call.answer("Заявка уже обработана", show_alert=True)
         await call.message.edit_reply_markup(reply_markup=None)
@@ -58,6 +70,8 @@ async def cb_withdraw_process(call: CallbackQuery, bot: Bot, session, sessionmak
     await call.message.edit_text(f"{call.message.html_text}\n\n{mark} · {h(user.full_name)}", reply_markup=None)
     text = (T.WITHDRAW_PAID if paid else T.WITHDRAW_REJECTED).format(amount=S.fmt_money(w.amount))
     await send_safe(bot, w.user_id, text, sessionmaker=sessionmaker)
+    if paid:
+        await notify.parts_owed(bot, session, sessionmaker, w)
 
 
 # ------------------------------------------------------------------ пользователи

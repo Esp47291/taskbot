@@ -257,7 +257,7 @@ const ERR = { busy: 'У тебя уже есть задание в работе'
   announce_running: 'Рассылка уже идёт', announce_empty: 'Новых заданий для рассылки нет', no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
-  short_text: 'Опиши подробнее', bad_username: 'Ник: латиница, цифры и _, от 4 символов', observing: 'Это чат менеджера — нажми «Вмешаться», чтобы написать', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
+  short_text: 'Опиши подробнее', part_paid: 'Менеджер уже перевёл свою часть — целиком отклонить нельзя', bad_username: 'Ник: латиница, цифры и _, от 4 символов', observing: 'Это чат менеджера — нажми «Вмешаться», чтобы написать', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
 // Мягкие градиенты одной тёплой гаммы и иконка по смыслу категории
 const GLYPH_BG = ['linear-gradient(135deg,#FCE4EA,#FBEDE4)', 'linear-gradient(135deg,#FBE6DA,#FCF0E4)', 'linear-gradient(135deg,#F7E2EE,#FBEAF0)', 'linear-gradient(135deg,#FFF0D9,#FCE8DC)', 'linear-gradient(135deg,#F2E5F5,#FBE8EE)'];
 // Иконки заданий: те же ключи, что в bot/icons.py (в чате — эмодзи)
@@ -890,11 +890,12 @@ async function viewStaff() {
   if (!me.is_staff) { location.hash = '#/'; return; }
   const tabs = [['overview', 'Обзор'], ['tasks', 'Задания'], ['reviews', 'Проверка']];
   if (me.is_admin) tabs.splice(1, 0, ['analytics', 'Аналитика']);
+  if (!me.is_admin) tabs.push(['payouts', 'Выплаты']);
   if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Отлёжка'], ['settings', 'Настройки']);
   if (!tabs.some(([k]) => k === state.staffTab)) state.staffTab = 'overview';
   const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="tag">${me.is_admin ? 'админ' : 'менеджер'}</span></div>
     <div class="chips">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
-  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, payouts: staffPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, settings: staffSettings }[state.staffTab];
+  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, payouts: me.is_admin ? staffPayouts : staffMyPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, settings: staffSettings }[state.staffTab];
   const body = await fn();
   render(head + `<div id="staffbody" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
   document.querySelectorAll('img[data-photo]').forEach(loadPhoto);
@@ -923,18 +924,87 @@ function payoutWhat(w) {
     <span class="tiny muted">${esc(w.details)}${w.payout_ref ? ' · перевод #' + esc(w.payout_ref) : ''}</span></div>`;
   return `<div class="mono small" style="background:rgba(196,74,110,.05);border-radius:12px;padding:10px;overflow-wrap:anywhere">${esc(w.details)}</div>`;
 }
+const dueText = (iso) => { const d = new Date(iso), left = (d - Date.now()) / 36e5; const abs = d.toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace('.', ''); return left <= 0 ? abs : `${abs} (${left < 24 ? Math.max(1, Math.round(left)) + ' ч' : Math.round(left / 24) + ' дн'})`; };
+const partTag = (p) => `<span class="tag ${p.status === 'paid' || p.status === 'settled' ? 'ok' : p.late ? 'bad' : p.status === 'owed' ? 'wait' : ''}">${p.late ? 'просрочено' : esc(p.status_name)}</span>`;
+function partsHtml(w) {
+  if (!w.parts || !w.parts.length || (w.parts.length === 1 && !w.parts[0].payer)) return '';
+  return `<div class="col" style="gap:6px;background:rgba(196,74,110,.05);border-radius:14px;padding:10px 12px"><span class="tiny muted">Кто платит</span>${w.parts.map((p) => `<div class="col" style="gap:2px"><div class="row between small" style="gap:8px"><span style="min-width:0;overflow-wrap:anywhere">${p.payer ? esc(p.payer.name) : '<b>Ты</b>'} · <b class="mono">${rub(p.amount)}</b></span>${partTag(p)}</div>
+    ${(p.due && p.status === 'pending') || (w.status === 'pending' && p.status === 'pending' && w.method === 'card') ? `<div class="row between" style="gap:8px"><span class="tiny muted">${p.due && p.status === 'pending' ? 'перевести до ' + dueText(p.due) : ''}</span>${w.status === 'pending' && p.status === 'pending' && w.method === 'card' ? `<button class="btn link" style="height:30px;padding:0 4px;flex:0 0 auto" data-action="ppay" data-id="${p.id}" data-mgr="${p.payer ? esc(p.payer.name) : ''}">${p.payer ? 'Заплатил за него' : 'Выплатил свою часть'}</button>` : ''}</div>` : ''}</div>`).join('')}
+    ${w.method !== 'card' && w.parts.some((p) => p.payer) ? '<span class="tiny muted" style="line-height:1.4">Звёзды и CryptoBot платишь ты, а менеджеры скидывают тебе свои части — они появятся в «Менеджеры должны».</span>' : ''}</div>`;
+}
 async function staffPayouts() {
   const k = state.payoutKind || 'pending';
-  const { withdrawals, crypto_balance: bal, crypto_asset: asset } = await api('/api/staff/withdrawals?status=' + k);
-  return `<div class="seg three">${[['pending', 'Ждут'], ['paid', 'Выплачено'], ['rejected', 'Отклонено']].map(([v, l]) => `<button class="${k === v ? 'on' : ''}" data-action="pkind" data-k="${v}">${l}</button>`).join('')}</div>` +
+  const [{ withdrawals, crypto_balance: bal, crypto_asset: asset }, po] = await Promise.all([api('/api/staff/withdrawals?status=' + k), api('/api/staff/payouts')]);
+  const late = po.waiting.filter((p) => p.late);
+  const debts = po.debts.length ? `<div class="card col" style="gap:10px"><h2>Менеджеры должны тебе</h2><span class="small muted" style="line-height:1.45">Ты выплатил за них звёздами, криптой или вместо них на карту. Отметь, когда скинут.</span>
+    ${po.debts.map((d) => `<div class="row between" style="gap:10px;border-top:1px solid var(--line);padding-top:10px"><div class="col" style="gap:2px;min-width:0"><b>${esc(d.manager.name)}</b><span class="tiny muted">${d.manager.username ? '@' + esc(d.manager.username) + ' · ' : ''}${d.parts.length} ${plural(d.parts.length, 'выплата', 'выплаты', 'выплат')}</span></div>
+      <div class="row" style="gap:8px;flex:0 0 auto"><b class="mono">${rub(d.total)}</b><button class="btn soft" style="height:38px;padding:0 12px" data-action="psettle" data-mgr="${d.manager.id}" data-name="${esc(d.manager.name)}" data-sum="${d.total}">Получил</button></div></div>`).join('')}</div>` : '';
+  const waiting = po.waiting.length ? `<div class="card col" style="gap:6px"><div class="row between"><h2>Менеджеры платят сами</h2><span class="small muted">${po.waiting.length} · ${rub(po.waiting.reduce((a, p) => a + p.amount, 0))}</span></div>
+    ${late.length ? `<span class="small" style="color:var(--warn);font-weight:600">Просрочено: ${late.map((p) => esc(p.payer.name) + ' — ' + rub(p.amount)).join(', ')}</span>` : '<span class="small muted">Все в срок</span>'}</div>` : '';
+  return (k === 'pending' ? debts + waiting : '') + `<div class="seg three">${[['pending', 'Ждут'], ['paid', 'Выплачено'], ['rejected', 'Отклонено']].map(([v, l]) => `<button class="${k === v ? 'on' : ''}" data-action="pkind" data-k="${v}">${l}</button>`).join('')}</div>` +
     (bal != null ? `<div class="card row between small"><span>Баланс приложения в CryptoBot</span><b class="mono">${Number(bal).toFixed(2)} ${esc(asset)}</b></div>` : '') +
     (withdrawals.length ? withdrawals.map((w) => `<div class="card col" style="gap:8px"><div class="row between"><b class="mono">${rub(w.amount)}</b><span class="tag">${esc(w.method_name)}</span></div>
       <span class="small">${w.user ? `<a href="#/staff/worker/${w.user.id}" style="color:inherit">${esc(w.user.name)}</a>` + (w.user.username ? ' · @' + esc(w.user.username) : '') + ` · ID ${w.user.id}` : ''} · ${when(w.date)}</span>
       ${payoutWhat(w)}
       ${flagHtml(w.flags, 'Стоит присмотреться')}
-      ${w.status === 'pending' ? (w.method === 'crypto'
+      ${partsHtml(w)}
+      <a class="btn link" style="height:34px;align-self:flex-start;padding:0" href="#/staff/dossier/${w.id}">Досье: за что и когда заработал →</a>
+      ${w.status === 'pending' && w.method === 'card' && w.parts && w.parts.some((p) => p.payer) ? `<button class="btn danger ghost" style="height:40px" data-action="wrej" data-id="${w.id}">Отклонить заявку</button>` : w.status === 'pending' ? (w.method === 'crypto'
         ? `<div class="kpi"><button class="btn" data-action="wcrypto" data-id="${w.id}" ${w.crypto_ready ? '' : 'disabled'}>Выплатить в CryptoBot</button><button class="btn danger" data-action="wrej" data-id="${w.id}">Отклонить</button></div><button class="btn link" style="height:36px" data-action="wpay" data-id="${w.id}">Уже выплатил вручную</button>`
         : `<div class="kpi"><button class="btn soft" data-action="wpay" data-id="${w.id}">${w.method === 'stars' ? 'Звёзды отправил' : 'Выплачено'}</button><button class="btn danger" data-action="wrej" data-id="${w.id}">Отклонить</button></div>`) : ''}</div>`).join('') : '<div class="card empty">Пусто</div>');
+}
+async function staffMyPayouts() {
+  const d = await api('/api/staff/payouts');
+  const card = (p, pay) => `<div class="card col" style="gap:8px"><div class="row between"><b class="mono" style="font-size:20px">${rub(p.amount)}</b>${partTag(p)}</div>
+    <span class="small">${p.worker ? esc(p.worker.name) + (p.worker.username ? ' · @' + esc(p.worker.username) : '') : ''} · заявка #${p.withdrawal.id} · ${esc(p.withdrawal.method_name)}</span>
+    ${pay ? `<div class="row between" style="gap:8px;background:rgba(196,74,110,.05);border-radius:14px;padding:10px 12px"><span class="mono small" style="overflow-wrap:anywhere">${esc(p.withdrawal.details)}</span><button class="btn link" style="height:30px;flex:0 0 auto" data-action="copy" data-text="${esc(p.withdrawal.details)}">Копировать</button></div>
+      <span class="small ${p.late ? '' : 'muted'}" style="${p.late ? 'color:var(--warn);font-weight:600' : ''}">${p.late ? 'Срок прошёл' : 'Перевести до'} ${dueText(p.due)}</span>
+      <button class="btn soft" data-action="ppay" data-id="${p.id}">Выплатил</button>` : ''}
+    <a class="btn link" style="height:32px;align-self:flex-start;padding:0" href="#/staff/dossier/${p.withdrawal.id}">За какие задания →</a></div>`;
+  const owedSum = d.owed.reduce((a, p) => a + p.amount, 0);
+  return `<div class="card col" style="gap:6px"><h2>Как работают выплаты</h2><span class="small" style="color:var(--ink2);line-height:1.45">Когда исполнитель выводит на карту, ты сам переводишь ему за свои принятые задания — в течение ${d.days} ${plural(d.days, 'дня', 'дней', 'дней')}. Звёзды и CryptoBot выплачивает админ, а ты скидываешь ему свою часть: ${esc(d.admin_contact)}.</span></div>
+    ${owedSum ? `<div class="dark col" style="gap:4px"><span class="small" style="color:var(--mute)">Скинуть админу</span><span style="font-size:30px;font-weight:800">${rub(owedSum)}</span><span class="small" style="color:var(--mute)">${esc(d.admin_contact)} · ${d.owed.length} ${plural(d.owed.length, 'выплата', 'выплаты', 'выплат')}</span></div>` : ''}
+    <h2 style="margin-top:4px">Перевести исполнителям${d.to_pay.length ? ' · ' + d.to_pay.length : ''}</h2>
+    ${d.to_pay.length ? d.to_pay.map((p) => card(p, true)).join('') : '<div class="card empty">Сейчас никому не нужно переводить</div>'}
+    ${d.owed.length ? `<h2 style="margin-top:4px">Админ выплатил за тебя</h2>${d.owed.map((p) => card(p, false)).join('')}` : ''}
+    ${d.done.length ? `<details class="ri"><summary><span>Уже выплачено · ${d.done.length}</span><span class="chev">${ICON.down}</span></summary><div class="ri-body col" style="gap:8px">${d.done.map((p) => `<div class="row between small"><span>${p.worker ? esc(p.worker.name) : ''} · #${p.withdrawal.id}</span><b class="mono">${rub(p.amount)}</b></div>`).join('')}</div></details>` : ''}`;
+}
+async function viewDossier(wid) {
+  render(skeleton(), null, true);
+  const d = await api(`/api/staff/withdrawals/${wid}/dossier`);
+  const w = d.withdrawal, u = d.worker;
+  const total = d.sources.reduce((a, s) => a + s.amount, 0) || 1;
+  const fmt = (iso) => iso ? new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace('.', '') : '—';
+  const dur = (a, b) => { if (!a || !b) return ''; const m = Math.round((new Date(b) - new Date(a)) / 6e4); return m < 60 ? `${m} мин` : m < 1440 ? `${Math.round(m / 60)} ч` : `${Math.round(m / 1440)} дн`; };
+  const item = (x) => {
+    const plus = x.amount > 0;
+    let title = esc(x.kind_name), sub = '';
+    if (x.task) {
+      title = `«${esc(x.task.title)}»`;
+      const s = x.submission;
+      sub = [esc(x.task.category) + (x.task.city ? ' · ' + esc(x.task.city) : ''), x.task.manager ? 'менеджер ' + esc(x.task.manager) : 'твоё задание',
+        s ? `взял ${fmt(s.started)}, сдал ${fmt(s.submitted)}${s.submitted ? ' (' + dur(s.started, s.submitted) + ')' : ''}` : '',
+        s && s.reviewed ? `принял ${esc(s.reviewer)} ${fmt(s.reviewed)}` : '', s && s.revisions ? `дорабатывал ${s.revisions} раз` : '', s && s.rating ? `оценил менеджера ★${s.rating}` : '']
+        .filter(Boolean).join(' · ');
+      if (x.kind === 'bonus') title = 'Бонус за попытку · ' + title;
+    } else if (x.friend) sub = `с заданий друга <a href="#/staff/worker/${x.friend.id}" style="color:var(--accent)">${esc(x.friend.name)}</a>`;
+    else if (x.comment) sub = esc(x.comment);
+    return `<div class="row" style="gap:10px;align-items:flex-start;border-top:1px solid var(--line);padding-top:10px"><div class="col" style="gap:3px;flex:1;min-width:0"><b class="small" style="overflow-wrap:anywhere">${title}</b>${sub ? `<span class="tiny muted" style="line-height:1.45">${sub}</span>` : ''}<span class="tiny muted">${fmt(x.date)}</span></div>
+      <b class="mono small" style="flex:0 0 auto;color:${plus ? 'var(--green)' : 'var(--ink)'}">${plus ? '+' : '−'}${rub(Math.abs(x.amount))}</b></div>`;
+  };
+  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px">
+    <div class="row" style="gap:12px"><div class="avatar" style="background:${glyphFor(u.name)[1]};color:var(--ink)">${esc(u.name[0] || '?')}</div>
+      <div class="col" style="gap:2px;min-width:0"><h1 style="font-size:22px;overflow-wrap:anywhere">${esc(u.name)}</h1><span class="tiny muted">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${u.id}${u.city ? ' · ' + esc(u.city) : ''} · с нами с ${dshort(u.created_at)}${u.banned ? ' · заблокирован' : ''}</span></div></div>
+    <div class="dark col" style="gap:4px"><span class="small" style="color:var(--mute)">Вывод #${w.id} · ${esc(w.method_name)} · ${fmt(w.date)}</span><span style="font-size:30px;font-weight:800">${rub(w.amount)}</span><span class="small mono" style="color:var(--mute);overflow-wrap:anywhere">${esc(w.details)}</span></div>
+    ${flagHtml(d.flags, 'Стоит присмотреться')}
+    ${partsHtml(w)}
+    ${d.only_mine ? '<span class="small muted">Показаны только твои задания — за них ты платишь.</span>' : `<div class="card col" style="gap:10px"><h2>Откуда деньги</h2>
+      ${d.sources.map((s) => `<div class="col" style="gap:4px"><div class="row between small"><span>${esc(s.name)} · ${s.count}</span><b class="mono">${rub(s.amount)}</b></div><div style="height:6px;border-radius:3px;background:var(--line)"><div style="height:6px;border-radius:3px;width:${Math.max(2, Math.round(s.amount / total * 100))}%;background:var(--accent)"></div></div></div>`).join('')}
+      <div class="list small"><div class="row between"><span>Выводил раньше</span><b>${d.paid_before.count} · ${rub(d.paid_before.amount)}</b></div><div class="row between"><span>Сейчас на балансе</span><b>${rub(u.balance)}</b></div>
+      ${u.referrer ? `<div class="row between"><span>Пригласил</span><a href="#/staff/worker/${u.referrer.id}" style="color:var(--accent);font-weight:600">${esc(u.referrer.name)}</a></div>` : ''}</div></div>`}
+    <div class="card col" style="gap:10px"><h2>История денег</h2>${d.items.length ? d.items.map(item).join('') : '<div class="empty">Пусто</div>'}</div>
+    ${d.only_mine ? '' : `<div class="kpi"><a class="btn ghost" href="#/staff/worker/${u.id}">Аналитика</a><button class="btn ghost" data-action="umsg" data-id="${u.id}">Написать</button></div>`}
+  </div>`, null, true);
 }
 async function staffSupport() {
   const k = state.ticketKind || 'open';
@@ -1894,6 +1964,8 @@ document.addEventListener('click', async (e) => {
     else if (act === 'uban') { await api(`/api/staff/users/${el.dataset.id}/ban`, { body: { banned: !!el.dataset.ban } }); toast(el.dataset.ban ? 'Заблокирован' : 'Разблокирован'); viewStaff(); }
     else if (act === 'ubal') { const v = await promptInput('Сумма (минус, чтобы списать) и комментарий', 'Например: 50 бонус за активность'); if (!v) return; const [amount, ...rest] = v.split(' '); await api(`/api/staff/users/${el.dataset.id}/balance`, { body: { amount, comment: rest.join(' ') } }); toast('Баланс изменён'); viewStaff(); }
     else if (act === 'umsg') { const v = await promptInput('Сообщение пользователю', 'Текст придёт в бот'); if (!v) return; await api(`/api/staff/users/${el.dataset.id}/message`, { body: { text: v } }); toast('Отправлено'); }
+    else if (act === 'ppay') { const mgr = el.dataset.mgr; if (mgr && !(await confirmTg(`Выплатить за менеджера ${mgr}? Он будет должен тебе эту сумму.`))) return; el.disabled = true; try { const r = await api(`/api/staff/payouts/${el.dataset.id}/paid`, { method: 'POST' }); haptic('ok'); toast(r.done ? 'Заявка выплачена полностью' : r.status === 'owed' ? 'Отмечено — менеджер должен тебе' : 'Отмечено, исполнитель уведомлён'); clearTimers(); viewStaff(); } finally { el.disabled = false; } }
+    else if (act === 'psettle') { if (!(await confirmTg(`${el.dataset.name} скинул тебе ${rub(+el.dataset.sum)}?`))) return; await api('/api/staff/payouts/settle', { body: { manager: el.dataset.mgr } }); haptic('ok'); toast('Долг закрыт'); clearTimers(); viewStaff(); }
     else if (act === 'pkind') { state.payoutKind = el.dataset.k; viewStaff(); }
     else if (act === 'wpay' || act === 'wrej') { if (act === 'wrej' && !(await confirmTg('Отклонить заявку? Деньги вернутся на баланс.'))) return; await api(`/api/staff/withdrawals/${el.dataset.id}/${act === 'wpay' ? 'paid' : 'reject'}`, { method: 'POST' }); haptic('ok'); toast(act === 'wpay' ? 'Отмечено как выплачено' : 'Отклонено'); viewStaff(); }
     else if (act === 'tkind') { state.ticketKind = el.dataset.k; viewStaff(); }
@@ -2041,6 +2113,7 @@ async function route() {
     else if (p[0] === 'support') await viewSupport(p[1], p[2], p[3]);
     else if (p[0] === 'staff' && p[1] === 'task') await viewTaskEditor(p[2]);
     else if (p[0] === 'staff' && p[1] === 'worker') await viewWorker(p[2]);
+    else if (p[0] === 'staff' && p[1] === 'dossier') await viewDossier(p[2]);
     else if (p[0] === 'staff' && p[1] === 'review') { state.qr = null; await viewQuickReview(); }
     else if (p[0] === 'staff') { if (p[1]) state.staffTab = p[1]; await viewStaff(); }
     else await viewHome();

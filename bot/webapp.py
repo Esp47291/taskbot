@@ -542,7 +542,7 @@ async def withdraw(request: web.Request) -> web.Response:
     if err:
         raise ApiError(err, 400, min=money(await S.min_withdraw_for(session, str(data.get("method") or "card"))))
     await session.commit()
-    await notify.new_withdrawal(bot, session, user, w)
+    await notify.new_withdrawal(bot, session, user, w, request.app[SM])
     return web.json_response({"ok": True, "amount": money(w.amount), "balance": money(user.balance)})
 
 
@@ -1534,7 +1534,8 @@ async def staff_withdrawals(request: web.Request) -> web.Response:
                     "method_name": S.PAYOUT_METHODS.get(w.method, w.method), "status": w.status, "date": iso(w.created_at),
                     "payout_asset": w.payout_asset, "payout_amount": float(w.payout_amount) if w.payout_amount is not None else est,
                     "payout_ref": w.payout_ref, "crypto_ready": w.method == "crypto" and CP.enabled(),
-                    "user": {"id": u.id, **person(u, "")} if u else None, "flags": flags.get(w.id, [])})
+                    "user": {"id": u.id, **person(u, "")} if u else None, "flags": flags.get(w.id, []),
+                    "parts": [await part_json(session, p) for p in await S.withdrawal_parts(session, w.id)]})
     out_balance = None
     if status == "pending" and CP.enabled() and any(w.method == "crypto" for w in rows):
         try:
@@ -1542,6 +1543,147 @@ async def staff_withdrawals(request: web.Request) -> web.Response:
         except Exception:  # noqa: BLE001 — баланс не критичен для списка
             out_balance = None
     return web.json_response({"withdrawals": out, "crypto_balance": out_balance, "crypto_asset": S.CRYPTO_ASSET})
+
+
+PART_STATUS = {"pending": "ждёт выплаты", "paid": "выплачено", "owed": "выплатил админ — долг менеджера",
+               "settled": "менеджер вернул", "canceled": "отменено"}
+
+
+async def part_json(session, p) -> dict:
+    payer = await session.get(User, p.payer_id) if p.payer_id else None
+    return {"id": p.id, "payer": {"id": payer.id, "name": payer.full_name or "Менеджер", "username": payer.username} if payer else None,
+            "amount": money(p.amount), "status": p.status, "status_name": PART_STATUS.get(p.status, p.status),
+            "due": iso(p.due_at) if p.due_at else None, "late": bool(p.due_at and p.status == "pending" and p.due_at < S.utcnow()),
+            "paid_at": iso(p.paid_at) if p.paid_at else None}
+
+
+async def staff_payouts(request: web.Request) -> web.Response:
+    """Менеджер: кому перевести за свои задания и сколько вернуть админу. Админ: долги менеджеров и просрочки."""
+    session, user = request["session"], request["user"]
+
+    async def row(p, w):
+        u = await session.get(User, w.user_id)
+        return {**await part_json(session, p), "withdrawal": {"id": w.id, "amount": money(w.amount), "method": w.method,
+                "method_name": S.PAYOUT_METHODS.get(w.method, w.method), "details": w.details, "date": iso(w.created_at)},
+                "worker": {"id": u.id, "name": u.full_name or "Исполнитель", "username": u.username} if u else None}
+
+    if not request["is_admin"]:
+        d = await S.manager_payouts(session, user.id)
+        return web.json_response({
+            "to_pay": [await row(p, w) for p, w in d["to_pay"]], "owed": [await row(p, w) for p, w in d["owed"]],
+            "done": [await row(p, w) for p, w in d["done"]],
+            "days": float(await S.get_num(session, "manager_payout_days")),
+            "admin_contact": await S.admin_contact(session, settings.admin_ids)})
+    rows = (await session.execute(
+        select(S.PayoutPart, Withdrawal).join(Withdrawal, Withdrawal.id == S.PayoutPart.withdrawal_id)
+        .where(S.PayoutPart.payer_id.is_not(None), S.PayoutPart.status.in_(("owed", "pending")), Withdrawal.status.in_(("pending", "paid")))
+        .order_by(S.PayoutPart.id))).all()
+    debts: dict[int, dict] = {}
+    waiting = []
+    for p, w in rows:
+        if p.status == "owed":
+            m = await session.get(User, p.payer_id)
+            d = debts.setdefault(p.payer_id, {"manager": {"id": p.payer_id, "name": (m.full_name if m else "") or "Менеджер",
+                                                          "username": m.username if m else None}, "total": 0.0, "parts": []})
+            d["total"] = round(d["total"] + money(p.amount), 2)
+            d["parts"].append(await row(p, w))
+        elif w.status == "pending":
+            waiting.append(await row(p, w))
+    return web.json_response({"debts": sorted(debts.values(), key=lambda x: -x["total"]), "waiting": waiting})
+
+
+async def staff_payout_paid(request: web.Request) -> web.Response:
+    session, user = request["session"], request["user"]
+    part, w, done, err = await S.pay_part(session, int(request.match_info["part_id"]), user, request["is_admin"])
+    if err:
+        raise ApiError(err, {"forbidden": 403, "not_found": 404}.get(err, 409))
+    await session.commit()
+    await notify.part_paid(request.app[BOT], session, request.app[SM], part, w, done)
+    return web.json_response({"ok": True, "status": part.status, "done": done})
+
+
+async def staff_payout_settle(request: web.Request) -> web.Response:
+    """Админ получил от менеджера деньги, которые выплатил за него."""
+    require_admin(request)
+    session, data = request["session"], await body(request)
+    ids = [int(x) for x in data.get("ids", []) if str(x).isdigit()]
+    if data.get("manager") and str(data["manager"]).isdigit():
+        ids += list((await session.execute(select(S.PayoutPart.id).where(
+            S.PayoutPart.payer_id == int(data["manager"]), S.PayoutPart.status == "owed"))).scalars())
+    parts = await S.settle_parts(session, ids)
+    return web.json_response({"ok": True, "settled": len(parts), "amount": money(sum((Decimal(p.amount) for p in parts), Decimal(0)))})
+
+
+TX_NAMES = {"task_reward": "Задание", "ref_l1": "Реферальные, 1 уровень", "ref_l2": "Реферальные, 2 уровень",
+            "bonus": "Бонус за попытку", "welcome": "Приветственный бонус", "admin_adjust": "Корректировка админом",
+            "withdraw": "Вывод", "withdraw_refund": "Возврат вывода"}
+
+
+async def staff_withdrawal_dossier(request: web.Request) -> web.Response:
+    """Досье по заявке на вывод: откуда у исполнителя деньги — за какие задания, когда, у кого, бонусы, рефералка.
+    Менеджер, который платит часть, видит только свои задания."""
+    session, user = request["session"], request["user"]
+    w = await session.get(Withdrawal, int(request.match_info["w_id"]))
+    if not w:
+        raise ApiError("not_found", 404)
+    parts = await S.withdrawal_parts(session, w.id)
+    only = None
+    if not request["is_admin"]:
+        if not any(p.payer_id == user.id for p in parts):
+            raise ApiError("forbidden", 403)
+        only = user.id
+    worker = await session.get(User, w.user_id)
+    txs = (await session.execute(select(Transaction).where(Transaction.user_id == w.user_id)
+                                 .order_by(Transaction.id.desc()).limit(400))).scalars().all()
+    users: dict[int, User | None] = {}
+
+    async def u_of(uid):
+        if uid not in users:
+            users[uid] = await session.get(User, uid) if uid else None
+        return users[uid]
+
+    items, by_source = [], {}
+    for t in txs:
+        sub = await session.get(Submission, t.submission_id) if t.submission_id else None
+        task = await session.get(Task, sub.task_id) if sub else None
+        owner = await u_of(task.created_by) if task else None
+        is_mgr = bool(owner and owner.role == "manager")
+        if only is not None and not (t.kind == "task_reward" and task and task.created_by == only):
+            continue
+        it = {"id": t.id, "kind": t.kind, "kind_name": TX_NAMES.get(t.kind, t.kind), "amount": money(t.amount),
+              "comment": t.comment, "date": iso(t.created_at)}
+        if task and t.kind in ("task_reward", "bonus"):
+            reviewer = await u_of(sub.reviewer_id) if sub.reviewer_id else None
+            it["task"] = {"id": task.id, "title": task.title, "category": task.category, "city": task.city,
+                          "manager": (owner.full_name or "Менеджер") if is_mgr else None}
+            it["submission"] = {"id": sub.id, "started": iso(sub.started_at), "submitted": iso(sub.submitted_at) if sub.submitted_at else None,
+                                "reviewed": iso(sub.reviewed_at) if sub.reviewed_at else None,
+                                "reviewer": (reviewer.full_name if reviewer else "авто") if sub.reviewed_at else None,
+                                "revisions": sub.revisions, "rating": sub.worker_rating}
+        if t.kind in ("ref_l1", "ref_l2") and sub:
+            friend = await u_of(sub.user_id)
+            it["friend"] = {"id": friend.id, "name": friend.full_name or "—"} if friend else None
+        items.append(it)
+        if t.amount > 0 and t.kind not in ("withdraw_refund",):
+            key = (f"m{owner.id}", f"Задания менеджера {owner.full_name or ''}".strip()) if t.kind == "task_reward" and is_mgr else \
+                ("admin", "Твои задания") if t.kind == "task_reward" else \
+                ("refs", "Реферальные") if t.kind in ("ref_l1", "ref_l2") else ("bonus", "Бонусы и корректировки")
+            b = by_source.setdefault(key[0], {"name": key[1], "amount": 0.0, "count": 0})
+            b["amount"] = round(b["amount"] + money(t.amount), 2)
+            b["count"] += 1
+    prev = (await session.execute(select(func.count(Withdrawal.id), func.coalesce(func.sum(Withdrawal.amount), 0)).where(
+        Withdrawal.user_id == w.user_id, Withdrawal.status == "paid", Withdrawal.id != w.id))).one()
+    flags = (await F.withdrawal_flags(session, [w])).get(w.id, []) if only is None else []
+    return web.json_response({
+        "withdrawal": {"id": w.id, "amount": money(w.amount), "method": w.method, "method_name": S.PAYOUT_METHODS.get(w.method, w.method),
+                       "details": w.details, "status": w.status, "date": iso(w.created_at),
+                       "parts": [await part_json(session, p) for p in parts]},
+        "worker": {"id": worker.id, "name": worker.full_name or "Исполнитель", "username": worker.username, "city": worker.city,
+                   "created_at": iso(worker.created_at), "balance": money(worker.balance), "banned": worker.is_banned,
+                   "referrer": {"id": r.id, "name": r.full_name or "—"} if (r := await u_of(worker.referrer_id)) else None},
+        "sources": sorted(by_source.values(), key=lambda x: -x["amount"]),
+        "paid_before": {"count": prev[0], "amount": money(prev[1])},
+        "flags": flags, "only_mine": only is not None, "items": items})
 
 
 async def _crypto_rate() -> float | None:
@@ -1595,6 +1737,7 @@ async def staff_withdrawal_cryptopay(request: web.Request) -> web.Response:
     await S.process_withdrawal(session, w.id, admin.id, True, payout_amount=coins,
                                payout_ref=str(res.get("transfer_id", "")) if isinstance(res, dict) else None)
     await session.commit()
+    await notify.parts_owed(request.app[BOT], session, request.app[SM], w)
     await send_safe_bot(request, w.user_id, T.WITHDRAW_PAID_CRYPTO.format(
         amount=S.fmt_money(w.amount), coins=format(coins, "f"), asset=S.CRYPTO_ASSET))
     return web.json_response({"ok": True, "coins": float(coins), "asset": S.CRYPTO_ASSET})
@@ -1604,10 +1747,15 @@ async def staff_withdrawal_action(request: web.Request) -> web.Response:
     require_admin(request)
     session, admin = request["session"], request["user"]
     paid = request.match_info["action"] == "paid"
-    w = await S.process_withdrawal(session, int(request.match_info["w_id"]), admin.id, paid)
+    w_id = int(request.match_info["w_id"])
+    if not paid and any(p.status in S.PART_DONE for p in await S.withdrawal_parts(session, w_id)):
+        raise ApiError("part_paid", 409)  # менеджер уже перевёл свою часть — отклонять целиком нельзя
+    w = await S.process_withdrawal(session, w_id, admin.id, paid)
     if not w:
         raise ApiError("already_processed", 409)
     await session.commit()
+    if paid:
+        await notify.parts_owed(request.app[BOT], session, request.app[SM], w)
     if paid and w.method == "stars" and w.payout_amount:
         text = T.WITHDRAW_PAID_STARS.format(amount=S.fmt_money(w.amount), stars=int(w.payout_amount), to=w.details)
     else:
@@ -1850,6 +1998,10 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/staff/users", staff_users)
     r.add_post(r"/api/staff/users/{user_id:\d+}/{action:balance|ban|unblock|role|message}", staff_user_action)
     r.add_get("/api/staff/withdrawals", staff_withdrawals)
+    r.add_get(r"/api/staff/withdrawals/{w_id:\d+}/dossier", staff_withdrawal_dossier)
+    r.add_get("/api/staff/payouts", staff_payouts)
+    r.add_post(r"/api/staff/payouts/{part_id:\d+}/paid", staff_payout_paid)
+    r.add_post("/api/staff/payouts/settle", staff_payout_settle)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/{action:paid|reject}", staff_withdrawal_action)
     r.add_post(r"/api/staff/withdrawals/{w_id:\d+}/cryptopay", staff_withdrawal_cryptopay)
     r.add_get("/icons/{icon_id}.webp", icon_file)

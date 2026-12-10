@@ -596,6 +596,27 @@ async def revise_note(message: Message, bot: Bot, session, sessionmaker, user, s
         await send_next_review(message, session, user, data["sub_id"])
 
 
+# ------------------------------------------------------------------ выплаты менеджеров
+
+
+@router.callback_query(F.data.startswith("mp:pay:"))
+async def cb_part_paid(call: CallbackQuery, bot: Bot, session, sessionmaker, user, is_admin: bool):
+    """Менеджер перевёл исполнителю свою часть (или админ — свою / за менеджера)."""
+    part, w, done, err = await S.pay_part(session, int(call.data.split(":")[2]), user, is_admin)
+    if err:
+        await call.answer({"forbidden": "Это не твоя выплата", "not_found": "Выплата не найдена"}.get(err, "Уже отмечено"),
+                          show_alert=True)
+        return
+    await session.commit()
+    await call.answer("✅ Отмечено")
+    mark = "\n\n✅ Выплачено" + (" за менеджера — он должен тебе" if part.status == "owed" else "")
+    try:
+        await call.message.edit_text(f"{call.message.html_text}{mark}", reply_markup=None)
+    except Exception:  # noqa: BLE001
+        pass
+    await notify.part_paid(bot, session, sessionmaker, part, w, done)
+
+
 # ------------------------------------------------------------------ последние отчёты
 
 

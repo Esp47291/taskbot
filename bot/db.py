@@ -205,6 +205,27 @@ class Withdrawal(Base):
     processed_by: Mapped[int | None] = mapped_column(BigInteger)
 
 
+class PayoutPart(Base):
+    """Кто платит какую часть заявки на вывод. Менеджер — за свои принятые задания, админ — за остальное
+    (свои задания, бонусы, рефералка). На карту менеджер платит сам; звёзды и CryptoBot платит админ,
+    а менеджер потом скидывает ему свою часть."""
+
+    __tablename__ = "payout_parts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    withdrawal_id: Mapped[int] = mapped_column(ForeignKey("withdrawals.id"), index=True)
+    payer_id: Mapped[int | None] = mapped_column(BigInteger, index=True)  # менеджер; None — админ
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    # pending — ждёт выплаты; paid — выплачено исполнителю тем, кто должен; owed — админ выплатил за менеджера,
+    # менеджер должен ему; settled — менеджер вернул админу; canceled — заявку отклонили
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+    due_at: Mapped[datetime | None] = mapped_column(DateTime)  # до когда менеджер должен выплатить на карту
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime)
+    paid_by: Mapped[int | None] = mapped_column(BigInteger)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime)
+    escalated: Mapped[bool] = mapped_column(Boolean, default=False)  # админу уже написали о просрочке
+
+
 class Setting(Base):
     __tablename__ = "settings"
 

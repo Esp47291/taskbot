@@ -9,11 +9,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from . import digest as D
+from . import keyboards as kb
 from . import notify
 from . import services as S
 from . import texts as T
 from .config import settings
-from .db import Reminder, Task, User, utcnow
+from .db import Reminder, Task, User, Withdrawal, utcnow
 from .utils import broadcast_copy, h, notify_staff, send_safe, user_label
 
 log = logging.getLogger(__name__)
@@ -106,6 +107,28 @@ async def check_reviews(bot: Bot, sessionmaker: async_sessionmaker) -> None:
             await notify_staff(bot, session, text, admins_only=True)
 
 
+async def check_payouts(bot: Bot, sessionmaker: async_sessionmaker) -> None:
+    """Менеджер не перевёл исполнителю свою часть вывода в срок: напомнить ему и сказать админу (один раз)."""
+    async with sessionmaker() as session:
+        late = await S.overdue_parts(session)
+        for p in late:
+            p.escalated = True
+        await session.commit()
+        btn = notify.webapp_button("📱 Выводы", "staff/payouts")
+        for p in late:
+            w = await session.get(Withdrawal, p.withdrawal_id)
+            worker = await session.get(User, w.user_id)
+            manager = await session.get(User, p.payer_id)
+            due = f"{S.to_local(p.due_at):%d.%m %H:%M}"
+            await send_safe(bot, p.payer_id, T.MGR_PAYOUT_LATE.format(id=w.id, worker=h(worker.full_name or "—"),
+                                                                       amount=S.fmt_money(p.amount)),
+                            reply_markup=notify._kb([kb.ib("✅ Выплатил", f"mp:pay:{p.id}")]), sessionmaker=sessionmaker)
+            await notify_staff(bot, session, T.MGR_PAYOUT_LATE_ADMIN.format(
+                manager=user_label(manager) if manager else "—", amount=S.fmt_money(p.amount),
+                worker=user_label(worker), id=w.id, due=due),
+                notify._kb([kb.ib("✅ Выплатил сам", f"mp:pay:{p.id}")], [btn] if btn else []), admins_only=True)
+
+
 async def send_digest(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     """Раз в день в digest_hour по местному времени. Каждому — только если есть о чём."""
     now_local = S.to_local(utcnow())
@@ -147,6 +170,7 @@ def setup_scheduler(bot: Bot, sessionmaker: async_sessionmaker) -> AsyncIOSchedu
     sched.add_job(check_submissions, "interval", minutes=1, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(run_reminders, "interval", minutes=1, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_reviews, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
+    sched.add_job(check_payouts, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(send_digest, "interval", minutes=10, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(announce_new_tasks, "interval", minutes=10, kwargs=kw, max_instances=1, coalesce=True)
     return sched

@@ -70,17 +70,71 @@ async def new_report(bot: Bot, session, sub: Submission, task: Task, user: User)
             log.warning("report notify to %s failed: %s", chat_id, e)
 
 
-async def new_withdrawal(bot: Bot, session, user: User, w: Withdrawal) -> None:
+async def parts_text(session, parts) -> str:
+    """Кто сколько платит по заявке — для админа."""
+    lines = []
+    for p in parts:
+        if p.payer_id:
+            m = await session.get(User, p.payer_id)
+            lines.append(f"• {h(m.full_name if m else 'Менеджер')}: {S.fmt_money(p.amount)}")
+        else:
+            lines.append(f"• ты: {S.fmt_money(p.amount)}")
+    return "\n".join(lines)
+
+
+async def new_withdrawal(bot: Bot, session, user: User, w: Withdrawal, sessionmaker=None) -> None:
+    """Заявка на вывод. На карту: каждый менеджер переводит свою часть сам, админу — только его часть.
+    Звёзды и CryptoBot платит админ целиком, а менеджеры потом скидывают ему свои части."""
     flags = (await AF.withdrawal_flags(session, [w])).get(w.id, [])
     warn = ("\n\n⚠️ <b>Стоит присмотреться:</b>\n" + "\n".join(f"• {h(x)}" for x in flags)) if flags else ""
-    await notify_staff(
-        bot,
-        session,
-        f"💸 <b>Заявка на вывод #{w.id}</b>\n{user_label(user)}\n"
-        f"Сумма: <b>{S.fmt_money(w.amount)}</b>\nРеквизиты: <code>{h(w.details)}</code>{warn}",
-        kb.ikb([kb.ib("✅ Выплачено", f"a:wdpay:{w.id}"), kb.ib("❌ Отклонить", f"a:wdrej:{w.id}")]),
-        admins_only=True,
-    )
+    parts = await S.withdrawal_parts(session, w.id)
+    mine = next((p for p in parts if not p.payer_id), None)
+    mgr = [p for p in parts if p.payer_id]
+    head = f"💸 <b>Заявка на вывод #{w.id}</b> · {h(S.PAYOUT_METHODS.get(w.method, w.method))}\n{user_label(user)}\n"
+    if w.method == "card" and mgr:
+        for p in mgr:
+            await send_safe(bot, p.payer_id, T.MGR_PAYOUT.format(
+                id=w.id, worker=user_label(user), amount=S.fmt_money(p.amount), details=h(w.details),
+                due=f"{S.to_local(p.due_at):%d.%m %H:%M}"),
+                reply_markup=_kb([kb.ib("✅ Выплатил", f"mp:pay:{p.id}")], [webapp_button("📱 Мои выплаты", "staff/payouts")]),
+                sessionmaker=sessionmaker)
+        if not mine:
+            return  # всё платят менеджеры; если не успеют — админу придёт напоминание
+        text = (head + f"Твоя часть: <b>{S.fmt_money(mine.amount)}</b> из {S.fmt_money(w.amount)}\n"
+                f"Реквизиты: <code>{h(w.details)}</code>\n\nОстальное переводят менеджеры сами:\n"
+                + await parts_text(session, mgr) + warn)
+        markup = kb.ikb([kb.ib("✅ Моя часть выплачена", f"mp:pay:{mine.id}"), kb.ib("❌ Отклонить", f"a:wdrej:{w.id}")])
+    else:
+        text = head + f"Сумма: <b>{S.fmt_money(w.amount)}</b>\nРеквизиты: <code>{h(w.details)}</code>"
+        if mgr:
+            text += "\n\nИз них за задания менеджеров (скинут тебе после выплаты):\n" + await parts_text(session, mgr)
+        text += warn
+        markup = kb.ikb([kb.ib("✅ Выплачено", f"a:wdpay:{w.id}"), kb.ib("❌ Отклонить", f"a:wdrej:{w.id}")])
+    await notify_staff(bot, session, text, markup, admins_only=True)
+
+
+async def parts_owed(bot: Bot, session, sessionmaker, w: Withdrawal, only_part: int | None = None) -> None:
+    """Админ выплатил за менеджеров — каждому сказать, сколько скинуть админу."""
+    worker = await session.get(User, w.user_id)
+    contact = await S.admin_contact(session, settings.admin_ids)
+    how = {"card": "на карту", "stars": "звёздами", "crypto": "через CryptoBot"}.get(w.method, w.method)
+    for p in await S.withdrawal_parts(session, w.id):
+        if p.status != "owed" or (only_part and p.id != only_part) or (not only_part and p.paid_at != w.processed_at):
+            continue
+        await send_safe(bot, p.payer_id, T.MGR_OWED.format(
+            worker=h(worker.full_name if worker else "—"), amount=S.fmt_money(p.amount), how=how, id=w.id,
+            contact=h(contact)), reply_markup=_kb([webapp_button("📱 Мои выплаты", "staff/payouts")]), sessionmaker=sessionmaker)
+
+
+async def part_paid(bot: Bot, session, sessionmaker, part, w: Withdrawal, done: bool) -> None:
+    """Исполнителю: пришла часть вывода или весь вывод; менеджеру — если админ заплатил за него."""
+    if done:
+        await send_safe(bot, w.user_id, T.WITHDRAW_PAID.format(amount=S.fmt_money(w.amount)), sessionmaker=sessionmaker)
+    else:
+        await send_safe(bot, w.user_id, T.WITHDRAW_PART_PAID.format(part=S.fmt_money(part.amount), amount=S.fmt_money(w.amount)),
+                        sessionmaker=sessionmaker)
+    if part.status == "owed":
+        await parts_owed(bot, session, sessionmaker, w, only_part=part.id)
 
 
 def rating_kb(sub_id: int) -> InlineKeyboardMarkup:

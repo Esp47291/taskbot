@@ -35,6 +35,7 @@ from .db import (
     User,
     UserDay,
     Withdrawal,
+    PayoutPart,
     utcnow,
 )
 
@@ -72,6 +73,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
         "Чем точнее опишешь проблему, тем быстрее получишь решение."
     ),
     "support_contact": "",  # например @my_manager
+    "manager_payout_days": "3",  # за сколько дней менеджер должен сам выплатить на карту за свои задания
     "work_username": "",  # рабочий ник админа: его видят исполнители вместо настоящего во всех заданиях админа
     "channel": "",  # @channel или -100..., пусто = без обязательной подписки
     "channel_link": "",  # ссылка-приглашение, если канал закрытый
@@ -113,6 +115,7 @@ SETTING_LABELS: dict[str, str] = {
     "welcome_text": "Приветствие",
     "help_text": "Текст помощи",
     "support_contact": "Контакт поддержки",
+    "manager_payout_days": "Сколько дней у менеджера на выплату на карту за свои задания",
     "work_username": "Рабочий ник для исполнителей (вместо твоего, во всех твоих заданиях), например @team_work",
     "channel": "Канал для подписки",
     "channel_link": "Ссылка на канал",
@@ -146,7 +149,7 @@ SETTING_LABELS: dict[str, str] = {
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
-NUMERIC_SETTINGS = {"min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
+NUMERIC_SETTINGS = {"manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
                     "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",
@@ -1326,22 +1329,149 @@ async def create_withdrawal(
                    payout_asset=asset, payout_amount=coins)
     session.add(w)
     await session.flush()
+    days = float(await get_num(session, "manager_payout_days")) or 3
+    for payer, part in await payout_shares(session, user_id, amount):
+        session.add(PayoutPart(withdrawal_id=w.id, payer_id=payer, amount=part,
+                               due_at=utcnow() + timedelta(days=days) if payer and method == "card" else None))
     await change_balance(session, user_id, -amount, "withdraw", f"Заявка на вывод #{w.id}")
     await log_event(session, user_id, "withdraw")
     return w, None
 
 
+# ---------------------------------------------------------------- кто платит: менеджеры за свои задания
+
+PART_DONE = ("paid", "owed", "settled")
+
+
+async def payout_shares(session: AsyncSession, user_id: int, amount: Decimal) -> list[tuple[int | None, Decimal]]:
+    """Делим вывод: каждый менеджер платит за принятые задания у него, которые ещё не попали в прошлые выводы;
+    остаток (задания админа, бонусы, рефералка) — админ (None)."""
+    mgr = _manager_ids()
+    earned = dict((await session.execute(
+        select(Task.created_by, func.sum(Submission.reward)).join(Task, Task.id == Submission.task_id)
+        .where(Submission.user_id == user_id, Submission.status == "approved", Task.created_by.in_(mgr))
+        .group_by(Task.created_by))).all())
+    taken = dict((await session.execute(
+        select(PayoutPart.payer_id, func.sum(PayoutPart.amount)).join(Withdrawal, Withdrawal.id == PayoutPart.withdrawal_id)
+        .where(Withdrawal.user_id == user_id, PayoutPart.payer_id.is_not(None), PayoutPart.status != "canceled")
+        .group_by(PayoutPart.payer_id))).all())
+    out, left = [], Decimal(amount)
+    owed = sorted(((m, Decimal(e) - Decimal(taken.get(m) or 0)) for m, e in earned.items()), key=lambda x: (-x[1], x[0]))
+    for m, rest in owed:
+        if left <= 0 or rest <= 0:
+            continue
+        part = min(rest, left)
+        out.append((m, part))
+        left -= part
+    if left > 0:
+        out.append((None, left))
+    return out
+
+
+async def admin_contact(session: AsyncSession, admin_ids: set[int]) -> str:
+    """Кому менеджер скидывает деньги: рабочий ник админа, контакт поддержки или ник первого админа."""
+    nick = await work_nick(session)
+    if nick:
+        return "@" + nick
+    contact = (await get_setting(session, "support_contact")).strip()
+    if contact:
+        return contact
+    for aid in sorted(admin_ids):
+        u = await session.get(User, aid)
+        if u and u.username:
+            return "@" + u.username
+    return "админу"
+
+
+async def withdrawal_parts(session: AsyncSession, w_id: int) -> list[PayoutPart]:
+    return list((await session.execute(
+        select(PayoutPart).where(PayoutPart.withdrawal_id == w_id).order_by(PayoutPart.payer_id.is_(None), PayoutPart.id))).scalars())
+
+
+async def _finish_if_done(session: AsyncSession, w: Withdrawal, by_id: int) -> bool:
+    """Заявка выплачена, когда не осталось частей в ожидании."""
+    if w.status != "pending":
+        return False
+    if any(p.status == "pending" for p in await withdrawal_parts(session, w.id)):
+        return False
+    w.status, w.processed_at, w.processed_by = "paid", utcnow(), by_id
+    return True
+
+
+async def pay_part(session: AsyncSession, part_id: int, actor: User, actor_is_admin: bool
+                   ) -> tuple[PayoutPart | None, Withdrawal | None, bool, str | None]:
+    """Отметить часть выплаченной. Менеджер — свою; админ — свою или за менеджера (тогда менеджер ему должен).
+    Возвращает (часть, заявка, заявка закрыта целиком, ошибка)."""
+    part = (await session.execute(select(PayoutPart).where(PayoutPart.id == part_id).with_for_update())).scalar_one_or_none()
+    if not part:
+        return None, None, False, "not_found"
+    w = (await session.execute(select(Withdrawal).where(Withdrawal.id == part.withdrawal_id).with_for_update())).scalar_one()
+    if part.status != "pending" or w.status != "pending":
+        return part, w, False, "already_processed"
+    if part.payer_id == actor.id:
+        part.status = "paid"
+    elif actor_is_admin:
+        part.status = "owed" if part.payer_id else "paid"
+    else:
+        return part, w, False, "forbidden"
+    part.paid_at, part.paid_by = utcnow(), actor.id
+    await session.flush()
+    done = await _finish_if_done(session, w, actor.id)
+    await session.flush()
+    return part, w, done, None
+
+
+async def settle_parts(session: AsyncSession, part_ids: list[int]) -> list[PayoutPart]:
+    """Админ получил от менеджера деньги за выплаты, которые сделал вместо него."""
+    parts = list((await session.execute(
+        select(PayoutPart).where(PayoutPart.id.in_(part_ids), PayoutPart.status == "owed").with_for_update())).scalars())
+    for p in parts:
+        p.status, p.settled_at = "settled", utcnow()
+    await session.flush()
+    return parts
+
+
+async def manager_payouts(session: AsyncSession, manager_id: int) -> dict:
+    """Что менеджер должен выплатить исполнителям и сколько вернуть админу."""
+    rows = (await session.execute(
+        select(PayoutPart, Withdrawal).join(Withdrawal, Withdrawal.id == PayoutPart.withdrawal_id)
+        .where(PayoutPart.payer_id == manager_id, PayoutPart.status.in_(("pending", "owed", "paid", "settled")))
+        .order_by(PayoutPart.id.desc()).limit(200))).all()
+    return {"to_pay": [(p, w) for p, w in rows if p.status == "pending" and w.status == "pending"],
+            "owed": [(p, w) for p, w in rows if p.status == "owed"],
+            "done": [(p, w) for p, w in rows if p.status in ("paid", "settled")][:30]}
+
+
+async def overdue_parts(session: AsyncSession) -> list[PayoutPart]:
+    """Менеджер не выплатил на карту в срок — сказать админу (один раз)."""
+    return list((await session.execute(
+        select(PayoutPart).join(Withdrawal, Withdrawal.id == PayoutPart.withdrawal_id)
+        .where(PayoutPart.status == "pending", PayoutPart.payer_id.is_not(None), PayoutPart.escalated.is_(False),
+               PayoutPart.due_at.is_not(None), PayoutPart.due_at < utcnow(), Withdrawal.status == "pending"))).scalars())
+
+
 async def process_withdrawal(session: AsyncSession, w_id: int, admin_id: int, paid: bool,
                              payout_amount: Decimal | None = None, payout_ref: str | None = None) -> Withdrawal | None:
+    """Админ выплатил заявку целиком (или отклонил). Части менеджеров, которые админ оплатил за них, — их долг админу.
+    Отклонить нельзя, если менеджер уже выплатил свою часть."""
     w = (await session.execute(select(Withdrawal).where(Withdrawal.id == w_id).with_for_update())).scalar_one_or_none()
     if not w or w.status != "pending":
         return None
+    parts = await withdrawal_parts(session, w.id)
+    if not paid and any(p.status in PART_DONE for p in parts):
+        return None
+    now = utcnow()
+    for p in parts:
+        if p.status == "pending":
+            p.status = "canceled" if not paid else ("owed" if p.payer_id else "paid")
+            if paid:
+                p.paid_at, p.paid_by = now, admin_id
     w.status = "paid" if paid else "rejected"
     if paid and payout_amount is not None:
         w.payout_amount = payout_amount
     if paid and payout_ref:
         w.payout_ref = payout_ref
-    w.processed_at = utcnow()
+    w.processed_at = now
     w.processed_by = admin_id
     if not paid:
         await change_balance(session, w.user_id, Decimal(w.amount), "withdraw_refund", f"Возврат заявки #{w.id}")

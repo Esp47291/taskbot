@@ -115,7 +115,7 @@ async def withdraw(message: Message, session, user, state: FSMContext):
 
 
 @router.message(UserForm.withdraw_amount, free_text)
-async def withdraw_amount(message: Message, bot: Bot, session, user, state: FSMContext):
+async def withdraw_amount(message: Message, bot: Bot, session, sessionmaker, user, state: FSMContext):
     amount = S.parse_money(message.text)
     if amount is None or amount <= 0:
         await message.answer(T.WITHDRAW_BAD_NUMBER, reply_markup=kb.cancel())
@@ -134,7 +134,7 @@ async def withdraw_amount(message: Message, bot: Bot, session, user, state: FSMC
     await state.clear()
     await session.commit()
     await message.answer(T.WITHDRAW_CREATED.format(amount=S.fmt_money(w.amount)))
-    await notify.new_withdrawal(bot, session, user, w)
+    await notify.new_withdrawal(bot, session, user, w, sessionmaker)
 
 
 # ------------------------------------------------------------------ рефералы
