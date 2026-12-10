@@ -247,3 +247,48 @@ async def test_ratings_moderation_and_find_worker():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_short_reminders_in_bot():
+    """С приложением бот не пересказывает ответы: «есть новое сообщение / ответ — откройте приложение», без спама."""
+    settings.ADMIN_IDS = str(ADMIN)
+    old_url = settings.WEBAPP_URL
+    settings.WEBAPP_URL = "https://example.com/app"
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    tg = FakeSession()
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=tg), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    try:
+        for u in (ADMIN, WORKER):
+            await call(u, "GET", "/api/me")
+        st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={
+            "title": "Опрос сервиса", "category": "Опросы", "price": "40", "status": "active", "min_seconds": 0,
+            "steps": [{"title": "Ответ", "instruction": "Ответь", "proof": "text"}]})
+        tid = r["task"]["id"]
+        n = len(tg.texts_to(WORKER))
+        for text in ("Секретная ссылка 1", "Секретная ссылка 2"):
+            await call(ADMIN, "POST", f"/api/thread/{tid}/{WORKER}?as=staff", json={"text": text})
+        got = tg.texts_to(WORKER)[n:]
+        assert len(got) == 1 and "Новое сообщение от менеджера" in got[0] and "Секретная" not in got[0]
+        await call(WORKER, "GET", f"/api/thread/{tid}/{WORKER}")  # прочитал — следующее снова напомнит
+        await call(ADMIN, "POST", f"/api/thread/{tid}/{WORKER}?as=staff", json={"text": "Секретная ссылка 3"})
+        got = tg.texts_to(WORKER)[n:]
+        assert len(got) == 2 and "Секретная" not in got[1]
+
+        st, r = await call(WORKER, "POST", "/api/support", json={"text": "Не приходит оплата за задание", "category": "question"})
+        assert st == 200, r
+        _, r = await call(ADMIN, "GET", "/api/staff/support")
+        t_id = r["tickets"][0]["id"]
+        await call(ADMIN, "POST", f"/api/staff/support/{t_id}", json={"text": "Проверили, оплата ушла вчера"})
+        last = tg.texts_to(WORKER)[-1]
+        assert "Поддержка ответила" in last and "оплата ушла" not in last
+    finally:
+        settings.WEBAPP_URL = old_url
+        await client.close()
+        await engine.dispose()

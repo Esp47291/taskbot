@@ -7,6 +7,7 @@ from decimal import Decimal
 
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from . import antifraud as AF
@@ -129,10 +130,11 @@ async def parts_owed(bot: Bot, session, sessionmaker, w: Withdrawal, only_part: 
 async def part_paid(bot: Bot, session, sessionmaker, part, w: Withdrawal, done: bool) -> None:
     """Исполнителю: пришла часть вывода или весь вывод; менеджеру — если админ заплатил за него."""
     if done:
-        await send_safe(bot, w.user_id, T.WITHDRAW_PAID.format(amount=S.fmt_money(w.amount)), sessionmaker=sessionmaker)
+        await send_safe(bot, w.user_id, T.WITHDRAW_PAID.format(amount=S.fmt_money(w.amount)), reply_markup=wallet_kb(),
+                        sessionmaker=sessionmaker)
     else:
         await send_safe(bot, w.user_id, T.WITHDRAW_PART_PAID.format(part=S.fmt_money(part.amount), amount=S.fmt_money(w.amount)),
-                        sessionmaker=sessionmaker)
+                        reply_markup=wallet_kb(), sessionmaker=sessionmaker)
     if part.status == "owed":
         await parts_owed(bot, session, sessionmaker, w, only_part=part.id)
 
@@ -258,10 +260,20 @@ async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg
             if uid != sender.id:
                 await send_safe(bot, uid, text, reply_markup=markup, sessionmaker=sessionmaker)
     else:
-        pub = S.public_nick(sender, await S.work_nick(session), S.is_admin(sender, settings.admin_ids))
-        nick = f" @{h(pub)}" if pub else ""
-        text = f"💬 <b>Менеджер{nick} по заданию «{h(task.title)}»</b>:\n\n{h(msg.text)}"
-        await send_safe(bot, msg.worker_id, text, reply_markup=markup, sessionmaker=sessionmaker)
+        if not open_chat:  # приложение не настроено — сообщение целиком, ответить можно в боте
+            pub = S.public_nick(sender, await S.work_nick(session), S.is_admin(sender, settings.admin_ids))
+            nick = f" @{h(pub)}" if pub else ""
+            text = f"💬 <b>Менеджер{nick} по заданию «{h(task.title)}»</b>:\n\n{h(msg.text)}"
+            await send_safe(bot, msg.worker_id, text, reply_markup=markup, sessionmaker=sessionmaker)
+            return
+        # короткое напоминание, текст — в приложении; пока он не открыл чат, повторно не дёргаем
+        earlier = (await session.execute(select(func.count(Message.id)).where(
+            Message.task_id == task.id, Message.worker_id == msg.worker_id, Message.from_staff.is_(True),
+            Message.read_by_worker.is_(False), Message.id != msg.id))).scalar_one()
+        if earlier:
+            return
+        await send_safe(bot, msg.worker_id, T.CHAT_NOTE.format(title=h(task.title)), reply_markup=_kb([open_chat]),
+                        sessionmaker=sessionmaker)
 
 
 async def new_ticket(bot: Bot, session, ticket, author: User, followup: str | None = None) -> None:
@@ -284,7 +296,15 @@ async def new_ticket(bot: Bot, session, ticket, author: User, followup: str | No
     await notify_staff(bot, session, "\n".join(lines), markup, admins_only=True)
 
 
-async def ticket_answer(bot: Bot, sessionmaker, ticket, text: str) -> None:
-    markup = _kb([webapp_button("📱 Открыть поддержку", "support")])
-    await send_safe(bot, ticket.user_id, T.TICKET_ANSWER.format(id=ticket.id, text=h(text)),
-                    reply_markup=markup if markup.inline_keyboard else None, sessionmaker=sessionmaker)
+async def ticket_answer(bot: Bot, sessionmaker, ticket, text: str) -> bool:
+    """Пользователю — короткое напоминание «есть ответ», сам ответ — в приложении."""
+    btn = webapp_button("📱 Открыть обращение", "support")
+    if not btn:  # без приложения прочитать негде — присылаем ответ целиком
+        return await send_safe(bot, ticket.user_id, T.TICKET_ANSWER.format(id=ticket.id, text=h(text)), sessionmaker=sessionmaker)
+    return await send_safe(bot, ticket.user_id, T.TICKET_ANSWER_NOTE.format(id=ticket.id), reply_markup=_kb([btn]),
+                           sessionmaker=sessionmaker)
+
+
+def wallet_kb() -> InlineKeyboardMarkup | None:
+    btn = webapp_button("💳 Открыть кошелёк", "wallet")
+    return _kb([btn]) if btn else None

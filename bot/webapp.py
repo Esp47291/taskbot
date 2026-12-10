@@ -1619,10 +1619,10 @@ async def staff_user_action(request: web.Request) -> web.Response:
     return web.json_response({"user": await admin_user_json(session, target)})
 
 
-async def send_safe_bot(request, chat_id: int, text: str) -> None:
+async def send_safe_bot(request, chat_id: int, text: str, reply_markup=None) -> None:
     from .utils import send_safe
 
-    await send_safe(request.app[BOT], chat_id, text, sessionmaker=request.app[SM])
+    await send_safe(request.app[BOT], chat_id, text, reply_markup=reply_markup, sessionmaker=request.app[SM])
 
 
 async def staff_withdrawals(request: web.Request) -> web.Response:
@@ -1848,7 +1848,7 @@ async def staff_withdrawal_cryptopay(request: web.Request) -> web.Response:
     await session.commit()
     await notify.parts_owed(request.app[BOT], session, request.app[SM], w)
     await send_safe_bot(request, w.user_id, T.WITHDRAW_PAID_CRYPTO.format(
-        amount=S.fmt_money(w.amount), coins=format(coins, "f"), asset=S.CRYPTO_ASSET))
+        amount=S.fmt_money(w.amount), coins=format(coins, "f"), asset=S.CRYPTO_ASSET), notify.wallet_kb())
     return web.json_response({"ok": True, "coins": float(coins), "asset": S.CRYPTO_ASSET})
 
 
@@ -1869,7 +1869,7 @@ async def staff_withdrawal_action(request: web.Request) -> web.Response:
         text = T.WITHDRAW_PAID_STARS.format(amount=S.fmt_money(w.amount), stars=int(w.payout_amount), to=w.details)
     else:
         text = (T.WITHDRAW_PAID if paid else T.WITHDRAW_REJECTED).format(amount=S.fmt_money(w.amount))
-    await send_safe_bot(request, w.user_id, text)
+    await send_safe_bot(request, w.user_id, text, notify.wallet_kb())
     return web.json_response({"ok": True})
 
 

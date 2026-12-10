@@ -69,7 +69,7 @@ async def cb_withdraw_process(call: CallbackQuery, bot: Bot, session, sessionmak
     await call.answer(mark)
     await call.message.edit_text(f"{call.message.html_text}\n\n{mark} · {h(user.full_name)}", reply_markup=None)
     text = (T.WITHDRAW_PAID if paid else T.WITHDRAW_REJECTED).format(amount=S.fmt_money(w.amount))
-    await send_safe(bot, w.user_id, text, sessionmaker=sessionmaker)
+    await send_safe(bot, w.user_id, text, reply_markup=notify.wallet_kb(), sessionmaker=sessionmaker)
     if paid:
         await notify.parts_owed(bot, session, sessionmaker, w)
 
@@ -218,7 +218,7 @@ async def ticket_answer(message: Message, bot: Bot, session, sessionmaker, state
     t = await session.get(Ticket, data["tid"])
     await S.ticket_add(session, t, message.from_user.id, message.text, from_admin=True)
     await session.commit()
-    ok = await send_safe(bot, t.user_id, T.TICKET_ANSWER.format(id=t.id, text=h(message.text)), sessionmaker=sessionmaker)
+    ok = await notify.ticket_answer(bot, sessionmaker, t, message.text)
     await message.answer("✅ Ответ отправлен" if ok else "Пользователь заблокировал бота, ответ не доставлен")
 
 
