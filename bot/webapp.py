@@ -568,11 +568,12 @@ async def _thread_access(request: web.Request) -> tuple[Task, int, str]:
     raise ApiError("forbidden", 403)
 
 
-def person(u: User | None, fallback: str, public: bool = False) -> dict:
-    """public — показываем исполнителю: у сотрудника вместо настоящего ника рабочий."""
+def person(u: User | None, fallback: str, public: bool = False, work: str | None = None) -> dict:
+    """public — показываем исполнителю: у админа вместо настоящего ника рабочий (work — из настроек)."""
     if not u:
         return {"name": fallback, "username": None}
-    return {"name": u.full_name or fallback, "username": S.public_nick(u) if public else u.username}
+    nick = S.public_nick(u, work, S.is_admin(u, settings.admin_ids)) if public else u.username
+    return {"name": u.full_name or fallback, "username": nick}
 
 
 def staff_face(p: dict, u: User | None, public: bool) -> dict:
@@ -594,8 +595,9 @@ async def thread_get(request: web.Request) -> web.Response:
     for m in msgs:
         if m.sender_id not in senders:
             senders[m.sender_id] = await session.get(User, m.sender_id)
+    work = await S.work_nick(session)
     w = person(worker, "Исполнитель")
-    mgr = person(owner, owner_pub["name"], public=side == "worker")
+    mgr = person(owner, owner_pub["name"], public=side == "worker", work=work)
     if owner is None or S.is_admin(owner, settings.admin_ids):
         mgr["name"] = owner_pub["name"]
     return web.json_response({
@@ -608,7 +610,7 @@ async def thread_get(request: web.Request) -> web.Response:
         "messages": [
             {"id": m.id, "text": m.text, "mine": m.from_staff == (side == "staff"), "from_staff": m.from_staff,
              "sender": staff_face(person(senders.get(m.sender_id), "Менеджер" if m.from_staff else "Исполнитель",
-                                         public=side == "worker" and m.from_staff),
+                                         public=side == "worker" and m.from_staff, work=work),
                                   senders.get(m.sender_id), side == "worker" and m.from_staff),
              "date": iso(m.created_at)}
             for m in msgs

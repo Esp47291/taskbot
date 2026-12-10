@@ -108,12 +108,11 @@ async def test_managers_scope():
         # ---- рабочий ник: только админ, вместо настоящего
         st, _ = await call(MAN, "POST", "/api/staff/public_username", json={"user": str(MAN), "value": "@hacker"})
         assert st == 403
-        st, r = await call(ADMIN, "POST", "/api/staff/public_username", json={"user": str(ADMIN), "value": "no"})
-        assert st == 400 and r["error"] == "bad_username"
-        st, r = await call(ADMIN, "POST", "/api/staff/public_username", json={"user": str(ADMIN), "value": "@team_work"})
-        assert st == 200 and r["public_username"] == "team_work"
-        _, r = await call(ADMIN, "GET", "/api/staff/managers")
-        assert {x["id"]: x["public_username"] for x in r["managers"]}[ADMIN] == "team_work"
+        st, _ = await call(MAN, "POST", "/api/staff/settings", json={"work_username": "@hacker"})
+        assert st == 403
+        # рабочий ник админа — одна настройка на все его задания
+        st, _ = await call(ADMIN, "POST", "/api/staff/settings", json={"work_username": "@team_work"})
+        assert st == 200
         await call(ADMIN, "POST", f"/api/thread/{a}/{WORKER}?as=staff", json={"text": "Ссылка во втором этапе"})
         _, r = await call(WORKER, "GET", f"/api/thread/{a}/{WORKER}")
         assert r["peer"]["username"] == "team_work" and r["peer"]["name"] == "Команда сервиса"
@@ -127,7 +126,7 @@ async def test_managers_scope():
         await call(ADMIN, "POST", "/api/staff/public_username", json={"user": str(MAN), "value": "-"})
         _, r = await call(WORKER, "GET", f"/api/thread/{m}/{WORKER}")
         assert r["peer"]["username"] is None and r["peer"]["name"] == f"User{MAN}"
-        await call(ADMIN, "POST", "/api/staff/public_username", json={"user": str(ADMIN), "value": ""})
+        await call(ADMIN, "POST", "/api/staff/settings", json={"work_username": ""})
         _, r = await call(WORKER, "GET", f"/api/thread/{a}/{WORKER}")
         assert r["peer"]["username"] == f"u{ADMIN}"
     finally:

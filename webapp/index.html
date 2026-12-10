@@ -1268,8 +1268,6 @@ async function staffManagers() {
         <div class="col" style="gap:0"><span class="tiny muted">Выплачено</span><b>${rub(m.paid)}</b></div>
         <div class="col" style="gap:0"><span class="tiny muted">Комиссия</span><b>${rub(m.fee)}</b></div>
         <div class="col" style="gap:0"><span class="tiny muted">Жалоб</span><b style="color:${m.complaints ? 'var(--warn)' : 'inherit'}">${m.complaints}</b></div></div>
-      <div class="f"><span>Ник для исполнителей${m.id === state.me.user.id ? ' (твой)' : ''}</span><div class="row"><input type="text" id="pub${m.id}" value="${esc(m.public_username || '')}" placeholder="${m.username ? '@' + esc(m.username) + ' — настоящий' : 'без ника'}" aria-label="Ник для исполнителей"><button class="btn ghost" style="flex:0 0 auto" data-action="pubnick" data-user="${m.id}">Сохранить</button></div>
-        <span class="hint">${m.public_username ? (m.public_username === '-' ? 'Исполнители не видят ник' : 'Исполнители видят @' + esc(m.public_username) + ' вместо настоящего') : 'Сейчас исполнители видят настоящий ник'}. Например, рабочий аккаунт; «-» — скрыть ник, пусто — настоящий</span></div>
       ${m.role === 'manager' ? `<button class="btn link" data-action="set-role" data-role="user" data-user="${m.id}">Снять роль менеджера</button>` : ''}</div>`).join('') : '<div class="card empty">Менеджеров пока нет</div>');
 }
 async function loadPhoto(img) {

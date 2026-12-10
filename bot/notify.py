@@ -204,7 +204,7 @@ async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg
             if uid != sender.id:
                 await send_safe(bot, uid, text, reply_markup=markup, sessionmaker=sessionmaker)
     else:
-        pub = S.public_nick(sender)
+        pub = S.public_nick(sender, await S.work_nick(session), S.is_admin(sender, settings.admin_ids))
         nick = f" @{h(pub)}" if pub else ""
         text = f"💬 <b>Менеджер{nick} по заданию «{h(task.title)}»</b>:\n\n{h(msg.text)}"
         await send_safe(bot, msg.worker_id, text, reply_markup=markup, sessionmaker=sessionmaker)

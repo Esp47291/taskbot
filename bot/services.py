@@ -72,6 +72,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
         "Чем точнее опишешь проблему, тем быстрее получишь решение."
     ),
     "support_contact": "",  # например @my_manager
+    "work_username": "",  # рабочий ник админа: его видят исполнители вместо настоящего во всех заданиях админа
     "channel": "",  # @channel или -100..., пусто = без обязательной подписки
     "channel_link": "",  # ссылка-приглашение, если канал закрытый
     "min_withdraw": "100",
@@ -112,6 +113,7 @@ SETTING_LABELS: dict[str, str] = {
     "welcome_text": "Приветствие",
     "help_text": "Текст помощи",
     "support_contact": "Контакт поддержки",
+    "work_username": "Рабочий ник для исполнителей (вместо твоего, во всех твоих заданиях), например @team_work",
     "channel": "Канал для подписки",
     "channel_link": "Ссылка на канал",
     "min_withdraw": "Мин. вывод на карту, ₽",
@@ -1187,12 +1189,20 @@ async def is_admin_task(session: AsyncSession, task: Task) -> bool:
     return not owner or owner.role != "manager"
 
 
-def public_nick(u: User | None) -> str | None:
-    """Ник сотрудника, который видят исполнители: рабочий (если задан) вместо настоящего; «-» — без ника."""
+async def work_nick(session: AsyncSession) -> str | None:
+    """Рабочий ник админа из настроек (без @)."""
+    v = (await get_setting(session, "work_username")).strip().lstrip("@")
+    return v if v and v != "-" else None
+
+
+def public_nick(u: User | None, work: str | None = None, admin: bool = False) -> str | None:
+    """Ник сотрудника, который видят исполнители: у админа — рабочий из настроек, иначе свой; «-» — без ника."""
     if not u:
         return None
     if u.public_username:
         return None if u.public_username == "-" else u.public_username
+    if admin and work:
+        return work
     return u.username
 
 
