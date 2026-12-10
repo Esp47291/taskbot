@@ -169,6 +169,7 @@ async def test_manager_multistep_flow(env):
     assert st == 200
     st, _ = await call(WORKER, "POST", "/api/rate", json={"sub_id": rv["id"], "stars": 1})
     assert st == 400
+    await call(ADMIN, "POST", f"/api/staff/ratings/{rv['id']}/approve")  # в рейтинг — после проверки админом
     st, r = await call(ADMIN, "GET", "/api/staff/managers")
     m = next(x for x in r["managers"] if x["id"] == MANAGER)
     assert m["rating"] == 5.0 and m["approved"] == 1 and m["paid"] == 150 and m["approve_rate"] == 100

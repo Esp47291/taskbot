@@ -1825,8 +1825,20 @@ async def rate_manager(session: AsyncSession, sub_id: int, user_id: int, stars: 
     if not 1 <= stars <= 5:
         return False
     sub.worker_rating = stars
+    sub.rating_status = "pending"  # в рейтинг менеджера попадёт после проверки админом
+    sub.rating_at = utcnow()
     await session.flush()
     return True
+
+
+async def moderate_rating(session: AsyncSession, sub_id: int, approve: bool) -> Submission | None:
+    """Админ принимает оценку (идёт в рейтинг менеджера) или отклоняет (не учитывается)."""
+    sub = await session.get(Submission, sub_id)
+    if not sub or not sub.worker_rating:
+        return None
+    sub.rating_status = "approved" if approve else "rejected"
+    await session.flush()
+    return sub
 
 
 async def manager_stats(session: AsyncSession, owner_id: int | None) -> dict:
@@ -1843,7 +1855,7 @@ async def manager_stats(session: AsyncSession, owner_id: int | None) -> dict:
         await session.execute(
             select(func.avg(Submission.worker_rating), func.count(Submission.worker_rating))
             .join(Task, Task.id == Submission.task_id)
-            .where(owner_cond, Submission.worker_rating.is_not(None))
+            .where(owner_cond, Submission.worker_rating.is_not(None), Submission.rating_status == "approved")
         )
     ).one()
     paid = (

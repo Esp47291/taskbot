@@ -830,6 +830,9 @@ async function viewChats() {
     ${state.me.is_admin ? `<div class="seg"><button class="${cv === 'mine' ? 'on' : ''}" data-action="chatview" data-v="mine" aria-pressed="${cv === 'mine'}">Мои чаты</button><button class="${cv !== 'mine' ? 'on' : ''}" data-action="chatview" data-v="managers" aria-pressed="${cv !== 'mine'}">Чаты менеджеров</button></div>
       ${cv !== 'mine' && owners.length > 1 ? `<div class="chips wrap"><button class="chip sm ${cv === 'managers' ? 'on' : ''}" data-action="chatview" data-v="managers">Все</button>${owners.map(([id, name]) => `<button class="chip sm ${String(cv) === String(id) ? 'on' : ''}" data-action="chatview" data-v="${id}">${esc(name)}</button>`).join('')}</div>` : ''}
       ${cv !== 'mine' ? '<span class="small muted" style="line-height:1.45;margin-top:-4px">Только просмотр: открывай переписку, чтобы проверить, как менеджеры общаются с исполнителями. Непрочитанное у менеджера не сбрасывается.</span>' : ''}` : ''}
+    ${state.me.is_staff && cv === 'mine' ? `<div class="card col" style="gap:10px"><b>Написать исполнителю</b>
+      <div class="row" style="gap:8px"><input type="text" id="nwq" placeholder="@username или ID" autocomplete="off" aria-label="Ник или ID исполнителя" enterkeyhint="search"><button class="btn" style="flex:0 0 auto" data-action="nwfind">Найти</button></div>
+      <div id="nwres" class="col" style="gap:8px"></div></div>` : ''}
     ${state.me.is_staff ? `<div class="card col" style="padding:6px 16px"><b style="padding:12px 0 4px">${cv !== 'mine' ? 'Менеджеры с исполнителями' : 'С исполнителями'}</b><div class="list">${shown.length ? shown.map((t) => item(t, true)).join('') : `<div class="empty">${cv !== 'mine' ? 'У менеджеров пока нет переписки' : 'Сообщений от исполнителей нет'}</div>`}</div></div>` : ''}
     ${cv !== 'mine' ? '' : `<div class="card col" style="padding:6px 16px"><b style="padding:12px 0 4px">С менеджерами</b><div class="list">${mine.threads.length ? mine.threads.map((t) => item(t, false)).join('') : '<div class="empty">Есть вопрос по заданию? Открой задание и нажми «Написать».</div>'}</div></div>`}
   </div>`, 'chats');
@@ -891,13 +894,14 @@ async function viewStaff() {
   const tabs = [['overview', 'Обзор'], ['tasks', 'Задания'], ['reviews', 'Проверка']];
   if (me.is_admin) tabs.splice(1, 0, ['analytics', 'Аналитика']);
   if (!me.is_admin) tabs.push(['payouts', 'Выплаты']);
-  if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Отлёжка'], ['settings', 'Настройки']);
+  if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['ratings', 'Оценки'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Отлёжка'], ['settings', 'Настройки']);
   if (!tabs.some(([k]) => k === state.staffTab)) state.staffTab = 'overview';
   const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="tag">${me.is_admin ? 'админ' : 'менеджер'}</span></div>
-    <div class="chips">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
-  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, payouts: me.is_admin ? staffPayouts : staffMyPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, settings: staffSettings }[state.staffTab];
+    <div class="chips" id="stabs" role="tablist" aria-label="Разделы панели">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" role="tab" aria-selected="${state.staffTab === k}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
+  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, ratings: staffRatings, payouts: me.is_admin ? staffPayouts : staffMyPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, settings: staffSettings }[state.staffTab];
   const body = await fn();
   render(head + `<div id="staffbody" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
+  const on = document.querySelector('#stabs .chip.on'); if (on) { const row = on.parentElement; row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2); }
   document.querySelectorAll('img[data-photo]').forEach(loadPhoto);
   const chips = document.querySelector('.chips .on'); if (chips) chips.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
@@ -1006,6 +1010,23 @@ async function viewDossier(wid) {
     ${d.only_mine ? '' : `<div class="kpi"><a class="btn ghost" href="#/staff/worker/${u.id}">Аналитика</a><button class="btn ghost" data-action="umsg" data-id="${u.id}">Написать</button></div>`}
   </div>`, null, true);
 }
+async function staffRatings() {
+  const k = state.ratingKind || 'pending', st = state.ratingStars || '';
+  const d = await api('/api/staff/ratings?status=' + k + (st ? '&stars=' + st : ''));
+  const seg = `<div class="seg three">${[['pending', 'Ждут'], ['approved', 'Приняты'], ['rejected', 'Отклонены']].map(([v, l]) => `<button class="${k === v ? 'on' : ''}" data-action="rtkind" data-k="${v}" aria-pressed="${k === v}">${l}${d.counts[v] ? ' · ' + d.counts[v] : ''}</button>`).join('')}</div>`;
+  const stars = `<div class="chips"><button class="chip sm ${!st ? 'on' : ''}" data-action="rtstars" data-v="">Все</button>${[1, 2, 3, 4, 5].map((n) => `<button class="chip sm ${String(st) === String(n) ? 'on' : ''}" data-action="rtstars" data-v="${n}">${n}★</button>`).join('')}</div>`;
+  const help = k === 'pending' ? `<div class="card col" style="gap:8px"><span class="small" style="color:var(--ink2);line-height:1.45">Оценки, которые исполнители поставили менеджерам после проверки. В рейтинг менеджера идут только принятые — отклоняй месть за справедливый отказ, ошибки и накрутку.</span>
+    ${d.counts.pending ? '<button class="btn ghost" data-action="rtall">Принять все 4–5★</button>' : ''}</div>` : '';
+  const card = (r) => `<div class="card col" style="gap:8px">
+    <div class="row between"><span class="stars" style="font-size:20px;letter-spacing:2px">${'★'.repeat(r.stars)}<span style="opacity:.25">${'★'.repeat(5 - r.stars)}</span></span><span class="tiny muted">${when(r.date)}</span></div>
+    <span class="small">${r.worker ? `<a href="#/staff/worker/${r.worker.id}" style="color:inherit;font-weight:600">${esc(r.worker.name)}</a>${r.worker.username ? ' @' + esc(r.worker.username) : ''}` : '—'} → ${r.manager ? (r.manager.is_me ? '<b>тебе</b>' : `менеджеру <b>${esc(r.manager.name)}</b>${r.manager.username ? ' @' + esc(r.manager.username) : ''}`) : '<b>команде</b>'}</span>
+    <div class="col" style="gap:3px;background:rgba(196,74,110,.05);border-radius:14px;padding:10px 12px"><b class="small">${r.task ? esc(r.task.title) : '—'}</b>
+      <span class="tiny muted">отчёт ${r.result === 'approved' ? 'принят' : 'отклонён'}${r.reviewer ? ' · ' + esc(r.reviewer) : ''}${r.reviewed_at ? ' · ' + fmtDT(r.reviewed_at) : ''}</span>
+      ${r.reason ? `<span class="tiny" style="color:var(--warn)">Причина отказа: ${esc(r.reason)}</span>` : ''}</div>
+    <div class="row" style="gap:8px">${r.status !== 'rejected' ? `<button class="btn danger" style="flex:1" data-action="rtact" data-a="reject" data-id="${r.id}">Отклонить</button>` : ''}${r.status !== 'approved' ? `<button class="btn soft" style="flex:1" data-action="rtact" data-a="approve" data-id="${r.id}">Принять</button>` : ''}</div>
+    ${r.task && r.worker ? `<a class="btn link" style="height:30px;align-self:center" href="#/chat/${r.task.id}/${r.worker.id}/staff">Переписка по заданию</a>` : ''}</div>`;
+  return seg + stars + help + (d.ratings.length ? d.ratings.map(card).join('') : `<div class="card empty">${k === 'pending' ? 'Новых оценок нет' : 'Пусто'}</div>`);
+}
 async function staffSupport() {
   const k = state.ticketKind || 'open';
   const { tickets } = await api('/api/staff/support?status=' + k);
@@ -1094,6 +1115,7 @@ async function staffOverview(me) {
     <a class="card" href="#/chats" style="text-decoration:none"><span class="small muted">Непрочитанных</span><b>${s.unread}</b></a>
     ${me.is_admin ? `<a class="card" href="#/staff" data-action="stab" data-tab="payouts" style="text-decoration:none"><span class="small muted">Заявок на вывод</span><b>${s.pending_withdrawals}</b></a>` : `<div class="card"><span class="small muted">Мой рейтинг</span><b class="stars">${m.rating ? '★ ' + m.rating.toFixed(1) : '—'}</b></div>`}
   </div>
+  ${me.is_admin && s.pending_ratings ? `<a class="banner" href="#/staff" data-action="stab" data-tab="ratings" style="text-decoration:none"><b>${s.pending_ratings} ${plural(s.pending_ratings, 'оценка ждёт', 'оценки ждут', 'оценок ждут')} проверки</b><span class="small" style="color:var(--ink2)">Исполнители оценили менеджеров — прими или отклони</span></a>` : ''}
   ${me.is_admin && s.open_tickets ? `<a class="banner" href="#/staff" data-action="stab" data-tab="support" style="text-decoration:none"><b>${s.open_tickets} ${plural(s.open_tickets, 'обращение ждёт', 'обращения ждут', 'обращений ждут')} ответа</b><span class="small" style="color:var(--ink2)">Баги, вопросы и жалобы</span></a>` : ''}
   <div class="card col" style="gap:8px"><h2>${me.is_admin ? 'Мои задания (как автора)' : 'Мои показатели'}</h2>
     <div class="row between small"><span class="muted">Принято / отклонено</span><b>${m.approved} / ${m.rejected}</b></div>
@@ -1912,6 +1934,20 @@ document.addEventListener('click', async (e) => {
     else if (act === 'copy') { await navigator.clipboard.writeText(el.dataset.text).catch(() => {}); el.textContent = 'Скопировано'; haptic('ok'); }
     else if (act === 'share') { const url = 'https://t.me/share/url?url=' + encodeURIComponent(el.dataset.text) + '&text=' + encodeURIComponent('Задания за деньги: оценки, тесты, опросы. Заходи по моей ссылке'); tg && tg.openTelegramLink ? tg.openTelegramLink(url) : window.open(url); }
     else if (act === 'send-msg') { const ta = document.getElementById('msg'); const text = ta.value.trim(); if (!text) return; el.disabled = true; const st = !!el.dataset.staff; try { await api(`/api/thread/${el.dataset.t}/${el.dataset.w}${st ? '?as=staff' : ''}`, { body: { text, intervene: !!el.dataset.watch } }); ta.value = ''; haptic(); clearTimers(); viewChat(el.dataset.t, el.dataset.w, st); } finally { el.disabled = false; } }
+    else if (act === 'nwfind') { const q = document.getElementById('nwq').value.trim(); if (!q) return; const box = document.getElementById('nwres'); box.innerHTML = '<span class="small muted">Ищем…</span>';
+      try { const d = await api('/api/staff/find?q=' + encodeURIComponent(q)); const u = d.user;
+        const chip = (t, sub) => `<a class="row between" href="#/chat/${t.id}/${u.id}/staff" style="text-decoration:none;gap:10px;border-top:1px solid var(--line);padding-top:8px"><span class="col" style="gap:1px;min-width:0"><b class="small" style="overflow-wrap:anywhere">${esc(t.title)}</b>${sub ? `<span class="tiny muted">${sub}</span>` : ''}</span><span class="small" style="color:var(--accent);font-weight:600;flex:0 0 auto">Написать →</span></a>`;
+        const stName = { approved: 'принят', rejected: 'отклонён', submitted: 'на проверке', in_progress: 'выполняет', cancelled: 'бросил', expired: 'время вышло' };
+        box.innerHTML = `<div class="row" style="gap:10px"><div class="avatar" style="width:40px;height:40px;background:${glyphFor(u.name)[1]};color:var(--ink)">${esc(u.name[0] || '?')}</div><div class="col" style="gap:1px;min-width:0"><b>${esc(u.name)}</b><span class="tiny muted">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${u.id}${u.city ? ' · ' + esc(u.city) : ''}${u.banned ? ' · заблокирован' : ''}</span></div></div>
+          ${d.tasks.length ? `<span class="tiny muted">${d.can_direct ? 'Его задания' : 'Его задания у тебя'}</span>${d.tasks.map((t) => chip(t, (stName[t.status] || '') + (t.date ? ' · ' + when(t.date) : ''))).join('')}` : ''}
+          ${d.active.length ? `<details class="ri"${d.tasks.length ? '' : ' open'}><summary><span>${d.tasks.length ? 'Написать по другому заданию' : 'Выбери задание, по которому пишешь'}</span><span class="chev">${ICON.down}</span></summary><div class="ri-body col" style="gap:8px">${d.active.map((t) => chip(t, '')).join('')}</div></details>` : ''}
+          ${!d.tasks.length && !d.active.length ? '<span class="small muted">У тебя нет активных заданий — чат привязывается к заданию.</span>' : ''}
+          ${d.can_direct ? `<button class="btn ghost" data-action="umsg" data-id="${u.id}">Написать без задания — в бот</button>` : ''}`;
+      } catch (err) { box.innerHTML = `<span class="small" style="color:var(--warn)">${err.message === 'user_not_found' ? 'Не нашли: человек должен хотя бы раз открыть бота' : err.message === 'self' ? 'Это ты' : 'Не получилось найти'}</span>`; } }
+    else if (act === 'rtkind') { state.ratingKind = el.dataset.k; clearTimers(); viewStaff(); }
+    else if (act === 'rtstars') { state.ratingStars = el.dataset.v; clearTimers(); viewStaff(); }
+    else if (act === 'rtact') { el.disabled = true; await api(`/api/staff/ratings/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' }); haptic('ok'); toast(el.dataset.a === 'approve' ? 'Оценка учтена в рейтинге' : 'Оценка отклонена'); clearTimers(); viewStaff(); }
+    else if (act === 'rtall') { if (!(await confirmTg('Принять все ждущие оценки 4–5★?'))) return; const r = await api('/api/staff/ratings/approve_all', { body: { min_stars: 4 } }); haptic('ok'); toast(`Принято: ${r.approved}`); clearTimers(); viewStaff(); }
     else if (act === 'chatview') { state.chatView = el.dataset.v; clearTimers(); viewChats(); }
     else if (act === 'intervene') { document.getElementById('watchbar').hidden = true; const c = document.getElementById('composer'); c.hidden = false; document.getElementById('msg').focus(); toast('Сообщение увидят исполнитель и менеджер'); }
     else if (act === 'rview') { state.rview = el.dataset.v; state.rmgr = ''; state.rworker = ''; state.rOpen = new Set(); clearTimers(); viewStaff(); }
@@ -2051,6 +2087,19 @@ document.addEventListener('click', async (e) => {
     else if (act === 'cd-del') { const r = state.cd.rules[+el.dataset.i]; if (await confirmTg(`Удалить правило «${r.title || [...r.categories, ...(r.titles || [])].join(', ')}»?`)) { await api(`/api/staff/cooldowns/${r.id}/delete`, { body: {} }); toast('Правило удалено'); await viewStaff(); } }
     else if (act === 'save-settings') { const data = {}; document.querySelectorAll('[data-set]').forEach((i) => { data[i.dataset.set] = i.value; }); await api('/api/staff/settings', { body: data }); haptic('ok'); toast('Настройки сохранены'); }
   } catch (err) { /* ошибка уже показана тостом */ }
+});
+// Колёсико мыши крутит горизонтальные ленты вкладок и чипов (вкладки админки, фильтры) — без кликов по стрелкам
+document.addEventListener('wheel', (e) => {
+  const row = e.target.closest && e.target.closest('.chips, .tabsrow');
+  if (!row || e.ctrlKey || row.scrollWidth <= row.clientWidth + 1) return;
+  const d = Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  const max = row.scrollWidth - row.clientWidth;
+  if ((d < 0 && row.scrollLeft <= 0) || (d > 0 && row.scrollLeft >= max - 1)) return; // у края — отдаём странице
+  e.preventDefault();
+  row.scrollLeft += d * (e.deltaMode === 1 ? 32 : 1);
+}, { passive: false });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && e.target && e.target.id === 'nwq') { e.preventDefault(); const b = document.querySelector('[data-action="nwfind"]'); if (b) b.click(); }
 });
 document.addEventListener('input', (e) => {
   const t = e.target;

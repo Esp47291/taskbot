@@ -731,6 +731,8 @@ async def staff_summary(request: web.Request) -> web.Response:
     out["me"]["fee"] = money(out["me"]["fee"])
     if request["is_admin"]:
         out["pending_reviews_managers"] = await S.count_for_review(session, owner_id="managers")
+        out["pending_ratings"] = (await session.execute(
+            select(func.count(Submission.id)).where(Submission.rating_status == "pending"))).scalar_one()
         out["pending_withdrawals"] = (await session.execute(
             select(func.count(Withdrawal.id)).where(Withdrawal.status == "pending"))).scalar_one()
         out["open_tickets"] = (await session.execute(
@@ -1062,6 +1064,92 @@ async def staff_public_username(request: web.Request) -> web.Response:
         raise ApiError("bad_username", 400)
     target.public_username = v or None
     return web.json_response({"ok": True, "public_username": target.public_username})
+
+
+RATING_STATUSES = ("pending", "approved", "rejected")
+
+
+async def staff_ratings(request: web.Request) -> web.Response:
+    """Оценки, которые исполнители поставили менеджерам: админ принимает (идут в рейтинг) или отклоняет."""
+    require_admin(request)
+    session = request["session"]
+    status = request.query.get("status", "pending")
+    if status not in RATING_STATUSES:
+        status = "pending"
+    q = select(Submission).where(Submission.worker_rating.is_not(None), Submission.rating_status == status)
+    if request.query.get("stars", "").isdigit():
+        q = q.where(Submission.worker_rating == int(request.query["stars"]))
+    subs = (await session.execute(q.order_by(Submission.rating_at.desc().nulls_last(), Submission.id.desc()).limit(100))).scalars().all()
+    counts = dict((await session.execute(select(Submission.rating_status, func.count(Submission.id))
+                                         .where(Submission.worker_rating.is_not(None)).group_by(Submission.rating_status))).all())
+    out = []
+    for s in subs:
+        task = await session.get(Task, s.task_id)
+        worker = await session.get(User, s.user_id)
+        owner = await session.get(User, task.created_by) if task and task.created_by else None
+        out.append({
+            "id": s.id, "stars": s.worker_rating, "status": s.rating_status, "date": iso(s.rating_at or s.reviewed_at or s.started_at),
+            "task": {"id": task.id, "title": task.title, "price": money(task.price)} if task else None,
+            "result": s.status, "reason": s.reject_reason or "", "reviewed_at": iso(s.reviewed_at) if s.reviewed_at else None,
+            "reviewer": await reviewer_name(session, s),
+            "worker": {"id": worker.id, "name": worker.full_name or "Исполнитель", "username": worker.username} if worker else None,
+            "manager": {"id": owner.id, "name": owner.full_name or "Менеджер", "username": owner.username,
+                        "is_me": owner.id == request["user"].id} if owner else None,
+        })
+    return web.json_response({"ratings": out, "counts": {k: counts.get(k, 0) for k in RATING_STATUSES}})
+
+
+async def staff_rating_action(request: web.Request) -> web.Response:
+    require_admin(request)
+    sub = await S.moderate_rating(request["session"], int(request.match_info["sub_id"]), request.match_info["action"] == "approve")
+    if not sub:
+        raise ApiError("not_found", 404)
+    return web.json_response({"ok": True, "status": sub.rating_status})
+
+
+async def staff_ratings_approve_all(request: web.Request) -> web.Response:
+    """Принять разом все ждущие оценки не ниже min_stars (по умолчанию 4) — хорошие обычно не нужно разбирать."""
+    require_admin(request)
+    session, data = request["session"], await body(request)
+    min_stars = int(data.get("min_stars") or 4)
+    subs = (await session.execute(select(Submission).where(
+        Submission.rating_status == "pending", Submission.worker_rating >= min_stars))).scalars().all()
+    for s in subs:
+        s.rating_status = "approved"
+    return web.json_response({"ok": True, "approved": len(subs)})
+
+
+async def staff_find_worker(request: web.Request) -> web.Response:
+    """Найти исполнителя по @username или ID, чтобы написать ему: его задания у этого сотрудника и свои активные."""
+    session, user = request["session"], request["user"]
+    target = await S.find_user(session, str(request.query.get("q", "")))
+    if not target:
+        raise ApiError("user_not_found", 404)
+    if target.id == user.id:
+        raise ApiError("self", 400)
+    own = None if request["is_admin"] else user.id
+    touched = set((await session.execute(select(Submission.task_id).where(Submission.user_id == target.id))).scalars())
+    touched |= set((await session.execute(select(S.Message.task_id).where(S.Message.worker_id == target.id))).scalars())
+    tasks = []
+    for t in (await session.execute(select(Task).where(Task.id.in_(touched or {0})))).scalars():
+        if own is not None and t.created_by != own:
+            continue
+        sub = (await session.execute(select(Submission).where(Submission.user_id == target.id, Submission.task_id == t.id)
+                                     .order_by(Submission.id.desc()).limit(1))).scalars().first()
+        tasks.append({"id": t.id, "title": t.title, "status": sub.status if sub else None,
+                      "date": iso((sub.submitted_at or sub.started_at) if sub else None) if sub else None})
+    tasks.sort(key=lambda x: x["date"] or "", reverse=True)
+    q = select(Task).where(Task.status == "active").order_by(Task.id.desc()).limit(30)
+    q = q.where(view_cond_for(request))
+    active = [{"id": t.id, "title": t.title} for t in (await session.execute(q)).scalars() if t.id not in touched]
+    return web.json_response({"user": {"id": target.id, "name": target.full_name or "Без имени", "username": target.username,
+                                       "role": target.role, "banned": target.is_banned, "city": target.city},
+                              "tasks": tasks[:20], "active": active, "can_direct": request["is_admin"]})
+
+
+def view_cond_for(request):
+    """Задания, от имени которых сотрудник пишет: менеджер — свои, админ — свои (не менеджерские)."""
+    return S.view_cond(S.review_scope(request["user"], settings.admin_ids))
 
 
 async def staff_set_role(request: web.Request) -> web.Response:
@@ -2003,6 +2091,10 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/revise", staff_review_revise)
     r.add_get(r"/api/staff/photo/{step_id:\d+}", staff_step_photo)
     r.add_get("/api/staff/managers", staff_managers)
+    r.add_get("/api/staff/ratings", staff_ratings)
+    r.add_post(r"/api/staff/ratings/{sub_id:\d+}/{action:approve|reject}", staff_rating_action)
+    r.add_post("/api/staff/ratings/approve_all", staff_ratings_approve_all)
+    r.add_get("/api/staff/find", staff_find_worker)
     r.add_post("/api/staff/public_username", staff_public_username)
     r.add_post("/api/staff/role", staff_set_role)
     r.add_post("/api/profile", set_profile)

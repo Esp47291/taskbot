@@ -119,6 +119,9 @@ class Submission(Base):
     reminded: Mapped[bool] = mapped_column(Boolean, default=False)
     step_index: Mapped[int] = mapped_column(Integer, default=0)  # сколько этапов уже подтверждено
     worker_rating: Mapped[int | None] = mapped_column(Integer)  # оценка менеджеру 1–5 после проверки
+    # оценку проверяет админ: pending — ждёт, approved — учитывается в рейтинге менеджера, rejected — не учитывается
+    rating_status: Mapped[str | None] = mapped_column(String(10), index=True)
+    rating_at: Mapped[datetime | None] = mapped_column(DateTime)
     # «На доработку»: какой этап вернули, с каким комментарием и когда (таймер идёт заново от revision_at)
     revision_step: Mapped[int | None] = mapped_column(Integer)
     revision_note: Mapped[str | None] = mapped_column(Text)
@@ -406,6 +409,11 @@ MIGRATIONS_PG = [
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS icon_id INTEGER",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cd_hours INTEGER",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS public_username VARCHAR(64)",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_status VARCHAR(10)",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_at TIMESTAMP",
+    "CREATE INDEX IF NOT EXISTS ix_submissions_rating_status ON submissions (rating_status)",
+    # старые оценки уже учитывались — считаем принятыми
+    "UPDATE submissions SET rating_status = 'approved' WHERE worker_rating IS NOT NULL AND rating_status IS NULL",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cd_scope VARCHAR(8) NOT NULL DEFAULT 'title'",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS city_radius INTEGER NOT NULL DEFAULT 200",
     "ALTER TABLE withdrawals ADD COLUMN IF NOT EXISTS payout_asset VARCHAR(8)",

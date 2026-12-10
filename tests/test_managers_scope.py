@@ -173,3 +173,77 @@ async def test_reviews_filter_by_worker():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_ratings_moderation_and_find_worker():
+    """Оценки менеджерам: идут в рейтинг только после проверки админом. Поиск исполнителя, чтобы написать."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=FakeSession()), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    try:
+        for u in (ADMIN, MAN, WORKER, WORKER + 1):
+            await call(u, "GET", "/api/me")
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN), "role": "manager"})
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={
+            "title": "Опрос магазина", "category": "Опросы", "price": "40", "status": "active", "min_seconds": 0, "per_user_limit": 1,
+            "steps": [{"title": "Ответ", "instruction": "Ответь", "proof": "text"}]})
+        tid = r["task"]["id"]
+        st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={
+            "title": "Опрос сервиса", "category": "Опросы", "price": "40", "status": "active", "min_seconds": 0,
+            "steps": [{"title": "Ответ", "instruction": "Ответь", "proof": "text"}]})
+        admin_tid = r["task"]["id"]
+        sids = []
+        for uid in (WORKER, WORKER + 1):
+            await call(uid, "POST", f"/api/tasks/{tid}/start", json={})
+            await call(uid, "POST", "/api/current/step", data=FormData({"text": "Мой ответ на опрос"}))
+        _, r = await call(MAN, "GET", "/api/staff/reviews?status=submitted")
+        for x in r["reviews"]:
+            sids.append(x["id"])
+            await call(MAN, "POST", f"/api/staff/reviews/{x['id']}/approve")
+        assert (await call(WORKER, "POST", "/api/rate", json={"sub_id": sids[0], "stars": 5}))[0] == 200
+        assert (await call(WORKER + 1, "POST", "/api/rate", json={"sub_id": sids[1], "stars": 1}))[0] == 200
+
+        # пока админ не проверил — в рейтинге менеджера их нет
+        _, r = await call(ADMIN, "GET", "/api/staff/managers")
+        assert {m["id"]: m["rating_count"] for m in r["managers"]}[MAN] == 0
+        st, _ = await call(MAN, "GET", "/api/staff/ratings")
+        assert st == 403
+        _, r = await call(ADMIN, "GET", "/api/staff/ratings")
+        assert r["counts"] == {"pending": 2, "approved": 0, "rejected": 0}
+        one = [x for x in r["ratings"] if x["stars"] == 1][0]
+        assert one["manager"]["id"] == MAN and one["worker"]["id"] == WORKER + 1 and one["task"]["title"] == "Опрос магазина"
+        _, s = await call(ADMIN, "GET", "/api/staff/summary")
+        assert s["pending_ratings"] == 2
+        _, r = await call(ADMIN, "POST", f"/api/staff/ratings/{one['id']}/reject")
+        assert r["status"] == "rejected"
+        _, r = await call(ADMIN, "POST", "/api/staff/ratings/approve_all", json={"min_stars": 4})
+        assert r["approved"] == 1
+        _, r = await call(ADMIN, "GET", "/api/staff/managers")
+        m = {x["id"]: x for x in r["managers"]}[MAN]
+        assert m["rating_count"] == 1 and m["rating"] == 5
+        _, r = await call(ADMIN, "GET", "/api/staff/ratings?status=rejected&stars=1")
+        assert [x["id"] for x in r["ratings"]] == [one["id"]]
+        await call(ADMIN, "POST", f"/api/staff/ratings/{one['id']}/approve")  # передумал
+        _, r = await call(ADMIN, "GET", "/api/staff/managers")
+        assert {x["id"]: x["rating_count"] for x in r["managers"]}[MAN] == 2
+
+        # ---- найти исполнителя и написать
+        _, r = await call(MAN, "GET", f"/api/staff/find?q=@u{WORKER}")
+        assert r["user"]["id"] == WORKER and [t["id"] for t in r["tasks"]] == [tid] and r["tasks"][0]["status"] == "approved"
+        assert not r["can_direct"] and all(t["id"] != admin_tid for t in r["active"])
+        _, r = await call(ADMIN, "GET", f"/api/staff/find?q={WORKER}")
+        assert [t["id"] for t in r["tasks"]] == [tid] and [t["id"] for t in r["active"]] == [admin_tid] and r["can_direct"]
+        st, r = await call(ADMIN, "GET", "/api/staff/find?q=@nobody")
+        assert st == 404
+        st, _ = await call(WORKER, "GET", f"/api/staff/find?q={WORKER + 1}")
+        assert st == 403
+    finally:
+        await client.close()
+        await engine.dispose()
