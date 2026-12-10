@@ -1235,10 +1235,13 @@ const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.wo
 // на проверке: что за задание и что исполнитель должен был сделать на каждом этапе
 try { state.riOpen = localStorage.getItem('tb:ri') === '1'; } catch (e) {}
 const taskInfoHtml = (r) => { const t = r.task; if (!t.steps) return '';
-  return `<details class="ri"${state.riOpen ? ' open' : ''}><summary><span>О задании · ${esc(t.category || '')} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}</span><span class="chev">${ICON.down}</span></summary>
+  // этапы с отчётом ниже показаны с их инструкциями — здесь только описание и этапы, по которым отчёта нет
+  const sent = new Set(r.steps.map((s) => s.position));
+  const rest = t.steps.map((st, i) => [st, i]).filter(([, i]) => !sent.has(i));
+  if (!t.description && !rest.length) return '';
+  return `<details class="ri"${state.riOpen ? ' open' : ''}><summary><span>${t.description ? 'Описание задания' : 'Этапы без отчёта'}${rest.length && t.description ? ' · этапов без отчёта: ' + rest.length : ''}</span><span class="chev">${ICON.down}</span></summary>
     <div class="ri-body">${t.description ? `<div class="pre">${richText(t.description)}</div>` : ''}
-      <span class="tiny muted">${rub(t.price)}${t.city ? ' · ' + esc(t.city) : ''}</span>
-      ${t.steps.map((st, i) => `<div class="col" style="gap:2px;border-top:1px solid var(--line);padding-top:8px"><span><span class="mono" style="color:var(--accent)">${String(i + 1).padStart(2, '0')}</span> <b style="color:var(--ink)">${esc(st.title)}</b> <span class="tiny muted">· ${st.proof === 'none' ? 'без отчёта' : PROOF[st.proof] || st.proof}</span></span>${st.instruction ? `<div class="pre">${richText(st.instruction)}</div>` : '<span class="tiny muted">без инструкции</span>'}</div>`).join('')}
+      ${rest.map(([st, i]) => `<div class="col" style="gap:2px;border-top:1px solid var(--line);padding-top:8px"><span><span class="mono" style="color:var(--accent)">${String(i + 1).padStart(2, '0')}</span> <b style="color:var(--ink)">${esc(st.title)}</b> <span class="tiny muted">· ${st.proof === 'none' ? 'без отчёта' : 'отчёта нет'}</span></span>${st.instruction ? `<div class="pre">${richText(st.instruction)}</div>` : ''}</div>`).join('')}
     </div></details>`; };
 const stepsHtml = (r, big) => taskInfoHtml(r) + r.steps.map((s) => `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><span class="small"><span class="mono" style="color:var(--accent)">${String(s.position + 1).padStart(2, '0')}</span> <b>${esc(s.title)}</b></span>
   ${s.instruction ? `<details class="ri"${state.riOpen ? ' open' : ''}><summary><span>Что нужно было сделать${s.proof && s.proof !== 'none' ? ' · ' + (PROOF[s.proof] || '') : ''}</span><span class="chev">${ICON.down}</span></summary><div class="ri-body"><div class="pre">${richText(s.instruction)}</div></div></details>` : ''}
