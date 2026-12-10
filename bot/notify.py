@@ -6,7 +6,7 @@ import logging
 from decimal import Decimal
 
 from aiogram import Bot
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -15,7 +15,7 @@ from . import keyboards as kb
 from . import services as S
 from . import texts as T
 from .config import settings
-from .db import Message, Submission, Task, User, Withdrawal
+from .db import Attachment, Message, Submission, Task, User, Withdrawal
 from .utils import h, notify_staff, send_safe, user_label
 
 log = logging.getLogger(__name__)
@@ -255,15 +255,30 @@ async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg
     open_chat = webapp_button("📱 Открыть чат", f"chat/{task.id}/{msg.worker_id}")
     markup = _kb([reply, open_chat])
     if from_worker:
-        text = f"💬 <b>Вопрос по заданию «{h(task.title)}»</b>\nот {user_label(sender)}:\n\n{h(msg.text)}"
+        text = f"💬 <b>Вопрос по заданию «{h(task.title)}»</b>\nот {user_label(sender)}:\n\n{h(msg.text or '📷 Фото')}"
+        photo = await photo_file(session, msg.photo_id)
         for uid in await S.thread_staff_ids(session, task, settings.admin_ids):
-            if uid != sender.id:
+            if uid == sender.id:
+                continue
+            if photo:
+                try:
+                    await bot.send_photo(uid, photo, caption=text[:1024], reply_markup=markup)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("photo relay to %s failed: %s", uid, e)
+            else:
                 await send_safe(bot, uid, text, reply_markup=markup, sessionmaker=sessionmaker)
     else:
         if not open_chat:  # приложение не настроено — сообщение целиком, ответить можно в боте
             pub = S.public_nick(sender, await S.work_nick(session), S.is_admin(sender, settings.admin_ids))
             nick = f" @{h(pub)}" if pub else ""
-            text = f"💬 <b>Менеджер{nick} по заданию «{h(task.title)}»</b>:\n\n{h(msg.text)}"
+            text = f"💬 <b>Менеджер{nick} по заданию «{h(task.title)}»</b>:\n\n{h(msg.text or '📷 Фото')}"
+            photo = await photo_file(session, msg.photo_id)
+            if photo:
+                try:
+                    await bot.send_photo(msg.worker_id, photo, caption=text[:1024], reply_markup=markup)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("photo relay to %s failed: %s", msg.worker_id, e)
+                return
             await send_safe(bot, msg.worker_id, text, reply_markup=markup, sessionmaker=sessionmaker)
             return
         # короткое напоминание, текст — в приложении; пока он не открыл чат, повторно не дёргаем
@@ -276,7 +291,12 @@ async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg
                         sessionmaker=sessionmaker)
 
 
-async def new_ticket(bot: Bot, session, ticket, author: User, followup: str | None = None) -> None:
+async def photo_file(session, photo_id: int | None) -> BufferedInputFile | None:
+    a = await session.get(Attachment, photo_id) if photo_id else None
+    return BufferedInputFile(a.data, filename="photo.jpg") if a else None
+
+
+async def new_ticket(bot: Bot, session, ticket, author: User, followup: str | None = None, photo_id: int | None = None) -> None:
     """Обращение в поддержку: всем админам (или в служебный чат)."""
     cat = S.TICKET_CATEGORIES.get(ticket.category, ticket.category)
     lines = [f"🆘 <b>{'Новое сообщение в обращении' if followup else 'Обращение'} #{ticket.id}</b> · {h(cat)}",
@@ -293,7 +313,7 @@ async def new_ticket(bot: Bot, session, ticket, author: User, followup: str | No
     lines.append(h(followup or ticket.text))
     markup = _kb([kb.ib("💬 Ответить", f"a:tans:{ticket.id}"), webapp_button("📱 В приложении", "staff/support")],
                  [kb.ib("👤 Профиль", f"a:u:{author.id}")])
-    await notify_staff(bot, session, "\n".join(lines), markup, admins_only=True)
+    await notify_staff(bot, session, "\n".join(lines), markup, photo=await photo_file(session, photo_id), admins_only=True)
 
 
 async def ticket_answer(bot: Bot, sessionmaker, ticket, text: str) -> bool:

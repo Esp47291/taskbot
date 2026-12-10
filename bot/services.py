@@ -1636,7 +1636,7 @@ TICKET_CATEGORIES = {"bug": "Баг", "question": "Вопрос", "manager": "Ж
 
 async def open_ticket(
     session: AsyncSession, user_id: int, text: str, category: str = "question",
-    task_id: int | None = None, target_user_id: int | None = None,
+    task_id: int | None = None, target_user_id: int | None = None, photo_id: int | None = None,
 ) -> Ticket:
     if category not in TICKET_CATEGORIES:
         category = "question"
@@ -1646,13 +1646,15 @@ async def open_ticket(
     t = Ticket(user_id=user_id, text=text[:3500], category=category, task_id=task_id, target_user_id=target_user_id)
     session.add(t)
     await session.flush()
-    session.add(TicketMessage(ticket_id=t.id, sender_id=user_id, from_admin=False, text=text[:3500]))
+    session.add(TicketMessage(ticket_id=t.id, sender_id=user_id, from_admin=False, text=text[:3500], photo_id=photo_id))
     await session.flush()
     return t
 
 
-async def ticket_add(session: AsyncSession, ticket: Ticket, sender_id: int, text: str, from_admin: bool) -> TicketMessage:
-    m = TicketMessage(ticket_id=ticket.id, sender_id=sender_id, from_admin=from_admin, text=text.strip()[:3500])
+async def ticket_add(session: AsyncSession, ticket: Ticket, sender_id: int, text: str, from_admin: bool,
+                     photo_id: int | None = None) -> TicketMessage:
+    m = TicketMessage(ticket_id=ticket.id, sender_id=sender_id, from_admin=from_admin, text=(text or "").strip()[:3500],
+                      photo_id=photo_id)
     session.add(m)
     ticket.status = "answered" if from_admin else "open"
     if from_admin:
@@ -1933,13 +1935,14 @@ async def thread_staff_ids(session: AsyncSession, task: Task, admin_ids: set[int
 
 
 async def add_message(
-    session: AsyncSession, task_id: int, worker_id: int, sender_id: int, text: str, from_staff: bool | None = None
+    session: AsyncSession, task_id: int, worker_id: int, sender_id: int, text: str, from_staff: bool | None = None,
+    photo_id: int | None = None,
 ) -> Message:
     if from_staff is None:
         from_staff = sender_id != worker_id
     m = Message(
-        task_id=task_id, worker_id=worker_id, sender_id=sender_id, text=text.strip()[:2000], from_staff=from_staff,
-        read_by_worker=not from_staff, read_by_staff=from_staff,
+        task_id=task_id, worker_id=worker_id, sender_id=sender_id, text=(text or "").strip()[:2000], from_staff=from_staff,
+        read_by_worker=not from_staff, read_by_staff=from_staff, photo_id=photo_id,
     )
     session.add(m)
     await session.flush()
@@ -1993,7 +1996,7 @@ async def threads(session: AsyncSession, worker_id: int | None = None, owner_id=
             "worker_name": (worker.full_name if worker else "") or "Исполнитель",
             "owner_id": task.created_by if task else None,
             "owner_name": await _owner_name(session, task),
-            "last_text": last.text[:120],
+            "last_text": last.text[:120] or ("📷 Фото" if last.photo_id else ""),
             "last_at": last.created_at,
             "last_from_worker": not last.from_staff,
             "unread": unread,

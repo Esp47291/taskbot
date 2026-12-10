@@ -31,11 +31,12 @@ from . import analytics as A
 from . import antifraud as F
 from . import cryptopay as CP
 from . import geo as G
+from . import images as IMG
 from . import notify
 from . import services as S
 from . import texts as T
 from .config import settings
-from .db import CooldownRule, Icon, Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
+from .db import Attachment, CooldownRule, Icon, Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
 from .middlewares import is_subscribed, subscribe_link
 from .utils import h
 
@@ -404,6 +405,63 @@ async def current_cancel(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "blocked_until": iso(until) if until else None})
 
 
+# ------------------------------------------------------------------ фото в чатах и обращениях
+async def read_post(request: web.Request) -> tuple[dict, bytes | None]:
+    """Тело сообщения: JSON или multipart (text + photo). Возвращает поля и байты фото."""
+    if request.content_type not in ("multipart/form-data", "application/x-www-form-urlencoded"):
+        return await body(request), None
+    form = await request.post()
+    raw = None
+    f = form.get("photo")
+    if isinstance(f, web.FileField):
+        raw = f.file.read(MAX_UPLOAD + 1) or None
+        if raw and len(raw) > MAX_UPLOAD:
+            raise ApiError("too_big", 413)
+    data = {k: str(v) for k, v in form.items() if not isinstance(v, web.FileField)}
+    for k in ("intervene", "close"):
+        if k in data:
+            data[k] = data[k] not in ("", "0", "false")
+    return data, raw
+
+
+async def save_photo(session, raw: bytes | None, owner_id: int) -> int | None:
+    if not raw:
+        return None
+    try:
+        return await IMG.store_photo(session, raw, owner_id)
+    except ValueError:
+        raise ApiError("bad_image", 400)
+
+
+def photo_url(photo_id: int | None) -> str | None:
+    return f"/api/attach/{photo_id}" if photo_id else None
+
+
+async def attach_get(request: web.Request) -> web.Response:
+    """Фото из чата или обращения — только тем, кто видит этот чат или обращение."""
+    session, user = request["session"], request["user"]
+    aid = int(request.match_info["att_id"])
+    a = await session.get(Attachment, aid)
+    if not a:
+        raise ApiError("not_found", 404)
+    ok = a.owner_id == user.id
+    if not ok:
+        for m in (await session.execute(select(S.Message).where(S.Message.photo_id == aid))).scalars():
+            task = await session.get(Task, m.task_id)
+            if m.worker_id == user.id or S.can_manage_task(user, task, settings.admin_ids):
+                ok = True
+                break
+    if not ok:
+        for m in (await session.execute(select(S.TicketMessage).where(S.TicketMessage.photo_id == aid))).scalars():
+            t = await session.get(Ticket, m.ticket_id)
+            if t and (t.user_id == user.id or request["is_admin"]):
+                ok = True
+                break
+    if not ok:
+        raise ApiError("forbidden", 403)
+    return web.Response(body=a.data, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
+
+
 async def current_step(request: web.Request) -> web.Response:
     """Подтверждение текущего этапа: multipart с file и/или text (для этапа «без отчёта» — пусто)."""
     session, user, bot = request["session"], request["user"], request.app[BOT]
@@ -608,7 +666,7 @@ async def thread_get(request: web.Request) -> web.Response:
         "peer": {**(mgr if side == "worker" else w), "role": "менеджер" if side == "worker" else "исполнитель",
                  "rating": owner_pub["rating"] if side == "worker" else None},
         "messages": [
-            {"id": m.id, "text": m.text, "mine": m.from_staff == (side == "staff"), "from_staff": m.from_staff,
+            {"id": m.id, "text": m.text, "photo": photo_url(m.photo_id), "mine": m.from_staff == (side == "staff"), "from_staff": m.from_staff,
              "sender": staff_face(person(senders.get(m.sender_id), "Менеджер" if m.from_staff else "Исполнитель",
                                          public=side == "worker" and m.from_staff, work=work),
                                   senders.get(m.sender_id), side == "worker" and m.from_staff),
@@ -621,14 +679,15 @@ async def thread_get(request: web.Request) -> web.Response:
 async def thread_post(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
     task, worker_id, side = await _thread_access(request)
-    data = await body(request)
+    data, raw = await read_post(request)
     # админ в чате менеджера только смотрит; вмешаться можно явно — кнопкой «Написать от себя»
     if side == "staff" and await observing(request, task) and not data.get("intervene"):
         raise ApiError("observing", 403)
     text = str(data.get("text", "")).strip()
-    if not text:
+    if not text and not raw:
         raise ApiError("empty", 400)
-    msg = await S.add_message(session, task.id, worker_id, user.id, text, from_staff=side == "staff")
+    photo_id = await save_photo(session, raw, user.id)
+    msg = await S.add_message(session, task.id, worker_id, user.id, text, from_staff=side == "staff", photo_id=photo_id)
     await session.commit()
     await notify.relay_message(request.app[BOT], session, request.app[SM], msg, task, user)
     return web.json_response({"ok": True, "id": msg.id})
@@ -1181,7 +1240,7 @@ async def ticket_json(session, t: Ticket, with_messages: bool = False) -> dict:
         "task": {"id": task.id, "title": task.title} if task else None,
     }
     if with_messages:
-        out["messages"] = [{"text": m.text, "from_admin": m.from_admin, "date": iso(m.created_at)}
+        out["messages"] = [{"text": m.text, "photo": photo_url(m.photo_id), "from_admin": m.from_admin, "date": iso(m.created_at)}
                            for m in await S.ticket_messages(session, t.id)]
     return out
 
@@ -1203,15 +1262,16 @@ async def support_list(request: web.Request) -> web.Response:
 
 async def support_create(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
-    data = await body(request)
+    data, raw = await read_post(request)
     text = str(data.get("text", "")).strip()
     if len(text) < 5:
         raise ApiError("short_text", 400)
     task_id = int(data["task_id"]) if str(data.get("task_id", "")).isdigit() else None
     target = int(data["target_user_id"]) if str(data.get("target_user_id", "")).isdigit() else None
-    t = await S.open_ticket(session, user.id, text, str(data.get("category", "question")), task_id, target)
+    photo_id = await save_photo(session, raw, user.id)
+    t = await S.open_ticket(session, user.id, text, str(data.get("category", "question")), task_id, target, photo_id=photo_id)
     await session.commit()
-    await notify.new_ticket(request.app[BOT], session, t, user)
+    await notify.new_ticket(request.app[BOT], session, t, user, photo_id=photo_id)
     return web.json_response({"ticket": await ticket_json(session, t, with_messages=True)})
 
 
@@ -1220,12 +1280,14 @@ async def support_reply_user(request: web.Request) -> web.Response:
     t = await session.get(Ticket, int(request.match_info["ticket_id"]))
     if not t or t.user_id != user.id:
         raise ApiError("not_found", 404)
-    text = str((await body(request)).get("text", "")).strip()
-    if not text:
+    data, raw = await read_post(request)
+    text = str(data.get("text", "")).strip()
+    if not text and not raw:
         raise ApiError("empty", 400)
-    await S.ticket_add(session, t, user.id, text, from_admin=False)
+    photo_id = await save_photo(session, raw, user.id)
+    await S.ticket_add(session, t, user.id, text, from_admin=False, photo_id=photo_id)
     await session.commit()
-    await notify.new_ticket(request.app[BOT], session, t, user, followup=text)
+    await notify.new_ticket(request.app[BOT], session, t, user, followup=text or "📷 Фото", photo_id=photo_id)
     return web.json_response({"ok": True})
 
 
@@ -1490,16 +1552,17 @@ async def staff_support_reply(request: web.Request) -> web.Response:
     t = await session.get(Ticket, int(request.match_info["ticket_id"]))
     if not t:
         raise ApiError("not_found", 404)
-    data = await body(request)
+    data, raw = await read_post(request)
     if data.get("close"):
         t.status = "closed"
         return web.json_response({"ok": True})
     text = str(data.get("text", "")).strip()
-    if not text:
+    if not text and not raw:
         raise ApiError("empty", 400)
-    await S.ticket_add(session, t, user.id, text, from_admin=True)
+    photo_id = await save_photo(session, raw, user.id)
+    await S.ticket_add(session, t, user.id, text, from_admin=True, photo_id=photo_id)
     await session.commit()
-    await notify.ticket_answer(request.app[BOT], request.app[SM], t, text)
+    await notify.ticket_answer(request.app[BOT], request.app[SM], t, text or "📷 Фото")
     return web.json_response({"ok": True})
 
 
@@ -2078,6 +2141,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post("/api/withdraw", withdraw)
     r.add_get("/api/friends", friends)
     r.add_get("/api/threads", threads_list)
+    r.add_get(r"/api/attach/{att_id:\d+}", attach_get)
     r.add_get(r"/api/thread/{task_id:\d+}/{worker_id:\d+}", thread_get)
     r.add_post(r"/api/thread/{task_id:\d+}/{worker_id:\d+}", thread_post)
     r.add_get("/api/staff/summary", staff_summary)

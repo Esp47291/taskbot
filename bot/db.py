@@ -159,6 +159,16 @@ def _mark_published(mapper, connection, task: Task) -> None:
         task.published_at = utcnow()
 
 
+class Attachment(Base):
+    """Фото в чате или обращении. Храним уже пересобранным JPEG (до 1600 px), отдаём только участникам."""
+    __tablename__ = "attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    owner_id: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class Icon(Base):
     """Иконка задания, загруженная менеджером. Хранится уже пересобранной: квадрат 160×160, WebP."""
     __tablename__ = "icons"
@@ -315,6 +325,7 @@ class Message(Base):
     sender_id: Mapped[int] = mapped_column(BigInteger)
     from_staff: Mapped[bool] = mapped_column(Boolean, default=False)  # сторона отправителя в треде
     text: Mapped[str] = mapped_column(Text)
+    photo_id: Mapped[int | None] = mapped_column(Integer, index=True)  # Attachment
     read_by_worker: Mapped[bool] = mapped_column(Boolean, default=False)
     read_by_staff: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
@@ -328,6 +339,7 @@ class TicketMessage(Base):
     sender_id: Mapped[int] = mapped_column(BigInteger)
     from_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     text: Mapped[str] = mapped_column(Text)
+    photo_id: Mapped[int | None] = mapped_column(Integer, index=True)  # Attachment
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
@@ -410,6 +422,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS cd_hours INTEGER",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS public_username VARCHAR(64)",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_status VARCHAR(10)",
+    "ALTER TABLE messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",
+    "ALTER TABLE ticket_messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_at TIMESTAMP",
     "CREATE INDEX IF NOT EXISTS ix_submissions_rating_status ON submissions (rating_status)",
     # старые оценки уже учитывались — считаем принятыми

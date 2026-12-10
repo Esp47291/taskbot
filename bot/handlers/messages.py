@@ -51,6 +51,28 @@ async def msg_text(message: Message, bot: Bot, session, sessionmaker, user, stat
     await message.answer(T.MSG_SENT)
 
 
+@router.message(UserForm.message, F.photo, F.chat.type == "private")
+async def msg_photo(message: Message, bot: Bot, session, sessionmaker, user, state: FSMContext):
+    """Фото в переписке прямо из чата с ботом (подпись — текст сообщения)."""
+    from .. import images as IMG
+    data = await state.get_data()
+    await state.clear()
+    task = await session.get(Task, data["task_id"])
+    if not can_write(user, task, data["worker_id"]):
+        await message.answer("Нет доступа к этой переписке")
+        return
+    buf = await bot.download(message.photo[-1].file_id)
+    try:
+        photo_id = await IMG.store_photo(session, buf.getvalue(), user.id)
+    except ValueError:
+        await message.answer("Не получилось прочитать фото, пришли другое")
+        return
+    msg = await S.add_message(session, task.id, data["worker_id"], user.id, message.caption or "", photo_id=photo_id)
+    await session.commit()
+    await notify.relay_message(bot, session, sessionmaker, msg, task, user)
+    await message.answer(T.MSG_SENT)
+
+
 @router.callback_query(F.data.startswith("rate:"))
 async def cb_rate(call: CallbackQuery, session, user):
     _, sub_id, stars = call.data.split(":")

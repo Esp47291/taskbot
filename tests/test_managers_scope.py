@@ -292,3 +292,93 @@ async def test_short_reminders_in_bot():
         settings.WEBAPP_URL = old_url
         await client.close()
         await engine.dispose()
+
+
+def _png() -> bytes:
+    import io as _io
+
+    from PIL import Image
+    buf = _io.BytesIO()
+    Image.new("RGB", (2400, 1200), (200, 40, 80)).save(buf, "PNG")
+    return buf.getvalue()
+
+
+async def test_photos_in_chats_and_tickets():
+    """Фото в переписке и обращениях: от исполнителя, менеджера и админа; видят только участники."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    tg = FakeSession()
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=tg), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        if resp.content_type == "application/json":
+            return resp.status, await resp.json()
+        return resp.status, await resp.read()
+
+    def form(text="", photo=True, **extra):
+        fd = FormData()
+        fd.add_field("text", text)
+        for k, v in extra.items():
+            fd.add_field(k, v)
+        if photo:
+            fd.add_field("photo", _png(), filename="shot.png", content_type="image/png")
+        return fd
+
+    try:
+        for u in (ADMIN, MAN, MAN2, WORKER, WORKER + 1):
+            await call(u, "GET", "/api/me")
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN), "role": "manager"})
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN2), "role": "manager"})
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={
+            "title": "Опрос магазина", "category": "Опросы", "price": "40", "status": "active", "min_seconds": 0,
+            "steps": [{"title": "Ответ", "instruction": "Ответь", "proof": "text"}]})
+        tid = r["task"]["id"]
+
+        # исполнитель — фото без текста; менеджер — фото с подписью
+        st, r = await call(WORKER, "POST", f"/api/thread/{tid}/{WORKER}", data=form())
+        assert st == 200, r
+        assert any(type(m).__name__ == "SendPhoto" and m.chat_id == MAN for m in tg.calls)  # менеджеру фото в бот
+        st, _ = await call(MAN, "POST", f"/api/thread/{tid}/{WORKER}?as=staff", data=form("Вот где кнопка"))
+        assert st == 200
+        _, r = await call(WORKER, "GET", f"/api/thread/{tid}/{WORKER}")
+        photos = [m["photo"] for m in r["messages"]]
+        assert all(photos) and r["messages"][0]["text"] == "" and r["messages"][1]["text"] == "Вот где кнопка"
+        _, r = await call(MAN, "GET", "/api/threads?as=staff")
+        assert r["threads"][0]["last_text"] == "Вот где кнопка"
+
+        # фото пересобрано (JPEG до 1600 px) и видно только участникам
+        from PIL import Image
+        import io as _io
+        st, data = await call(MAN, "GET", photos[0])
+        assert st == 200 and Image.open(_io.BytesIO(data)).size == (1600, 800)
+        assert (await call(ADMIN, "GET", photos[0]))[0] == 200
+        assert (await call(WORKER + 1, "GET", photos[0]))[0] == 403
+        assert (await call(MAN2, "GET", photos[0]))[0] == 403
+
+        # обращения: создать со скрином, дописать фото, админ отвечает фото
+        st, r = await call(WORKER, "POST", "/api/support", data=form("Не открывается задание, вот скрин", category="bug"))
+        assert st == 200, r
+        t = r["ticket"]
+        assert t["messages"][0]["photo"]
+        st, _ = await call(WORKER, "POST", f"/api/support/{t['id']}", data=form())
+        assert st == 200
+        st, _ = await call(ADMIN, "POST", f"/api/staff/support/{t['id']}", data=form("Обновили, попробуй"))
+        assert st == 200
+        _, r = await call(WORKER, "GET", "/api/support")
+        msgs = r["tickets"][0]["messages"]
+        assert [bool(m["photo"]) for m in msgs] == [True, True, True] and msgs[2]["from_admin"]
+        assert (await call(WORKER, "GET", msgs[2]["photo"]))[0] == 200
+        assert (await call(WORKER + 1, "GET", msgs[0]["photo"]))[0] == 403
+        # пустое сообщение без фото — нельзя; не картинка — понятная ошибка
+        st, r = await call(WORKER, "POST", f"/api/support/{t['id']}", data=form(photo=False))
+        assert st == 400 and r["error"] == "empty"
+        fd = FormData()
+        fd.add_field("photo", b"not an image", filename="x.png", content_type="image/png")
+        st, r = await call(WORKER, "POST", f"/api/thread/{tid}/{WORKER}", data=fd)
+        assert st == 400 and r["error"] == "bad_image"
+    finally:
+        await client.close()
+        await engine.dispose()

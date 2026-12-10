@@ -222,6 +222,25 @@ async def ticket_answer(message: Message, bot: Bot, session, sessionmaker, state
     await message.answer("✅ Ответ отправлен" if ok else "Пользователь заблокировал бота, ответ не доставлен")
 
 
+@router.message(AdminForm.ticket_answer, F.photo)
+async def ticket_answer_photo(message: Message, bot: Bot, session, sessionmaker, state: FSMContext):
+    """Ответ на обращение с фото (подпись — текст ответа)."""
+    from .. import images as IMG
+    data = await state.get_data()
+    await state.clear()
+    t = await session.get(Ticket, data["tid"])
+    buf = await bot.download(message.photo[-1].file_id)
+    try:
+        photo_id = await IMG.store_photo(session, buf.getvalue(), message.from_user.id)
+    except ValueError:
+        await message.answer("Не получилось прочитать фото, пришли другое")
+        return
+    await S.ticket_add(session, t, message.from_user.id, message.caption or "", from_admin=True, photo_id=photo_id)
+    await session.commit()
+    ok = await notify.ticket_answer(bot, sessionmaker, t, message.caption or "📷 Фото")
+    await message.answer("✅ Ответ отправлен" if ok else "Пользователь заблокировал бота, ответ не доставлен")
+
+
 # ------------------------------------------------------------------ рассылка
 
 
