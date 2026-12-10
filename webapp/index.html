@@ -899,12 +899,13 @@ async function viewStaff() {
   if (!me.is_staff) { location.hash = '#/'; return; }
   const tabs = [['overview', 'Обзор'], ['tasks', 'Задания'], ['reviews', 'Проверка']];
   if (me.is_admin) tabs.splice(1, 0, ['analytics', 'Аналитика']);
+  tabs.splice(tabs.findIndex((x) => x[0] === 'tasks') + 1, 0, ['templates', 'Шаблоны']);
   if (!me.is_admin) tabs.push(['payouts', 'Выплаты']);
   if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['ratings', 'Оценки'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Отлёжка'], ['settings', 'Настройки']);
   if (!tabs.some(([k]) => k === state.staffTab)) state.staffTab = 'overview';
   const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="tag">${me.is_admin ? 'админ' : 'менеджер'}</span></div>
     <div class="chips" id="stabs" role="tablist" aria-label="Разделы панели">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" role="tab" aria-selected="${state.staffTab === k}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
-  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, ratings: staffRatings, payouts: me.is_admin ? staffPayouts : staffMyPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, settings: staffSettings }[state.staffTab];
+  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, ratings: staffRatings, templates: staffTemplates, payouts: me.is_admin ? staffPayouts : staffMyPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, settings: staffSettings }[state.staffTab];
   const body = await fn();
   render(head + `<div id="staffbody" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
   const on = document.querySelector('#stabs .chip.on'); if (on) { const row = on.parentElement; row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2); }
@@ -1015,6 +1016,38 @@ async function viewDossier(wid) {
     <div class="card col" style="gap:10px"><h2>История денег</h2>${d.items.length ? d.items.map(item).join('') : '<div class="empty">Пусто</div>'}</div>
     ${d.only_mine ? '' : `<div class="kpi"><a class="btn ghost" href="#/staff/worker/${u.id}">Аналитика</a><button class="btn ghost" data-action="umsg" data-id="${u.id}">Написать</button></div>`}
   </div>`, null, true);
+}
+// ---- шаблоны заданий: свои, общие (видят все менеджеры) и встроенные — менять, добавлять, удалять
+async function staffTemplates() {
+  const { templates } = await api('/api/staff/templates');
+  state.tplList = templates;
+  const admin = state.me.is_admin;
+  const row = (x, i) => {
+    const n = (x.data.steps || []).length, [g, bg, fg] = glyphFor(x.data.category || x.name, x.data);
+    const editable = !x.builtin && (x.mine || (x.shared && admin));
+    return `<div class="card col" style="gap:10px"><div class="row" style="gap:12px;align-items:flex-start"><div class="glyph" style="background:${bg};color:${fg}">${g}</div>
+      <div class="col" style="gap:3px;flex:1;min-width:0"><b style="overflow-wrap:anywhere">${esc(x.name)}</b>
+        <span class="tiny muted"><span class="tag${x.shared ? ' ok' : ''}" style="padding:2px 8px;margin-right:4px">${x.builtin ? 'встроенный' : x.shared ? 'для всех' : 'мой'}</span>${x.data.category ? esc(x.data.category) + ' · ' : ''}${n} ${plural(n, 'этап', 'этапа', 'этапов')}${x.data.price ? ' · ' + rub(x.data.price) : ''}${x.data.city ? ' · ' + esc(x.data.city) : ''}</span>
+        ${x.hint ? `<span class="small muted" style="line-height:1.4">${esc(x.hint)}</span>` : ''}</div></div>
+      <div class="abtns"><button class="btn soft" data-action="tpl-use" data-i="${i}">Создать задание</button>${editable ? `<button class="btn ghost" data-action="tpl-edit" data-i="${i}">Изменить</button>` : `<button class="btn ghost" data-action="tpl-copy" data-i="${i}">Копия для себя</button>`}</div>
+      ${editable ? `<div class="row" style="gap:4px;justify-content:flex-end;flex-wrap:wrap"><button class="btn link" style="height:32px;font-size:13px" data-action="tpl-copy" data-i="${i}">Копия</button>${admin ? `<button class="btn link" style="height:32px;font-size:13px" data-action="tpl-share" data-id="${x.id}" data-s="${x.shared ? '' : '1'}">${x.shared ? 'Сделать личным' : 'Сделать общим'}</button>` : ''}<button class="btn link" style="height:32px;font-size:13px;color:var(--warn)" data-action="tpl-del" data-id="${x.id}" data-n="${esc(x.name)}">Удалить</button></div>` : ''}</div>`;
+  };
+  const groups = [['Мои', templates.map((x, i) => [x, i]).filter(([x]) => x.mine && !x.shared)], ['Общие — видят все менеджеры', templates.map((x, i) => [x, i]).filter(([x]) => x.shared)],
+    ['Встроенные', templates.map((x, i) => [x, i]).filter(([x]) => x.builtin)]];
+  return `<div class="card col" style="gap:8px"><span class="small" style="color:var(--ink2);line-height:1.45">Шаблон — заготовка задания: название, этапы, цена, город, ограничения. Из него задание создаётся в пару нажатий. Встроенные менять нельзя — сделай копию и правь её.</span>
+    <button class="btn wide" data-action="tpl-new">Новый шаблон</button></div>
+    ${groups.map(([title, items]) => items.length ? `<h2 style="margin-top:4px">${title} · ${items.length}</h2>${items.map(([x, i]) => row(x, i)).join('')}` : '').join('')}`;
+}
+async function viewTplEditor(key) {
+  // key: new | id | copy; данные — из state.tplOpen (нажатие в списке) или из списка шаблонов
+  let o = state.tplOpen;
+  if (!o || String(o.key) !== String(key)) {
+    const { templates } = await api('/api/staff/templates');
+    const x = templates.find((t) => String(t.id) === String(key));
+    o = x ? { key, data: x.data, meta: { id: x.id, name: x.name, shared: x.shared } } : { key: 'new', data: {}, meta: { id: null, name: '', shared: false } };
+  }
+  const d = o.data || {};
+  await viewTaskEditor('new', { ...d, steps: (d.steps && d.steps.length ? d.steps : [{ title: 'Выполнить задание', instruction: '', proof: 'photo' }]).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo' })) }, 1, o.meta);
 }
 async function staffRatings() {
   const k = state.ratingKind || 'pending', st = state.ratingStars || '';
@@ -1150,7 +1183,9 @@ function funnelHtml(f) {
 }
 const VSTATUS = { active: ['опубликовано', 'ok'], review: ['на проверке', 'wait'], done: ['выполнено', ''], draft: ['черновик', 'wait'], archived: ['архив', ''] };
 const ST_FILTERS = [['all', 'Все', () => true], ['active', 'Опубликовано', (t) => t.view_status === 'active'], ['review', 'На проверке', (t) => t.stats.pending > 0],
-  ['done', 'Выполнено', (t) => t.view_status === 'done'], ['draft', 'Черновики', (t) => t.status === 'draft'], ['archived', 'Архив', (t) => t.status === 'archived']];
+  ['done', 'Выполнено', (t) => t.view_status === 'done'], ['draft', 'Черновики', (t) => t.status !== 'active']];
+// чьи задания (админ): мои / менеджеров / конкретного менеджера / все
+const ownerOk = (t, v) => v === 'all' ? true : v === 'mine' ? !(t.owner && t.owner.is_manager) : v === 'managers' ? !!(t.owner && t.owner.is_manager) : !!(t.owner && String(t.owner.id) === String(v));
 const tkey = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean).join(' ');
 async function staffTasks(me) {
   const [{ tasks }, ann] = await Promise.all([api('/api/staff/tasks'), me.is_admin ? api('/api/staff/announce/preview', { body: { scope: state.annScope || 'new', titles: state.annScope === 'pick' ? (state.annPick || []) : [] } }).catch(() => null) : null]);
@@ -1197,9 +1232,15 @@ async function annPreview() {
 }
 function annRedraw() { const box = document.getElementById('staffbody'); if (box && state.staffTab === 'tasks') box.innerHTML = staffTasksHtml(state.me); }
 function staffTasksHtml(me) {
-  const all = state.stAll || [], f = ST_FILTERS.find((x) => x[0] === state.stFilter) || ST_FILTERS[0];
+  const every = state.stAll || [], f = ST_FILTERS.find((x) => x[0] === state.stFilter) || ST_FILTERS[0];
+  const ov = me.is_admin ? (state.stOwner || 'mine') : 'all';
+  const all = every.filter((t) => ownerOk(t, ov));
   const list = all.filter(f[2]);
-  const ctrl = annCard() + `<a class="btn wide" href="#/staff/task/new">Создать задание</a>
+  const mgrs = me.is_admin ? [...new Map(every.filter((t) => t.owner && t.owner.is_manager).map((t) => [t.owner.id, t.owner.name])).entries()] : [];
+  const cnt = (v) => every.filter((t) => ownerOk(t, v)).length;
+  const owners = me.is_admin ? `<div class="seg three">${[['mine', `Мои · ${cnt('mine')}`], ['managers', 'Менеджеры'], ['all', `Все · ${cnt('all')}`]].map(([k, l]) => { const on = k === 'managers' ? (ov === 'managers' || mgrs.some(([id]) => String(id) === String(ov))) : ov === k; return `<button class="${on ? 'on' : ''}" data-action="st-owner" data-v="${k}" aria-pressed="${on}">${l}</button>`; }).join('')}</div>
+    ${ov !== 'mine' && ov !== 'all' && mgrs.length ? `<div class="chips" style="margin-top:-4px"><button class="chip sm ${ov === 'managers' ? 'on' : ''}" data-action="st-owner" data-v="managers">Все менеджеры</button>${mgrs.map(([id, name]) => `<button class="chip sm ${String(ov) === String(id) ? 'on' : ''}" data-action="st-owner" data-v="${id}" style="white-space:nowrap">${esc(name)} · ${cnt(id)}</button>`).join('')}</div>` : ''}` : '';
+  const ctrl = owners + annCard() + `<a class="btn wide" href="#/staff/task/new">Создать задание</a>
     <div class="seg three">${[['cat', 'Категории'], ['title', 'Названия'], ['new', 'Новые']].map(([k, l]) => `<button class="${state.stGroup === k ? 'on' : ''}" data-action="st-group" data-v="${k}">${l}</button>`).join('')}</div>
     <div class="chips">${ST_FILTERS.map(([k, l, fn]) => { const n = all.filter(fn).length; return n || k === 'all' ? `<button class="chip ${state.stFilter === k ? 'on' : ''}" data-action="st-filter" data-v="${k}">${l} · ${n}</button>` : ''; }).join('')}</div>`;
   if (!list.length) return ctrl + `<div class="card empty">${all.length ? 'Здесь пусто' : 'Заданий пока нет'}</div>`;
@@ -1595,13 +1636,13 @@ function draftWrite() {
   if (!d.title.trim() && !d.description.trim() && !d.steps.some((s) => String(s.instruction).trim())) return;
   try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, _at: Date.now() })); } catch (e) {}
 }
-function draftSave() { clearTimeout(draftTimer); draftTimer = setTimeout(draftWrite, 400); }
+function draftSave() { if (state.edit && state.edit.tpl) return; clearTimeout(draftTimer); draftTimer = setTimeout(draftWrite, 400); }
 const draftFlush = () => { if (draftTimer) draftWrite(); };
 window.addEventListener('pagehide', draftFlush);
 document.addEventListener('visibilitychange', () => { if (document.hidden) draftFlush(); });
 const feeFor = (price) => { const f = state.fee || { percent: 0, min: 0 }; return price > 0 ? Math.round(Math.max(price * f.percent / 100, f.min) * 100) / 100 : 0; };
 
-async function viewTaskEditor(id, tplData, startStep) {
+async function viewTaskEditor(id, tplData, startStep, tplMode) {
   render(skeleton(), null, true);
   const isNew = id === 'new';
   const [list, tpls] = await Promise.all([api('/api/staff/tasks'), api('/api/staff/templates')]);
@@ -1611,8 +1652,8 @@ async function viewTaskEditor(id, tplData, startStep) {
   state.templates = tpls.templates;
   state.fee = list.fee;
   state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, rdays: t.review_days || null, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title', cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
-    step: isNew ? (startStep ?? 0) : 1 };
-  const draft = isNew && startStep == null ? draftLoad() : null;
+    step: isNew ? (startStep ?? 0) : 1, tpl: tplMode || null };
+  const draft = isNew && startStep == null && !tplMode ? draftLoad() : null;
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
   const num = (k, label, hint) => `<label class="f">${label}<input type="number" inputmode="numeric" id="f_${k}" value="${esc(t[k])}" min="0"><span class="hint">${hint}</span></label>`;
   const admin = state.me && state.me.is_admin;
@@ -1629,7 +1670,7 @@ async function viewTaskEditor(id, tplData, startStep) {
   };
   render(`<div class="wiz">
     <div class="col" style="gap:10px">
-      <div class="row between"><h1>${isNew ? 'Новое задание' : 'Редактирование'}</h1>${isNew ? '' : `<span class="tag ${t.status === 'active' ? 'ok' : ''}">${{ active: 'активно', draft: 'черновик', archived: 'в архиве' }[t.status]}</span>`}</div>
+      <div class="row between"><h1>${tplMode ? (tplMode.id ? 'Шаблон' : 'Новый шаблон') : isNew ? 'Новое задание' : 'Редактирование'}</h1>${isNew ? '' : `<span class="tag ${t.status === 'active' ? 'ok' : ''}">${t.status === 'active' ? 'активно' : 'черновик'}</span>`}</div>
       <div id="wizNav"></div>
     </div>
 
@@ -1719,10 +1760,11 @@ async function viewTaskEditor(id, tplData, startStep) {
       <div id="warns"></div>
       ${isNew ? '' : funnelHtml(t.funnel)}
       ${t.stats ? `<div class="card row wrap small" style="gap:14px"><span>Взяли <b>${t.stats.taken}</b></span><span>Ждут <b>${t.stats.pending}</b></span><span>Принято <b>${t.stats.approved}</b></span><span>Выполнение <b>${t.stats.completion}%</b></span></div>` : ''}
-      ${isNew ? '' : `<div class="card col" style="gap:8px"><h2>Статус</h2><div class="seg three">${[['draft', 'Черновик'], ['active', 'Активно'], ['archived', 'Архив']].map(([k, l]) => `<button class="${t.status === k ? 'on' : ''}" data-action="status" data-s="${k}">${l}</button>`).join('')}</div>
-        <span class="hint">Черновик и архив исполнители не видят</span></div>`}
-      <button class="btn link" data-action="save-tpl">Сохранить как шаблон</button>
-      ${isNew ? '' : '<button class="btn danger wide" data-action="task-del">Удалить задание</button><span class="tiny muted" style="text-align:center;margin-top:-6px">Если просто не нужно сейчас — поставь «Архив»</span>'}
+      ${isNew ? '' : `<div class="card col" style="gap:8px"><h2>Статус</h2><div class="seg">${[['draft', 'Черновик'], ['active', 'Активно']].map(([k, l]) => `<button class="${(t.status === 'active') === (k === 'active') ? 'on' : ''}" data-action="status" data-s="${k}">${l}</button>`).join('')}</div>
+        <span class="hint">Черновик исполнители не видят. Опубликуешь, когда понадобится</span></div>`}
+      ${tplMode ? `<div class="card col" style="gap:8px"><h2>Шаблон</h2><label class="f">Название шаблона<input type="text" id="tplNameEd" maxlength="64" value="${esc(tplMode.name || '')}" placeholder="Например: тайный покупатель"></label>
+        ${admin ? `<label class="row" style="gap:10px;align-items:center"><input type="checkbox" id="tplShared" ${tplMode.shared ? 'checked' : ''} style="width:22px;height:22px"><span class="small">Общий — видят все менеджеры</span></label>` : ''}</div>` : '<button class="btn link" data-action="save-tpl">Сохранить как шаблон</button>'}
+      ${isNew ? '' : '<button class="btn danger wide" data-action="task-del">Удалить задание</button><span class="tiny muted" style="text-align:center;margin-top:-6px">Если просто не нужно сейчас — поставь «Черновик»</span>'}
     </section>
   </div>
   <div class="wizbar" id="wizBar"></div>`, null, true);
@@ -1753,6 +1795,7 @@ function drawWiz() {
       <span class="small muted">Шаг ${n} из 4 · <b style="color:var(--ink)">${WIZ[n]}</b></span>`;
     bar.hidden = n === 0;
     bar.innerHTML = n < 4 ? `<button class="btn ghost" data-action="wgo" data-s="${n - 1}">Назад</button><button class="btn" data-action="wnext">Далее</button>`
+      : e.tpl ? `<button class="btn ghost" data-action="tpl-cancel">Отмена</button><button class="btn" data-action="tpl-save-ed">Сохранить шаблон</button>`
       : `<button class="btn ghost" data-action="save-task" data-st="draft">Черновик</button><button class="btn" data-action="save-task" data-st="active">Опубликовать</button>`;
   } else {
     nav.innerHTML = `<div class="seg four">${['', 'Общее', 'Этапы', 'Оплата', 'Итог'].slice(1).map((l, k) => `<button class="${k + 1 === n ? 'on' : ''}" data-action="wgo" data-s="${k + 1}" aria-label="${WIZ[k + 1]}">${l}</button>`).join('')}</div>`;
@@ -2060,8 +2103,18 @@ document.addEventListener('click', async (e) => {
     else if (act === 'wdur') { document.getElementById('f_duration_min').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
     else if (act === 'proof') { const st = state.edit.steps[+el.dataset.i]; st.proof = el.dataset.p; el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); }); haptic(); draftSave(); }
     else if (act === 'save-tpl') { const r = await templateSheet(state.me && state.me.is_admin); if (!r) return; await api('/api/staff/templates', { body: { name: r.name, data: collectTask(), shared: r.shared } }); haptic('ok'); toast(r.shared ? 'Шаблон доступен всем менеджерам' : 'Шаблон сохранён'); }
-    else if (act === 'tpl-share') { await api(`/api/staff/templates/${el.dataset.id}/share`, { body: { shared: !!el.dataset.s } }); haptic('ok'); toast(el.dataset.s ? 'Теперь шаблон видят все менеджеры' : 'Шаблон снова только твой'); viewTaskEditor('new', null, 0); }
-    else if (act === 'tpl-del') { if (!(await confirmTg(`Удалить шаблон «${el.dataset.n}»? Задания, созданные по нему, останутся.`))) return; await api(`/api/staff/templates/${el.dataset.id}/delete`, { method: 'POST' }); toast('Шаблон удалён'); viewTaskEditor('new', null, 0); }
+    else if (act === 'tpl-use') { const x = state.tplList[+el.dataset.i]; haptic(); history.pushState(null, '', '#/staff/task/new'); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo' })) }, 1); }
+    else if (act === 'tpl-edit') { const x = state.tplList[+el.dataset.i]; state.tplOpen = { key: x.id, data: x.data, meta: { id: x.id, name: x.name, shared: x.shared } }; location.hash = '#/staff/tpl/' + x.id; }
+    else if (act === 'tpl-copy') { const x = state.tplList[+el.dataset.i]; state.tplOpen = { key: 'copy', data: x.data, meta: { id: null, name: x.name + ' (копия)', shared: false } }; location.hash = '#/staff/tpl/copy'; }
+    else if (act === 'tpl-new') { state.tplOpen = { key: 'new', data: {}, meta: { id: null, name: '', shared: false } }; location.hash = '#/staff/tpl/new'; }
+    else if (act === 'tpl-cancel') { state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'templates'; location.hash = '#/staff'; }
+    else if (act === 'tpl-save-ed') { const e = state.edit, name = (document.getElementById('tplNameEd') || {}).value || ''; if (!name.trim()) { toast('Назови шаблон'); const i = document.getElementById('tplNameEd'); if (i) i.focus(); return; }
+      el.disabled = true; const sh = document.getElementById('tplShared');
+      try { await api('/api/staff/templates', { body: { id: e.tpl.id || undefined, name: name.trim(), data: collectTask(), shared: sh ? sh.checked : false } });
+        if (e.tpl.id && sh && sh.checked !== !!e.tpl.shared) await api(`/api/staff/templates/${e.tpl.id}/share`, { body: { shared: sh.checked } });
+        haptic('ok'); toast('Шаблон сохранён'); state.tplOpen = null; state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'templates'; location.hash = '#/staff'; } finally { el.disabled = false; } }
+    else if (act === 'tpl-share') { await api(`/api/staff/templates/${el.dataset.id}/share`, { body: { shared: !!el.dataset.s } }); haptic('ok'); toast(el.dataset.s ? 'Теперь шаблон видят все менеджеры' : 'Шаблон снова только твой'); location.hash.startsWith('#/staff/task') ? viewTaskEditor('new', null, 0) : (clearTimers(), viewStaff()); }
+    else if (act === 'tpl-del') { if (!(await confirmTg(`Удалить шаблон «${el.dataset.n}»? Задания, созданные по нему, останутся.`))) return; await api(`/api/staff/templates/${el.dataset.id}/delete`, { method: 'POST' }); toast('Шаблон удалён'); location.hash.startsWith('#/staff/task') ? viewTaskEditor('new', null, 0) : (clearTimers(), viewStaff()); }
     else if (act === 'task-del') { if (!(await confirmTg('Удалить задание? Оно исчезнет у всех. Если по нему уже платили, в базе останется только история выплат.'))) return; el.disabled = true; try { const r = await api(`/api/staff/tasks/${state.edit.id}/delete`, { method: 'POST' }); haptic('ok'); toast(r.full ? 'Задание удалено полностью' : 'Задание удалено, история выплат сохранена'); state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff'; } catch (err) { el.disabled = false; } }
     else if (act === 'egender') { state.edit.gender = el.dataset.g; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
     else if (act === 'eradius') { const r = +el.dataset.r;
@@ -2098,6 +2151,7 @@ document.addEventListener('click', async (e) => {
       try { const sc = state.annScope || 'new'; const r = await api('/api/staff/announce/send', { body: { scope: sc, titles: sc === 'pick' ? (state.annPick || []) : [] } }); haptic('ok'); toast(`Рассылка пошла: ${r.users} ${plural(r.users, 'человек', 'человека', 'человек')}`); state.ann.running = true; annRedraw();
         setTimeout(() => annPreview(), Math.min(60000, 4000 + a.users * 60)); }
       catch (err) { el.disabled = false; } }
+    else if (act === 'st-owner') { state.stOwner = el.dataset.v; haptic(); annRedraw(); }
     else if (act === 'st-group' || act === 'st-filter') { state[act === 'st-group' ? 'stGroup' : 'stFilter'] = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) box.innerHTML = staffTasksHtml(state.me); }
     else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], titles: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }
     else if (act === 'cd-edit') { state.cdEdit = JSON.parse(JSON.stringify(state.cd.rules[+el.dataset.i])); state.cdEdit.titles = state.cdEdit.titles || []; cdRedraw(); document.getElementById('cdedit').scrollIntoView({ block: 'start' }); }
@@ -2241,6 +2295,7 @@ async function route() {
     else if (p[0] === 'chat') await viewChat(p[1], p[2], p[3] === 'staff');
     else if (p[0] === 'support') await viewSupport(p[1], p[2], p[3]);
     else if (p[0] === 'staff' && p[1] === 'task') await viewTaskEditor(p[2]);
+    else if (p[0] === 'staff' && p[1] === 'tpl') await viewTplEditor(p[2]);
     else if (p[0] === 'staff' && p[1] === 'worker') await viewWorker(p[2]);
     else if (p[0] === 'staff' && p[1] === 'dossier') await viewDossier(p[2]);
     else if (p[0] === 'staff' && p[1] === 'review') { state.qr = null; await viewQuickReview(); }

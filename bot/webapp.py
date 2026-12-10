@@ -760,7 +760,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
         "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t),
         "cd_hours": t.cd_hours, "cd_scope": t.cd_scope or "title",
-        "owner": {"id": owner.id, "name": owner.full_name} if owner else None,
+        "owner": {"id": owner.id, "name": owner.full_name or "Менеджер", "is_manager": owner.role == "manager"} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
     }
 
@@ -801,7 +801,7 @@ async def staff_summary(request: web.Request) -> web.Response:
 
 async def staff_tasks(request: web.Request) -> web.Response:
     session = request["session"]
-    order = case({"active": 0, "draft": 1, "archived": 2}, value=Task.status)
+    order = case({"active": 0, "draft": 1}, value=Task.status)
     q = select(Task).where(Task.status != "deleted").order_by(order, Task.id.desc()).limit(200)
     owner = scope(request)
     if owner is not None:
@@ -902,7 +902,9 @@ def _validate_task(data: dict, partial: bool) -> dict:
             raise ApiError("bad_field", 400, field="cd_scope")
         out["cd_scope"] = data["cd_scope"]
     if "status" in data:
-        if data["status"] not in ("draft", "active", "archived"):
+        if data["status"] == "archived":  # архива больше нет — это черновик
+            data["status"] = "draft"
+        if data["status"] not in ("draft", "active"):
             raise ApiError("bad_field", 400, field="status")
         out["status"] = data["status"]
     if "steps" in data or not partial:
@@ -1581,6 +1583,11 @@ async def staff_template_save(request: web.Request) -> web.Response:
     tpl = data.get("data") or {}
     if not isinstance(tpl, dict):
         raise ApiError("bad_field", 400, field="data")
+    if str(data.get("id", "")).isdigit():  # правка своего шаблона (общий — только админ)
+        t = await S.update_template(request["session"], int(data["id"]), request["user"].id, request["is_admin"], name, tpl)
+        if not t:
+            raise ApiError("forbidden", 403)
+        return web.json_response({"ok": True, "id": t.id})
     owner = None if (request["is_admin"] and data.get("shared")) else request["user"].id
     t = await S.save_template(request["session"], owner, name, tpl)
     return web.json_response({"ok": True, "id": t.id})

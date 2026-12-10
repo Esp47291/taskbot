@@ -1816,6 +1816,18 @@ async def share_template(session: AsyncSession, tpl_id: int, admin_id: int, shar
     return t
 
 
+async def update_template(session: AsyncSession, tpl_id: int, user_id: int, is_admin: bool, name: str,
+                          data: dict) -> TaskTemplate | None:
+    """Поменять шаблон: свой — всегда, общий — только админ."""
+    t = await session.get(TaskTemplate, tpl_id)
+    if not t or not (t.owner_id == user_id or (t.owner_id is None and is_admin)):
+        return None
+    t.name = name.strip()[:64] or t.name
+    t.data = json.dumps({k: data[k] for k in TEMPLATE_FIELDS if k in data}, ensure_ascii=False, default=str)
+    await session.flush()
+    return t
+
+
 async def save_template(session: AsyncSession, owner_id: int | None, name: str, data: dict) -> TaskTemplate:
     clean = {k: data[k] for k in TEMPLATE_FIELDS if k in data}
     t = TaskTemplate(owner_id=owner_id, name=name.strip()[:64] or "Шаблон", data=json.dumps(clean, ensure_ascii=False, default=str))

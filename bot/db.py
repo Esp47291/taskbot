@@ -91,7 +91,7 @@ class Task(Base):
     gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
     city: Mapped[str | None] = mapped_column(String(64))  # None — любой город
     city_radius: Mapped[int] = mapped_column(Integer, default=200)  # км вокруг города; 0 — только сам город
-    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft/active/archived
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft (скрыто) / active / deleted
     created_by: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -424,6 +424,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS public_username VARCHAR(64)",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_status VARCHAR(10)",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",
+    # архив и черновик — одно и то же (исполнители не видят): оставили только черновик
+    "UPDATE tasks SET status = 'draft' WHERE status = 'archived'",
     "ALTER TABLE ticket_messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_at TIMESTAMP",
     "CREATE INDEX IF NOT EXISTS ix_submissions_rating_status ON submissions (rating_status)",

@@ -382,3 +382,51 @@ async def test_photos_in_chats_and_tickets():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_templates_edit_and_no_archive():
+    """Шаблоны: свой меняет автор, общий — только админ. Архива нет — это черновик. У задания видно, чьё оно."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=FakeSession()), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    try:
+        for u in (ADMIN, MAN, MAN2):
+            await call(u, "GET", "/api/me")
+        for m in (MAN, MAN2):
+            await call(ADMIN, "POST", "/api/staff/role", json={"user": str(m), "role": "manager"})
+        data = {"title": "Тайный покупатель", "category": "Проверки", "price": "500",
+                "steps": [{"title": "Визит", "instruction": "Зайди и купи кофе", "proof": "photo"}]}
+        _, r = await call(MAN, "POST", "/api/staff/templates", json={"name": "Тайник", "data": data})
+        mine = r["id"]
+        _, r = await call(ADMIN, "POST", "/api/staff/templates", json={"name": "Общий", "data": data, "shared": True})
+        shared = r["id"]
+        # свой — меняет автор; чужой и общий менеджеру — нельзя
+        st, _ = await call(MAN, "POST", "/api/staff/templates", json={"id": mine, "name": "Тайный покупатель кафе",
+                                                                     "data": {**data, "price": "600"}})
+        assert st == 200
+        assert (await call(MAN2, "POST", "/api/staff/templates", json={"id": mine, "name": "x", "data": data}))[0] == 403
+        assert (await call(MAN, "POST", "/api/staff/templates", json={"id": shared, "name": "x", "data": data}))[0] == 403
+        assert (await call(ADMIN, "POST", "/api/staff/templates", json={"id": shared, "name": "Общий v2", "data": data}))[0] == 200
+        _, r = await call(MAN, "GET", "/api/staff/templates")
+        by = {x["id"]: x for x in r["templates"] if x["id"]}
+        assert by[mine]["name"] == "Тайный покупатель кафе" and by[mine]["data"]["price"] == "600"
+        assert by[shared]["name"] == "Общий v2" and by[shared]["shared"]
+
+        # архива нет: просьба «в архив» сохраняет черновик; видно, что задание менеджера
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**data, "status": "archived"})
+        assert st == 200 and r["task"]["status"] == "draft"
+        assert r["task"]["owner"] == {"id": MAN, "name": f"User{MAN}", "is_manager": True}
+        st, r = await call(MAN, "POST", f"/api/staff/tasks/{r['task']['id']}", json={"status": "archived"})
+        assert st == 200 and r["task"]["status"] == "draft"
+        _, r = await call(ADMIN, "POST", "/api/staff/tasks", json={**data, "status": "active"})
+        assert r["task"]["owner"]["is_manager"] is False
+    finally:
+        await client.close()
+        await engine.dispose()
