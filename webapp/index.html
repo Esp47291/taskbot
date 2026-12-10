@@ -827,7 +827,8 @@ async function viewChats() {
   const item = (t, staffSide) => `<a class="row" href="#/chat/${t.task_id}/${t.worker_id}${staffSide ? '/staff' : ''}" style="text-decoration:none">
     <div class="avatar" style="width:44px;height:44px;background:${glyphFor(t.task_title)[1]}">${esc((staffSide ? t.worker_name : t.task_title)[0] || '?')}</div>
     <div class="col" style="flex:1;min-width:0;gap:2px"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(staffSide ? t.worker_name : t.task_title)}</b>
-      <span class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${staffSide && t.owner_name && cv !== 'mine' ? '<b style="color:var(--accent)">' + esc(t.owner_name) + '</b> · ' : ''}${staffSide ? esc(t.task_title) + ' · ' : ''}${esc(t.last_text)}</span></div>
+      ${staffSide ? `<span class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--accent);font-weight:600">📋 ${esc(t.task_title)}${t.owner_name && cv !== 'mine' ? ' <span style="color:var(--mute);font-weight:500">· ' + esc(t.owner_name) + '</span>' : ''}</span>` : ''}
+      <span class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.last_text)}</span></div>
     <div class="col" style="align-items:flex-end;gap:4px"><span class="tiny muted">${when(t.last_at)}</span>${t.unread ? `<span class="badge" style="position:static">${t.unread}</span>` : ''}</div></a>`;
   render(`<div style="padding:18px 16px;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">Чаты</h1><a class="btn ghost" style="height:40px" href="#/support">Поддержка</a></div>
     ${state.me.is_admin ? `<div class="seg"><button class="${cv === 'mine' ? 'on' : ''}" data-action="chatview" data-v="mine" aria-pressed="${cv === 'mine'}">Мои чаты</button><button class="${cv !== 'mine' ? 'on' : ''}" data-action="chatview" data-v="managers" aria-pressed="${cv !== 'mine'}">Чаты менеджеров</button></div>
@@ -841,6 +842,21 @@ async function viewChats() {
   </div>`, 'chats');
 }
 const nick = (p) => esc(p.name || '') + (p.username ? ' · @' + esc(p.username) : '');
+// шапка чата: по какому заданию пишет исполнитель и что с ним сейчас
+const SUB_STATE = { in_progress: ['выполняет', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принято', 'ok'], rejected: ['отклонено', 'bad'], cancelled: ['отказался', ''], expired: ['время вышло', ''] };
+function chatTaskCard(d, asStaff, workerId) {
+  const t = d.task, s = t.sub, [lbl, cls] = s ? (SUB_STATE[s.status] || [s.status, '']) : ['ещё не брал', ''];
+  const when2 = s ? (s.status === 'submitted' ? 'сдал ' + when(s.submitted) : s.reviewed ? (s.status === 'approved' ? 'принято ' : 'проверено ') + when(s.reviewed) : 'взял ' + when(s.started)) : '';
+  const open = asStaff ? `#/staff/task/${t.id}` : `#/task/${t.id}`;
+  return `<div class="card col" style="gap:6px;padding:12px 14px;border:1.5px solid rgba(196,74,110,.25)">
+    <span class="tiny muted" style="text-transform:uppercase;letter-spacing:.6px">${asStaff ? 'Пишет по заданию' : 'Переписка по заданию'}</span>
+    <div class="row between" style="gap:10px;align-items:flex-start"><b style="overflow-wrap:anywhere">${esc(t.title)}</b><span class="price" style="flex:0 0 auto">${rub(t.price)}</span></div>
+    <span class="tiny muted">${esc(t.category || '')}${t.city ? ' · ' + esc(t.city) : ''}${t.active ? '' : ' · снято с публикации'}</span>
+    <div class="row wrap" style="gap:8px;align-items:center"><span class="tag ${cls}">${lbl}</span>${when2 ? `<span class="tiny muted">${when2}</span>` : ''}</div>
+    ${s && s.reason && s.status === 'rejected' ? `<span class="tiny" style="color:var(--warn)">Причина: ${esc(s.reason)}</span>` : ''}
+    <div class="row" style="gap:6px;flex-wrap:wrap">${asStaff || (t.active && !s) ? `<a class="btn link" style="height:30px;padding:0" href="${open}">Открыть задание →</a>` : ''}
+      ${asStaff && s && s.status === 'submitted' ? `<button class="btn link" style="height:30px;padding:0 0 0 10px" data-action="go-review" data-w="${workerId}">Проверить отчёт →</button>` : ''}</div></div>`;
+}
 async function viewChat(taskId, workerId, asStaff) {
   render(skeleton(), null, true);
   const q = asStaff ? '?as=staff' : '';
@@ -852,7 +868,8 @@ async function viewChat(taskId, workerId, asStaff) {
       render(`<div style="padding:12px 12px 150px;display:flex;flex-direction:column;gap:10px">
         ${watch ? `<div class="banner"><b>Переписка менеджера ${esc(d.manager.name)}${d.manager.username ? ' · @' + esc(d.manager.username) : ''}</b><span class="small" style="color:var(--ink2);line-height:1.45">Ты смотришь как админ: менеджер и исполнитель этого не видят, непрочитанное у менеджера не сбрасывается.</span></div>` : ''}
         <div class="card row" style="gap:12px;padding:12px 14px"><div class="avatar" style="background:${glyphFor(p.name || '?')[1]}">${esc((p.name || '?')[0])}</div>
-          <div class="col" style="gap:2px;min-width:0"><b>${esc(p.name)} · ${esc(p.role)}</b><span class="small muted" style="overflow-wrap:anywhere">${p.username ? '@' + esc(p.username) + ' · ' : ''}${p.rating ? '★ ' + p.rating.toFixed(1) + ' · ' : ''}«${esc(d.task.title)}»</span></div></div>
+          <div class="col" style="gap:2px;min-width:0"><b>${esc(p.name)} · ${esc(p.role)}</b><span class="small muted" style="overflow-wrap:anywhere">${p.username ? '@' + esc(p.username) : ''}${p.rating ? (p.username ? ' · ' : '') + '★ ' + p.rating.toFixed(1) : ''}</span></div></div>
+        ${chatTaskCard(d, asStaff, workerId)}
         <div class="col" id="msgs" style="gap:10px"></div></div>
         ${watch ? `<div class="chatbar" id="watchbar"><button class="btn ghost wide" data-action="intervene">Вмешаться — написать от себя</button></div>` : ''}
         <div class="chatbar col"${watch ? ' hidden id="composer"' : ''} style="gap:8px">${attPrev('chat')}<div class="row" style="gap:8px;width:100%">${attachBtn('chat')}<textarea id="msg" rows="1" placeholder="Сообщение" aria-label="Сообщение"></textarea><button class="btn" style="width:48px;padding:0" data-action="send-msg" data-t="${taskId}" data-w="${workerId}" data-staff="${asStaff ? 1 : ''}" data-watch="${watch ? 1 : ''}" aria-label="Отправить">${ICON.arrow}</button></div></div>`, null, true);
@@ -2023,6 +2040,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'rtstars') { state.ratingStars = el.dataset.v; clearTimers(); viewStaff(); }
     else if (act === 'rtact') { el.disabled = true; await api(`/api/staff/ratings/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' }); haptic('ok'); toast(el.dataset.a === 'approve' ? 'Оценка учтена в рейтинге' : 'Оценка отклонена'); clearTimers(); viewStaff(); }
     else if (act === 'rtall') { if (!(await confirmTg('Принять все ждущие оценки 4–5★?'))) return; const r = await api('/api/staff/ratings/approve_all', { body: { min_stars: 4 } }); haptic('ok'); toast(`Принято: ${r.approved}`); clearTimers(); viewStaff(); }
+    else if (act === 'go-review') { state.reviewsKind = 'submitted'; state.rworker = el.dataset.w; state.rOpen = new Set(); location.hash = '#/staff/reviews'; }
     else if (act === 'chatview') { state.chatView = el.dataset.v; clearTimers(); viewChats(); }
     else if (act === 'intervene') { document.getElementById('watchbar').hidden = true; const c = document.getElementById('composer'); c.hidden = false; document.getElementById('msg').focus(); toast('Сообщение увидят исполнитель и менеджер'); }
     else if (act === 'rview') { state.rview = el.dataset.v; state.rmgr = ''; state.rworker = ''; state.rOpen = new Set(); clearTimers(); viewStaff(); }

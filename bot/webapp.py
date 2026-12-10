@@ -664,8 +664,15 @@ async def thread_get(request: web.Request) -> web.Response:
     mgr = person(owner, owner_pub["name"], public=side == "worker", work=work)
     if owner is None or S.is_admin(owner, settings.admin_ids):
         mgr["name"] = owner_pub["name"]
+    # по какому заданию переписка и что исполнитель с ним сделал — видно сразу в шапке чата
+    sub = (await session.execute(select(Submission).where(Submission.task_id == task.id, Submission.user_id == worker_id)
+                                 .order_by(Submission.id.desc()).limit(1))).scalars().first()
     return web.json_response({
-        "task": {"id": task.id, "title": task.title},
+        "task": {"id": task.id, "title": task.title, "category": task.category, "price": money(task.price), "city": task.city,
+                 "active": task.status == "active",
+                 "sub": {"id": sub.id, "status": sub.status, "started": iso(sub.started_at),
+                         "submitted": iso(sub.submitted_at) if sub.submitted_at else None,
+                         "reviewed": iso(sub.reviewed_at) if sub.reviewed_at else None, "reason": sub.reject_reason or ""} if sub else None},
         "side": side,
         "observing": watch,
         "manager": person(owner, "Менеджер") if watch else None,

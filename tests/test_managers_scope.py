@@ -102,6 +102,8 @@ async def test_managers_scope():
         assert st == 200
         _, r = await call(ADMIN, "GET", f"/api/thread/{a}/{WORKER}?as=staff")  # свой чат — обычный
         assert not r["observing"]
+        # в шапке видно, по какому заданию пишет исполнитель и что с ним
+        assert r["task"]["title"] == "Опрос сервиса" and r["task"]["price"] == 50 and r["task"]["sub"]["status"] == "submitted"
         _, s = await call(ADMIN, "GET", "/api/staff/summary")
         assert s["unread"] == 0
 
