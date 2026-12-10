@@ -90,7 +90,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "fee_percent": "12",
     "fee_min": "15",
     "review_remind_hours": "24",  # через сколько часов без проверки напомнить менеджеру
-    "auto_approve": "1",  # 1 = через review_days дней непроверенный отчёт принимается сам
+    "auto_approve": "0",  # 1 = через review_days дней непроверенный отчёт принимается сам; 0 — решает админ кнопками
     "level_pro": "10",  # принятых заданий до «Профи»
     "level_master": "50",  # до «Мастера»
     "level_price": "0",  # задания от этой цены только с «Профи»; 0 = выключено
@@ -132,7 +132,7 @@ SETTING_LABELS: dict[str, str] = {
     "fee_percent": "Комиссия платформы, %",
     "fee_min": "Минимальная комиссия, ₽",
     "review_remind_hours": "Напомнить о проверке через, ч",
-    "auto_approve": "Автопринятие после срока проверки (1/0)",
+    "auto_approve": "Автопринятие после срока проверки (1/0; 0 — бот спросит тебя)",
     "level_pro": "«Профи» после N принятых",
     "level_master": "«Мастер» после N принятых",
     "level_price": "Задания от ₽ — только с «Профи» (0 — выкл.)",
@@ -1043,6 +1043,12 @@ async def reject_submission(session: AsyncSession, sub_id: int, reviewer_id: int
     return ReviewResult(ok=True, submission=sub, payouts=payouts)
 
 
+def snooze_review(sub: Submission, hours: float = 24) -> None:
+    """Админ решил подождать: спросим ещё раз через hours часов, если отчёт так и не проверят."""
+    sub.review_stage = 1
+    sub.review_snooze_until = utcnow() + timedelta(hours=hours)
+
+
 REVISION_LIMIT = 3  # больше трёх возвратов — уже повод отклонить или поговорить
 REVISION_DEFAULT_NOTE = "Переделай этот этап по инструкции"
 
@@ -1092,22 +1098,23 @@ async def review_days_for(session: AsyncSession, task: Task | None) -> int:
 
 
 async def stale_reviews(session: AsyncSession) -> dict[str, list[Submission]]:
-    """Зависшие проверки: напомнить менеджеру, предупредить админа, принять самим. Раз в полчаса.
-    Срок у каждого задания свой (review_days), out["days"][sub.id] — какой."""
+    """Зависшие проверки, раз в полчаса: менеджеру — напоминание; когда срок проверки вышел — админу вопрос
+    с кнопками (или автопринятие, если оно включено). Срок у каждого задания свой: out["days"][sub.id]."""
     remind_h = float(await get_num(session, "review_remind_hours")) or 24
     auto = await get_num(session, "auto_approve") > 0
     now = utcnow()
-    out: dict = {"remind": [], "escalate": [], "auto": [], "days": {}}
+    out: dict = {"remind": [], "decide": [], "auto": [], "days": {}}
     subs = (await session.execute(select(Submission).where(Submission.status == "submitted"))).scalars().all()
     for sub in subs:
         days = await review_days_for(session, await session.get(Task, sub.task_id))
         out["days"][sub.id] = days
         hours = (now - (sub.submitted_at or sub.started_at)).total_seconds() / 3600
-        if auto and hours >= days * 24:
-            out["auto"].append(sub)
-        elif sub.review_stage < 2 and hours >= max(remind_h, days * 24 - 12):
-            sub.review_stage = 2
-            out["escalate"].append(sub)
+        if hours >= days * 24:
+            if auto:
+                out["auto"].append(sub)
+            elif sub.review_stage < 3 and (sub.review_snooze_until is None or now >= sub.review_snooze_until):
+                sub.review_stage = 3
+                out["decide"].append(sub)
         elif sub.review_stage < 1 and hours >= remind_h:
             sub.review_stage = 1
             out["remind"].append(sub)

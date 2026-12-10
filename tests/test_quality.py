@@ -214,8 +214,33 @@ async def test_stale_reviews_auto_approve_and_digest():
         assert any("ждёт проверки больше 25 ч" in t for t in tg.texts_to(MANAGER))
         await age(61)
         await SCH.check_reviews(bot, sm)
-        assert any("Зависшая проверка" in t for t in tg.texts_to(ADMIN))
+        assert not tg.texts_to(ADMIN)  # до срока админа не дёргаем
+        # срок вышел: по умолчанию не принимаем сами — спрашиваем админа с кнопками
         await age(73)
+        await SCH.check_reviews(bot, sm)
+        await SCH.check_reviews(bot, sm)
+        asks = [m for m in tg.calls if getattr(m, "chat_id", None) == ADMIN and "дольше срока" in (getattr(m, "text", "") or "")]
+        assert len(asks) == 1
+        data = [b.callback_data for row in asks[0].reply_markup.inline_keyboard for b in row]
+        assert {d.split(":")[1] for d in data if d} == {"ok", "no", "nudge", "wait"}
+        async with sm() as s:
+            sub = (await s.execute(S.select(Submission).where(Submission.user_id == W1))).scalars().one()
+            assert sub.status == "submitted"
+            S.snooze_review(sub, 24)  # «подождать ещё сутки»
+            await s.commit()
+        await SCH.check_reviews(bot, sm)
+        assert len([m for m in tg.calls if getattr(m, "chat_id", None) == ADMIN and "дольше срока" in (getattr(m, "text", "") or "")]) == 1
+        async with sm() as s:
+            sub = (await s.execute(S.select(Submission).where(Submission.user_id == W1))).scalars().one()
+            sub.review_snooze_until = utcnow() - timedelta(minutes=1)  # сутки прошли
+            await s.commit()
+        await SCH.check_reviews(bot, sm)
+        assert len([m for m in tg.calls if getattr(m, "chat_id", None) == ADMIN and "дольше срока" in (getattr(m, "text", "") or "")]) == 2
+
+        # если админ сам включил автопринятие — как раньше
+        async with sm() as s:
+            await S.set_setting(s, "auto_approve", "1")
+            await s.commit()
         await SCH.check_reviews(bot, sm)
         async with sm() as s:
             sub = (await s.execute(S.select(Submission).where(Submission.user_id == W1))).scalars().one()

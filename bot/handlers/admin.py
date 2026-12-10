@@ -12,7 +12,7 @@ from .. import keyboards as kb
 from .. import notify
 from .. import services as S
 from .. import texts as T
-from ..db import Reminder, Ticket, User, Withdrawal
+from ..db import Reminder, Submission, Task, Ticket, User, Withdrawal
 from ..filters import StaffFilter, free_text, not_menu
 from ..states import AdminForm
 from ..utils import broadcast_copy, h, send_safe, user_label
@@ -239,6 +239,116 @@ async def ticket_answer_photo(message: Message, bot: Bot, session, sessionmaker,
     await session.commit()
     ok = await notify.ticket_answer(bot, sessionmaker, t, message.caption or "📷 Фото")
     await message.answer("✅ Ответ отправлен" if ok else "Пользователь заблокировал бота, ответ не доставлен")
+
+
+# ------------------------------------------------------------------ просроченные проверки: решает админ
+
+
+OVERDUE_REASONS = ["Не по инструкции", "Скриншот не подходит", "Неполный ответ", "Задание не выполнено"]
+
+
+async def _overdue_sub(call: CallbackQuery, session) -> Submission | None:
+    sub = await session.get(Submission, int(call.data.split(":")[2]))
+    if not sub or sub.status != "submitted":
+        await call.answer("Этот отчёт уже проверили", show_alert=True)
+        try:
+            await call.message.edit_reply_markup(reply_markup=None)
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+    return sub
+
+
+async def _overdue_done(call: CallbackQuery, note: str) -> None:
+    try:
+        await call.message.edit_text(f"{call.message.html_text}\n\n{note}", reply_markup=None)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+@router.callback_query(F.data.startswith("sr:ok:"))
+async def cb_overdue_ok(call: CallbackQuery, bot: Bot, session, sessionmaker, user):
+    sub = await _overdue_sub(call, session)
+    if not sub:
+        return
+    result = await S.approve_submission(session, sub.id, user.id)
+    if not result.ok:
+        await call.answer("Этот отчёт уже проверили", show_alert=True)
+        return
+    await session.commit()
+    await call.answer("✅ Принято")
+    await _overdue_done(call, f"✅ Принят: {h(user.full_name)}")
+    await notify.review_result(bot, session, sessionmaker, result, approved=True)
+
+
+@router.callback_query(F.data.startswith("sr:no:"))
+async def cb_overdue_no(call: CallbackQuery, session):
+    sub = await _overdue_sub(call, session)
+    if not sub:
+        return
+    rows = [[kb.ib(r, f"sr:rr:{sub.id}:{i}")] for i, r in enumerate(OVERDUE_REASONS)]
+    rows.append([kb.ib("Без причины", f"sr:rr:{sub.id}:-1"), kb.ib("⬅️ Назад", f"sr:back:{sub.id}")])
+    await call.answer("Почему отклоняешь?")
+    await call.message.edit_reply_markup(reply_markup=kb.ikb(*rows))
+
+
+@router.callback_query(F.data.startswith("sr:back:"))
+async def cb_overdue_back(call: CallbackQuery, session):
+    sub = await _overdue_sub(call, session)
+    if not sub:
+        return
+    _, markup = await notify.overdue_review(session, sub, 0)
+    await call.answer()
+    await call.message.edit_reply_markup(reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("sr:rr:"))
+async def cb_overdue_reject(call: CallbackQuery, bot: Bot, session, sessionmaker, user):
+    sub = await _overdue_sub(call, session)
+    if not sub:
+        return
+    idx = int(call.data.split(":")[3])
+    reason = OVERDUE_REASONS[idx] if 0 <= idx < len(OVERDUE_REASONS) else ""
+    result = await S.reject_submission(session, sub.id, user.id, reason)
+    if not result.ok:
+        await call.answer("Этот отчёт уже проверили", show_alert=True)
+        return
+    await session.commit()
+    await call.answer("❌ Отклонено")
+    await _overdue_done(call, f"❌ Отклонён: {h(user.full_name)}" + (f" · {h(reason)}" if reason else ""))
+    await notify.review_result(bot, session, sessionmaker, result, approved=False)
+
+
+@router.callback_query(F.data.startswith("sr:nudge:"))
+async def cb_overdue_nudge(call: CallbackQuery, bot: Bot, session, sessionmaker):
+    sub = await _overdue_sub(call, session)
+    if not sub:
+        return
+    task = await session.get(Task, sub.task_id)
+    owner = await session.get(User, task.created_by) if task.created_by else None
+    if not owner or owner.role != "manager":
+        await call.answer("Это твоё задание — менеджера нет", show_alert=True)
+        return
+    worker = await session.get(User, sub.user_id)
+    S.snooze_review(sub, 24)  # если менеджер так и не проверит — спросим тебя снова через сутки
+    await session.commit()
+    hours = int((S.utcnow() - (sub.submitted_at or sub.started_at)).total_seconds() // 3600)
+    btn = notify.webapp_button("📋 Открыть проверку", "staff/reviews")
+    ok = await send_safe(bot, owner.id, T.REVIEW_NUDGE.format(title=h(task.title), worker=user_label(worker), hours=hours),
+                         reply_markup=notify._kb([btn]) if btn else None, sessionmaker=sessionmaker)
+    await call.answer("🔔 Напомнили менеджеру" if ok else "Менеджер заблокировал бота", show_alert=not ok)
+    await _overdue_done(call, "🔔 Напомнили менеджеру. Если не проверит — спрошу тебя снова через сутки.")
+
+
+@router.callback_query(F.data.startswith("sr:wait:"))
+async def cb_overdue_wait(call: CallbackQuery, session):
+    sub = await _overdue_sub(call, session)
+    if not sub:
+        return
+    S.snooze_review(sub, 24)
+    await session.commit()
+    await call.answer("⏳ Подождём сутки")
+    await _overdue_done(call, "⏳ Ждём ещё сутки. Если отчёт так и не проверят — спрошу снова.")
 
 
 # ------------------------------------------------------------------ рассылка

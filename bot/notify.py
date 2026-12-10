@@ -139,6 +139,27 @@ async def part_paid(bot: Bot, session, sessionmaker, part, w: Withdrawal, done: 
         await parts_owed(bot, session, sessionmaker, w, only_part=part.id)
 
 
+async def overdue_review(session, sub: Submission, days: float) -> tuple[str, InlineKeyboardMarkup]:
+    """Админу: отчёт ждёт дольше срока — решить вручную."""
+    task = await session.get(Task, sub.task_id)
+    worker = await session.get(User, sub.user_id)
+    owner = await session.get(User, task.created_by) if task.created_by else None
+    is_mgr = bool(owner and owner.role == "manager")
+    hours = int((S.utcnow() - (sub.submitted_at or sub.started_at)).total_seconds() // 3600)
+    text = T.REVIEW_OVERDUE.format(
+        title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker),
+        manager=user_label(owner) if is_mgr else "твоё задание", sent=f"{S.to_local(sub.submitted_at or sub.started_at):%d.%m %H:%M}",
+        hours=hours, days=f"{days:g}")
+    rows = [[kb.ib("✅ Принять", f"sr:ok:{sub.id}"), kb.ib("❌ Отклонить", f"sr:no:{sub.id}")]]
+    if is_mgr:
+        rows.append([kb.ib("🔔 Напомнить менеджеру", f"sr:nudge:{sub.id}")])
+    rows.append([kb.ib("⏳ Подождать ещё сутки", f"sr:wait:{sub.id}")])
+    open_btn = webapp_button("📋 Посмотреть отчёт", "staff/reviews")
+    if open_btn:
+        rows.append([open_btn])
+    return text, _kb(*rows)
+
+
 def rating_kb(sub_id: int) -> InlineKeyboardMarkup:
     return kb.ikb([kb.ib("★" * n, f"rate:{sub_id}:{n}") for n in range(1, 6)])
 

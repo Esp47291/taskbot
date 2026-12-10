@@ -61,14 +61,13 @@ async def run_reminders(bot: Bot, sessionmaker: async_sessionmaker) -> None:
 
 
 async def check_reviews(bot: Bot, sessionmaker: async_sessionmaker) -> None:
-    """Зависшие проверки: напоминание менеджеру → сигнал админу → автопринятие."""
+    """Зависшие проверки: напоминание менеджеру; срок вышел — админу вопрос с кнопками (или автопринятие, если включено)."""
     async with sessionmaker() as session:
         stale = await S.stale_reviews(session)
-        if not (stale["remind"] or stale["escalate"] or stale["auto"]):
+        if not (stale["remind"] or stale["decide"] or stale["auto"]):
             await session.commit()
             return
         days_of = stale["days"]  # у каждого задания свой срок проверки
-        auto_on = await S.get_num(session, "auto_approve") > 0
         approved = []
         for sub in stale["auto"]:
             res = await S.approve_submission(session, sub.id, 0)
@@ -77,24 +76,19 @@ async def check_reviews(bot: Bot, sessionmaker: async_sessionmaker) -> None:
         await session.commit()
         btn = notify.webapp_button("📋 Открыть проверку", "staff/reviews")
         markup = notify._kb([btn]) if btn else None
-        for sub in stale["remind"] + stale["escalate"]:
+        for sub in stale["remind"]:
             task = await session.get(Task, sub.task_id)
             worker = await session.get(User, sub.user_id)
             owner = await session.get(User, task.created_by) if task and task.created_by else None
+            if not (owner and owner.role == "manager" and not owner.is_banned):
+                continue  # по своим заданиям админ получит только вопрос, когда выйдет срок
             hours = int((utcnow() - (sub.submitted_at or sub.started_at)).total_seconds() // 3600)
-            days = days_of.get(sub.id, 3)
-            if sub in stale["remind"]:
-                text = T.REVIEW_REMIND.format(hours=hours, title=h(task.title), worker=user_label(worker), days=f"{days:g}")
-                if owner and owner.role == "manager" and not owner.is_banned:
-                    await send_safe(bot, owner.id, text, reply_markup=markup, sessionmaker=sessionmaker)
-                else:
-                    await notify_staff(bot, session, text, markup, admins_only=True)
-            else:
-                left = max(1, int(days * 24 - hours))
-                auto = T.REVIEW_AUTO_NOTE.format(left=left) if auto_on else T.REVIEW_AUTO_OFF
-                text = T.REVIEW_ESCALATE.format(title=h(task.title), worker=user_label(worker),
-                                                manager=user_label(owner) if owner else "—", hours=hours, auto=auto)
-                await notify_staff(bot, session, text, markup, admins_only=True)
+            text = T.REVIEW_REMIND.format(hours=hours, title=h(task.title), worker=user_label(worker),
+                                          days=f"{days_of.get(sub.id, 3):g}")
+            await send_safe(bot, owner.id, text, reply_markup=markup, sessionmaker=sessionmaker)
+        for sub in stale["decide"]:
+            text, kb_ = await notify.overdue_review(session, sub, days_of.get(sub.id, 3))
+            await notify_staff(bot, session, text, kb_, admins_only=True)
         for res in approved:
             await notify.review_result(bot, session, sessionmaker, res, approved=True)
             task = await session.get(Task, res.submission.task_id)

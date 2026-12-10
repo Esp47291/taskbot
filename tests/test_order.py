@@ -107,6 +107,7 @@ async def test_feed_order_review_status_and_days():
                 row = await s.get(Submission, sub.id)
                 row.submitted_at = S.utcnow() - timedelta(days=2)
             await s.execute(W.Task.__table__.update().where(W.Task.id == q2).values(review_days=7))
+            await S.set_setting(s, "auto_approve", "1")  # автопринятие включено явно
             await s.commit()
             stale = await S.stale_reviews(s)
             assert [x.task_id for x in stale["auto"]] == [short]

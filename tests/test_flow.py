@@ -320,3 +320,51 @@ async def test_revise_in_chat(env):
         sub = await s.get(Submission, 2)
         assert sub.status == "in_progress" and sub.revision_step == 0 and sub.revision_note == "Ссылка не открывается, пришли новую"
     assert any("Этап 1 вернули на доработку" in t for t in tg.texts_to(ADMIN))
+
+
+async def test_overdue_review_buttons(env):
+    """Отчёт ждёт дольше срока: админ решает кнопками — напомнить менеджеру, отклонить, принять."""
+    from bot import services as S
+    from bot.db import SubmissionStep
+
+    feed, tg, sm = env
+    MAN = INVITER
+    for uid in (ADMIN, MAN, WORKER):
+        await feed(msg(uid, "/start"))
+    async with sm() as s:
+        (await s.get(User, MAN)).role = "manager"
+        t = Task(title="Отзыв о салоне", category="Отзывы", description="", price=Decimal(90), status="active",
+                 created_by=MAN, min_seconds=0, instruction="", proof_type="any")
+        s.add(t)
+        await s.flush()
+        await S.set_steps(s, t, [{"title": "Отзыв", "instruction": "", "proof_type": "text"}])
+        for _ in range(2):
+            sub = Submission(task_id=t.id, user_id=WORKER, reward=Decimal(90), status="submitted",
+                             submitted_at=S.utcnow() - S.timedelta(days=5), step_index=1)
+            s.add(sub)
+            await s.flush()
+            s.add(SubmissionStep(submission_id=sub.id, position=0, title="Отзыв", proof_text="Готово"))
+        await s.commit()
+
+    await feed(cb(MAN, "sr:ok:1"))  # кнопки — только у админа
+    async with sm() as s:
+        assert (await s.get(Submission, 1)).status == "submitted"
+
+    await feed(cb(ADMIN, "sr:nudge:1"))
+    assert any("Админ просит проверить" in t for t in tg.texts_to(MAN))
+    async with sm() as s:
+        sub = await s.get(Submission, 1)
+        assert sub.status == "submitted" and sub.review_snooze_until and sub.review_stage == 1
+
+    await feed(cb(ADMIN, "sr:no:1"))
+    assert "sr:rr:1:0" in tg.last_markup_data() and "sr:back:1" in tg.last_markup_data()
+    await feed(cb(ADMIN, "sr:rr:1:0"))
+    async with sm() as s:
+        sub = await s.get(Submission, 1)
+        assert sub.status == "rejected" and sub.reject_reason == "Не по инструкции"
+
+    await feed(cb(ADMIN, "sr:ok:2"))
+    await feed(cb(ADMIN, "sr:ok:2"))  # повтор не начисляет дважды
+    async with sm() as s:
+        assert (await s.get(Submission, 2)).status == "approved"
+        assert (await s.get(User, WORKER)).balance == Decimal("90.00")

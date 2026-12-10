@@ -128,7 +128,8 @@ class Submission(Base):
     revision_at: Mapped[datetime | None] = mapped_column(DateTime)
     revisions: Mapped[int] = mapped_column(Integer, default=0)
     # Зависшая проверка: 0 — ничего, 1 — напомнили менеджеру, 2 — сообщили админу
-    review_stage: Mapped[int] = mapped_column(Integer, default=0)
+    review_stage: Mapped[int] = mapped_column(Integer, default=0)  # 1 — напомнили менеджеру, 3 — спросили админа
+    review_snooze_until: Mapped[datetime | None] = mapped_column(DateTime)  # админ сказал «подождать» — до когда
 
 
 class CooldownRule(Base):
@@ -439,6 +440,7 @@ MIGRATIONS_PG = [
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS revision_at TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS revisions INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS review_stage INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS review_snooze_until TIMESTAMP",
     "ALTER TABLE submission_steps ADD COLUMN IF NOT EXISTS phash VARCHAR(16)",
     "CREATE INDEX IF NOT EXISTS ix_submission_steps_phash ON submission_steps (phash)",
 ]
@@ -481,6 +483,10 @@ async def init_db(engine: AsyncEngine) -> None:
             if not (await conn.execute(text("SELECT 1 FROM settings WHERE key = 'mig_stars_16'"))).first():
                 await conn.execute(text("UPDATE settings SET value = '1.6' WHERE key = 'stars_rub_rate' AND value = '1.65'"))
                 await conn.execute(text("INSERT INTO settings (key, value) VALUES ('mig_stars_16', '1')"))
+            # автопринятие выключаем: просроченные отчёты решает админ кнопками (один раз; включить можно в настройках)
+            if not (await conn.execute(text("SELECT 1 FROM settings WHERE key = 'mig_auto_off'"))).first():
+                await conn.execute(text("UPDATE settings SET value = '0' WHERE key = 'auto_approve'"))
+                await conn.execute(text("INSERT INTO settings (key, value) VALUES ('mig_auto_off', '1')"))
             # старые сообщения: сторона по отправителю
             await conn.execute(text(
                 "UPDATE messages SET from_staff = TRUE WHERE from_staff = FALSE AND sender_id <> worker_id"
