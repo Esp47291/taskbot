@@ -36,6 +36,7 @@ from .db import (
     UserDay,
     Withdrawal,
     PayoutPart,
+    CategoryRule,
     utcnow,
 )
 
@@ -2325,3 +2326,57 @@ async def ensure_training_task(session: AsyncSession) -> Task | None:
     await set_steps(session, task, [dict(st) for st in TRAINING_STEPS])
     await set_setting(session, "training_task_id", str(task.id))
     return task
+
+
+RULES_EXAMPLE = (
+    "• Отзыв нельзя удалять и менять — никогда. Удалённый отзыв — списание оплаты и блок.\n"
+    "• Один отзыв на одно место. На одной площадке — не чаще раза в 3 дня.\n"
+    "• Пиши своими словами, без копирования примеров и чужих отзывов.\n"
+    "• Только со своего аккаунта, где видно имя. Аккаунт не новый и не пустой.\n"
+    "• Скрин — после публикации: виден отзыв, имя и дата."
+)
+
+
+async def category_rules(session: AsyncSession, category: str) -> str:
+    row = await session.get(CategoryRule, (category or "")[:64])
+    return row.text if row else ""
+
+
+async def all_rules(session: AsyncSession) -> list[dict]:
+    rows = (await session.execute(select(CategoryRule).order_by(CategoryRule.category))).scalars().all()
+    return [{"category": r.category, "text": r.text} for r in rows]
+
+
+async def set_category_rules(session: AsyncSession, category: str, text: str) -> None:
+    category = category.strip()[:64]
+    row = await session.get(CategoryRule, category)
+    text = text.strip()[:3000]
+    if not text:
+        if row:
+            await session.delete(row)
+    elif row:
+        row.text = text
+    else:
+        session.add(CategoryRule(category=category, text=text))
+    await session.flush()
+
+
+def task_auto_rules(task: Task) -> list[str]:
+    """Правила, которые следуют из настроек задания."""
+    out = []
+    if task.hold_days:
+        out.append(f"Оплата ждёт {task.hold_days} {plural_days(task.hold_days)}: потом проверим, что отзыв на месте. "
+                   "Удалишь — оплату спишем.")
+    return out
+
+
+def plural_days(n: int) -> str:
+    return "день" if n % 10 == 1 and n % 100 != 11 else "дня" if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else "дней"
+
+
+async def first_in_category(session: AsyncSession, user_id: int, task: Task) -> bool:
+    """Первое задание этой сферы у человека (не считая текущего)."""
+    n = (await session.execute(
+        select(func.count(Submission.id)).join(Task, Task.id == Submission.task_id)
+        .where(Submission.user_id == user_id, Task.category == task.category))).scalar_one()
+    return n <= 1

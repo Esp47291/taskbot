@@ -179,6 +179,7 @@ async def cb_start(call: CallbackQuery, session, user):
     task = await session.get(Task, sub.task_id)
     await call.answer()
     await show_step(call.message, session, sub, task, edit=True)
+    await notify.rules_first_time(call.bot, session, user.id, task)
 
 
 @router.callback_query(F.data.startswith("giveup:"))

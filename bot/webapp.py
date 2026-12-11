@@ -166,6 +166,8 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
     }
     out["review_days"] = await S.review_days_for(session, t)
     if full:
+        out["rules"] = await S.category_rules(session, t.category)
+        out["rules_auto"] = S.task_auto_rules(t)
         cd_hours, cd_scope, _ = await S.task_cooldown(session, t)
         out["cooldown"] = {"hours": cd_hours, "scope": cd_scope, "category": t.category} if cd_hours else None
     if reveal:
@@ -401,12 +403,31 @@ async def task_start(request: web.Request) -> web.Response:
         hit = await S.cooldown_hit(session, user.id, task)
         if hit and hit["mode"] == "warn":
             raise ApiError("similar_warn", 409, text=hit["text"])
-    _, err = await S.start_task(session, user.id, task_id)
+    sub, err = await S.start_task(session, user.id, task_id)
     if err == "take_blocked":
         raise ApiError(err, 409, until=iso(await S.take_blocked_until(session, user.id)))
     if err:
         raise ApiError(err, 409)
+    await notify.rules_first_time(request.app[BOT], session, user.id, task or await session.get(Task, task_id))
     return web.json_response({"current": await current_json(session, user.id)})
+
+
+async def rules_public(request: web.Request) -> web.Response:
+    return web.json_response({"rules": await S.all_rules(request["session"])})
+
+
+async def staff_rules(request: web.Request) -> web.Response:
+    require_admin(request)
+    session = request["session"]
+    if request.method == "POST":
+        data = await body(request)
+        cat = str(data.get("category") or "").strip()
+        if not cat:
+            raise ApiError("bad_field", 400, field="category")
+        await S.set_category_rules(session, cat, str(data.get("text") or ""))
+    cats = sorted(set((await session.execute(
+        select(Task.category).where(Task.status != "deleted").distinct())).scalars()))
+    return web.json_response({"rules": await S.all_rules(session), "categories": cats, "example": S.RULES_EXAMPLE})
 
 
 async def task_hide(request: web.Request) -> web.Response:
@@ -2318,6 +2339,9 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post("/api/details", set_details)
     r.add_post("/api/withdraw", withdraw)
     r.add_get("/api/friends", friends)
+    r.add_get("/api/rules", rules_public)
+    r.add_get("/api/staff/rules", staff_rules)
+    r.add_post("/api/staff/rules", staff_rules)
     r.add_get("/api/threads", threads_list)
     r.add_get("/api/holds", my_holds)
     r.add_post(r"/api/holds/{sub_id:\d+}/confirm", hold_confirm)

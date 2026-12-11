@@ -128,6 +128,7 @@ html.lite *,html.lite *::before{transition:none!important;animation:none!importa
 details.grp{background:rgba(255,255,255,.45);border:1px solid rgba(196,74,110,.12);border-radius:20px;padding:12px 14px}
 details.grp summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:12px;cursor:pointer}
 details.grp summary::-webkit-details-marker{display:none}
+details.rules summary::-webkit-details-marker,#bulkBox summary::-webkit-details-marker{display:none}
 details.grp .chev{display:inline-flex;transition:transform .2s ease-out}details.grp[open]>summary .chev{transform:rotate(180deg)}
 details.grp .card{box-shadow:none}details.grp details.grp{background:rgba(196,74,110,.04)}
 @media (prefers-reduced-motion:reduce){details.grp .chev{transition:none}}
@@ -540,7 +541,8 @@ async function viewWelcome() {
     <div class="card col" style="gap:14px"><h2>Как это работает</h2>
       ${step(1, 'Выбери задание', 'Оценить дизайн, пройти опрос или UX-тест. Цена и время видны сразу.')}
       ${step(2, 'Сделай по шагам', 'На каждом этапе — понятная инструкция. Пришли скриншот или короткий ответ.')}
-      ${step(3, 'Получи деньги', `Менеджер проверит до ${me.review_days} дн., деньги придут на баланс. Вывод от ${rub(me.min_withdraw)}.`)}</div>
+      ${step(3, 'Получи деньги', `Менеджер проверит до ${me.review_days} дн., деньги придут на баланс. Вывод от ${rub(me.min_withdraw)}.`)}
+      <a class="small" href="#/rules" style="color:var(--accent)">Правила по сферам →</a></div>
     <a class="btn ghost wide" href="#/">Все задания</a>
   </div>`, 'tasks');
 }
@@ -571,12 +573,27 @@ async function viewTask(id) {
       <div class="row" style="gap:10px;align-items:flex-start;background:var(--gradsoft);border-radius:14px;padding:10px 12px">${ICON.lock || '🔒'}<span class="small" style="color:var(--ink2);line-height:1.45">Этапы и подробная инструкция откроются, когда начнёшь задание. Если передумаешь — можно отказаться.</span></div>
     </div>
     <span class="small muted" style="padding:0 4px">После старта есть ${timeout_min} мин. Проверка до ${t.review_days || state.me.review_days} дн.${t.cooldown ? ` Снова взять ${t.cooldown.scope === 'category' ? `задание из сферы «${esc(t.cooldown.category)}»` : 'такое задание'} можно через ${cdPeriod(t.cooldown.hours)} после выполнения.` : ''}${state.me.refuse && state.me.refuse.free_left === 0 && !takeBlocked(state.me) ? ' Сегодня ты уже отказывался от задания: следующий отказ закроет взятие заданий на ' + state.me.refuse.block_hours + ' ч.' : ''}</span>
+    ${rulesCard(t, true)}
     ${similar ? `<div class="warnbox"><b>Похожее задание было недавно</b><span>${esc(similar.text)}</span></div>` : ''}
     ${takeBlocked(state.me) ? `<button class="btn wide" disabled>Можно взять ${untilTxt(takeBlocked(state.me))}</button>` : `<button class="btn wide" data-action="start" data-id="${t.id}">Начать задание</button>`}
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn link" data-action="hide" data-id="${t.id}">Больше не показывать</button><a class="btn link" href="#/support/manager/${t.id}">Пожаловаться</a></div>
   </div>`, null, true);
 }
 
+// правила сферы: перед взятием — открыты, на этапе — свёрнуты
+const rulesCard = (t, open) => !t.rules && !(t.rules_auto || []).length ? '' : `<details class="card col rules" ${open ? 'open' : ''} style="gap:8px;border:1px solid rgba(196,74,110,.25)">
+  <summary style="cursor:pointer;list-style:none;font-weight:700">📌 Правила сферы «${esc(t.category)}»</summary>
+  ${t.rules ? `<p class="pre small" style="margin:8px 0 0;line-height:1.5;color:var(--ink2)">${esc(t.rules)}</p>` : ''}
+  ${(t.rules_auto || []).map((x) => `<p class="small" style="margin:6px 0 0;line-height:1.45;color:#7A4700">⏳ ${esc(x)}</p>`).join('')}
+  <a class="tiny" href="#/rules" style="color:var(--accent);margin-top:6px;display:inline-block">Правила всех сфер →</a></details>`;
+async function viewRules() {
+  render(skeleton(), null, true);
+  const { rules } = await api('/api/rules');
+  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px"><h1 style="font-size:24px">Правила</h1>
+    <span class="small muted" style="line-height:1.45">Для каждой сферы — свои. Нарушение — отказ в оплате или её списание.</span>
+    ${rules.length ? rules.map((r) => `<div class="card col" style="gap:6px"><b>${esc(r.category)}</b><p class="pre small" style="margin:0;line-height:1.5;color:var(--ink2)">${esc(r.text)}</p></div>`).join('') : '<div class="card empty">Особых правил пока нет — достаточно инструкций в заданиях</div>'}
+    <button class="btn ghost" onclick="history.back()">Назад</button></div>`, null, true);
+}
 function proofSummary(proofs, count = true) {
   const n = proofs.length, kinds = [...new Set(proofs.filter((p) => p !== 'none'))];
   return (count ? `<span class="tag">${n} ${plural(n, 'этап', 'этапа', 'этапов')}</span>` : '') + (kinds.length ? kinds.map((k) => `<span class="tag">${PROOF[k]}</span>`).join('') : '<span class="tag">без отчёта</span>');
@@ -610,6 +627,7 @@ async function viewWork() {
     ${needText ? `<label class="f">${st.proof === 'text' ? 'Ответ' : 'Комментарий'}<textarea id="text" rows="4" placeholder="Напиши здесь"></textarea></label>` : ''}
     ${st.proof === 'none' ? `<div class="card small muted">На этом этапе отчёт не нужен. Выполни инструкцию и нажми «Готово».</div>` : ''}
     <button class="btn wide" id="send" data-action="send-step">${idx === t.steps.length - 1 || cur.revision ? 'Отправить на проверку' : st.proof === 'none' ? 'Готово, дальше' : 'Подтвердить этап'}</button>
+    ${rulesCard(t, false)}
     <div class="row" style="justify-content:center"><a class="btn link" href="#/chat/${t.id}/${me.user.id}">Написать менеджеру</a><button class="btn link" data-action="giveup">Отказаться</button></div>
   </div>`, null, true);
   let left = cur.seconds_left;
@@ -952,11 +970,11 @@ async function viewStaff() {
   if (me.is_admin) tabs.splice(1, 0, ['analytics', 'Аналитика']);
   tabs.splice(tabs.findIndex((x) => x[0] === 'tasks') + 1, 0, ['templates', 'Шаблоны']);
   if (!me.is_admin) tabs.push(['payouts', 'Выплаты']);
-  if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['ratings', 'Оценки'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Отлёжка'], ['settings', 'Настройки']);
+  if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['ratings', 'Оценки'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Отлёжка'], ['rules', 'Правила'], ['settings', 'Настройки']);
   if (!tabs.some(([k]) => k === state.staffTab)) state.staffTab = 'overview';
   const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="tag">${me.is_admin ? 'админ' : 'менеджер'}</span></div>
     <div class="chips" id="stabs" role="tablist" aria-label="Разделы панели">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" role="tab" aria-selected="${state.staffTab === k}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
-  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, ratings: staffRatings, templates: staffTemplates, payouts: me.is_admin ? staffPayouts : staffMyPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, settings: staffSettings }[state.staffTab];
+  const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, ratings: staffRatings, templates: staffTemplates, payouts: me.is_admin ? staffPayouts : staffMyPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, rules: staffRules, settings: staffSettings }[state.staffTab];
   const body = await fn();
   render(head + `<div id="staffbody" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
   const on = document.querySelector('#stabs .chip.on'); if (on) { const row = on.parentElement; row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2); }
@@ -1329,7 +1347,7 @@ const dupHtml = (s) => s.dups && s.dups.length ? flagHtml(s.dups.map((d) => `${d
 // качество работы: менеджер по желанию ставит оценку при приёмке; из оценок складывается % исполнителя
 state.qual = state.qual || {};
 const qualPct = (q) => q && q.pct != null ? ` · качество ${q.pct}%` : '';
-const qualRow = (id) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap" data-qual="${id}"><span class="tiny muted">Качество работы:</span>${[[2, '👍 Отлично'], [1, '👌 Норм'], [0, '👎 Слабо']].map(([v, l]) => `<button class="chip sm ${state.qual[id] === v ? 'on' : ''}" data-action="qual" data-id="${id}" data-v="${v}" aria-pressed="${state.qual[id] === v}">${l}</button>`).join('')}</div>`;
+const qualRow = (id) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap" data-qual="${id}"><span class="tiny muted">Качество:</span>${[[2, '👍 Отлично'], [1, '👌 Норм'], [0, '👎 Слабо']].map(([v, l]) => `<button class="chip sm ${state.qual[id] === v ? 'on' : ''}" data-action="qual" data-id="${id}" data-v="${v}" aria-pressed="${state.qual[id] === v}">${l}</button>`).join('')}</div>`;
 const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
   ${r.similar ? `<div class="warnbox"><b>⚠ Похожее задание недавно</b><span>${esc(r.similar)}</span></div>` : ''}
   ${r.worker.flag ? flagHtml(r.worker.flag.reasons, r.worker.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}`;
@@ -1518,6 +1536,17 @@ async function viewQuickReview() {
   <div class="wizbar" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" data-action="qr" data-k="revise" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" data-action="qr" data-k="reject">Отклонить</button><button class="btn soft" data-action="qr" data-k="approve">Принять</button></div>`, null, true);
   document.body.classList.add('has-wizbar');
   document.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches();
+}
+async function staffRules() {
+  const d = await api('/api/staff/rules'); state.rulesEx = d.example;
+  const have = new Map(d.rules.map((r) => [r.category, r.text]));
+  const cats = [...new Set([...d.categories, ...have.keys()])].sort((a, b) => (have.has(b) - have.has(a)) || a.localeCompare(b, 'ru'));
+  return `<div class="tip">Правила сферы видит исполнитель: перед тем как взять задание, на каждом этапе (свёрнуто) и в боте — когда берёт первое задание этой сферы. Пусто — правил нет.</div>
+    ${cats.map((c, i) => `<div class="card col" style="gap:8px"><div class="row between"><b>${esc(c)}</b>${have.has(c) ? '<span class="tag">есть правила</span>' : ''}</div>
+      <textarea id="rule${i}" rows="${have.has(c) ? 6 : 3}" maxlength="3000" placeholder="Например: отзыв нельзя удалять; не чаще раза в 3 дня на одной площадке…">${esc(have.get(c) || '')}</textarea>
+      <div class="row" style="gap:8px">${/отзыв/i.test(c) && !have.has(c) ? `<button class="btn ghost" style="flex:1" data-action="rule-ex" data-i="${i}">Вставить пример</button>` : ''}<button class="btn" style="flex:1" data-action="rule-save" data-i="${i}" data-c="${esc(c)}">Сохранить</button></div></div>`).join('')}
+    <div class="card col" style="gap:8px"><b>Другая сфера</b><input type="text" id="ruleNewCat" maxlength="64" placeholder="Название сферы, как в заданиях">
+      <textarea id="ruleNew" rows="3" maxlength="3000" placeholder="Правила"></textarea><button class="btn" data-action="rule-save" data-i="New">Сохранить</button></div>`;
 }
 async function staffManagers() {
   const days = state.mdays ?? 30;
@@ -2234,6 +2263,10 @@ document.addEventListener('click', async (e) => {
     else if (act === 'hold') { state.edit.hold = +el.dataset.d; document.querySelectorAll('#holdSeg button').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); haptic(); draftSave(); }
     else if (act === 'qual') { const id = el.dataset.id, v = +el.dataset.v; state.qual[id] = state.qual[id] === v ? undefined : v;
       el.parentElement.querySelectorAll('[data-action="qual"]').forEach((b) => { const on = state.qual[id] === +b.dataset.v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); haptic(); }
+    else if (act === 'rule-ex') { const ta = document.getElementById('rule' + el.dataset.i); ta.value = state.rulesEx; ta.rows = 6; haptic(); }
+    else if (act === 'rule-save') { const i = el.dataset.i, cat = i === 'New' ? document.getElementById('ruleNewCat').value.trim() : el.dataset.c;
+      if (!cat) { toast('Впиши название сферы'); return; }
+      el.disabled = true; try { await api('/api/staff/rules', { body: { category: cat, text: document.getElementById('rule' + i).value } }); haptic('ok'); toast('Правила сохранены'); viewStaff(); } finally { el.disabled = false; } }
     else if (act === 'mdays') { state.mdays = +el.dataset.d; haptic(); viewStaff(); }
     else if (act === 'hold-res') { if (el.dataset.a === 'fail' && !(await confirmTg('Отзыв удалён? Оплату за задание спишем с баланса исполнителя.'))) return; el.disabled = true; try { await api(`/api/staff/holds/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' }); haptic('ok'); toast(el.dataset.a === 'ok' ? 'Деньги исполнителя свободны' : 'Оплата списана'); clearTimers(); viewStaff(); } finally { el.disabled = false; } }
     else if (act === 'hold-send') { const k = 'h' + el.dataset.id; if (!state.att[k]) { toast('Прикрепи скриншот отзыва'); return; } el.disabled = true; try { const t = document.getElementById('hn' + el.dataset.id); await api(`/api/holds/${el.dataset.id}/confirm`, { body: withPhoto(k, { text: t ? t.value.trim() : '' }) }); state.att[k] = null; haptic('ok'); toast('Спасибо! Менеджер проверит'); state.me = null; viewHolds(); } finally { el.disabled = false; } }
@@ -2408,6 +2441,7 @@ async function route() {
     else if (p[0] === 'done') viewDone();
     else if (p[0] === 'wallet') await viewWallet();
     else if (p[0] === 'holds') await viewHolds();
+    else if (p[0] === 'rules') await viewRules();
     else if (p[0] === 'friends') await viewFriends();
     else if (p[0] === 'chats') await viewChats();
     else if (p[0] === 'chat') await viewChat(p[1], p[2], p[3] === 'staff');

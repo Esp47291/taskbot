@@ -174,6 +174,16 @@ def _mark_published(mapper, connection, task: Task) -> None:
         task.published_at = utcnow()
 
 
+class CategoryRule(Base):
+    """Правила сферы (категории заданий): показываем перед взятием, на этапе и в боте при первом задании сферы."""
+
+    __tablename__ = "category_rules"
+
+    category: Mapped[str] = mapped_column(String(64), primary_key=True)
+    text: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class Attachment(Base):
     """Фото в чате или обращении: пересобранный JPEG (до 1600 px) файлом на диске (path), отдаём только участникам.
     data — у старых записей, пока их не перенесли в файлы."""

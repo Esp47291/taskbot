@@ -388,3 +388,13 @@ async def ticket_answer(bot: Bot, sessionmaker, ticket, text: str) -> bool:
 def wallet_kb() -> InlineKeyboardMarkup | None:
     btn = webapp_button("💳 Открыть кошелёк", "wallet")
     return _kb([btn]) if btn else None
+
+
+async def rules_first_time(bot: Bot, session, user_id: int, task: Task | None) -> None:
+    """Первое задание сферы — присылаем её правила в бот, чтобы остались под рукой."""
+    if not task:
+        return
+    text = await S.category_rules(session, task.category)
+    if not text or not await S.first_in_category(session, user_id, task):
+        return
+    await send_safe(bot, user_id, T.RULES_FIRST.format(category=h(task.category), text=h(text)))
