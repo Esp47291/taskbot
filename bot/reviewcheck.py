@@ -40,6 +40,7 @@ GONE_WORDS = ("отзыв удалён", "отзыв удален", "отзыв 
               "review not found", "отзыв был удалён")
 CAPTCHA_WORDS = ("showcaptcha", "smartcaptcha", "checkcaptcha", "captcha-page", "/captcha/", "are you a robot",
                  "вы не робот", "подтвердите, что запросы отправляли вы", "unusual traffic")
+MIN_PAGE = 30_000  # меньше — это заглушка, а не страница с отзывами
 RESULTS = ("found", "missing", "gone", "captcha", "unclear", "error")
 
 
@@ -101,6 +102,9 @@ async def fetch_check(url: str, timeout: float = 15) -> dict:
             out.update(result="gone", note="площадка пишет, что отзыв удалён")
         elif not marker:
             out.update(result="unclear", note="в ссылке нет номера отзыва")
+        elif marker.lower() not in low and len(body) < MIN_PAGE:
+            # заглушка вместо страницы (её собирает браузер) — по ней нельзя сказать, что отзыва нет
+            out.update(result="unclear", note=f"страница пустая ({len(body) // 1024} КБ) — без браузера отзывы не видны")
         elif marker.lower() in low:
             out.update(result="found", note=f"{len(body) // 1024} КБ")
         else:
@@ -207,10 +211,17 @@ async def stats(session: AsyncSession, days: int = 30, owner=None) -> dict:
 
 # ---------------------------------------------------------------- разовая проверка с сервера
 async def _cli(arg: str) -> None:
+    import sys
     if arg.startswith("http"):
         r = await fetch_check(arg)
         print(f"{r['platform']:7} {r['result']:8} http={r['http']} {r['ms']} мс  {r['note']}")
         print("номер отзыва в ссылке:", review_marker(arg) or "нет")
+        if "-v" in sys.argv:
+            import aiohttp
+            async with aiohttp.ClientSession(headers={"User-Agent": UA, "Accept-Language": "ru-RU,ru;q=0.9"}) as http:
+                async with http.get(arg) as r:
+                    print("итоговый адрес:", r.url)
+                    print((await r.text(errors="ignore"))[:1500])
         return
     from .config import settings
     from .db import make_engine, make_sessionmaker

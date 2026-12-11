@@ -40,10 +40,11 @@ def test_verdict_is_careful():
 
 
 async def _site():
-    state = {"has": True}
+    state = {"has": True, "full": True}
 
     async def review(request):
-        body = f"<html><div data-review-id='{PID}'>Отличный кофе</div></html>" if state["has"] else "<html>reviews</html>"
+        pad = "<p>отзыв</p>" * 4000 if state["full"] else ""
+        body = f"<html>{pad}<div data-review-id='{PID}'>Отличный кофе</div></html>" if state["has"] else f"<html>{pad}reviews</html>"
         return web.Response(text=body, content_type="text/html")
 
     async def captcha(request):
@@ -73,6 +74,9 @@ async def test_fetch_check_classifies():
         assert (await RC.fetch_check(u))["result"] == "found"
         state["has"] = False
         assert (await RC.fetch_check(u))["result"] == "missing"
+        state["full"] = False  # пустая заглушка (как отдаёт Яндекс без браузера) — не «отзыва нет», а «непонятно»
+        assert (await RC.fetch_check(u))["result"] == "unclear"
+        state["full"] = True
         assert (await RC.fetch_check(f"{base}/maps/org/x/1/reviews/"))["result"] == "unclear"
         assert (await RC.fetch_check(f"{base}/maps/cap/?reviews%5BpublicId%5D={PID}"))["result"] == "captcha"
         assert (await RC.fetch_check(f"{base}/maps/gone/"))["result"] == "gone"
