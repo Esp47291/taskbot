@@ -13,7 +13,7 @@ case "$1" in
   test)
     [ -n "$2" ] || { echo "Нужна ссылка: bash checker.sh test \"https://…\""; exit 1; }
     echo "Собираю браузер (первый раз 3–5 минут)…"
-    docker compose --profile checker build -q checker
+    docker compose --profile checker build checker
     docker compose --profile checker run --rm --no-deps checker python /agent/review_agent.py test "$2"
     echo "Память сейчас:"; free -m | head -2
     ;;
