@@ -964,13 +964,54 @@ def _validate_task(data: dict, partial: bool) -> dict:
 
 async def staff_task_create(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
-    data = _validate_task(await body(request), partial=False)
+    raw = await body(request)
+    data = _validate_task(raw, partial=False)
     steps = data.pop("steps")
-    task = Task(created_by=user.id, status=data.pop("status", "draft"), instruction="", proof_type="any", **data)
-    session.add(task)
-    await session.flush()
-    await S.set_steps(session, task, steps)
-    return web.json_response({"task": await staff_task_json(session, task)})
+    status = data.pop("status", "draft")
+    # массово: одна ссылка — одно задание, ссылка встаёт в выбранный этап
+    links = _bulk_links(raw.get("bulk_links"))
+    if not links:
+        links = [None]
+    try:
+        at = int(raw.get("bulk_step") or 1) - 1
+    except (TypeError, ValueError):
+        at = 0
+    if links[0] is not None and not 0 <= at < len(steps):
+        raise ApiError("bad_field", 400, field="bulk_step")
+    first = None
+    for link in links:
+        task = Task(created_by=user.id, status=status, instruction="", proof_type="any", **data)
+        session.add(task)
+        await session.flush()
+        own = [dict(st) for st in steps]
+        if link:
+            own[at]["link"] = link
+        await S.set_steps(session, task, own)
+        first = first or task
+    return web.json_response({"task": await staff_task_json(session, first), "created": len(links)})
+
+
+BULK_MAX = 100
+
+
+def _bulk_links(raw) -> list[str]:
+    if not raw:
+        return []
+    items = raw.split() if isinstance(raw, str) else raw
+    if not isinstance(items, list):
+        raise ApiError("bad_field", 400, field="bulk_links")
+    out = []
+    for x in items:
+        x = str(x).strip().rstrip(",;")
+        if not x:
+            continue
+        if not re.match(r"^(https?://|t\.me/|tg://)\S+$", x, re.I) or len(x) > 500:
+            raise ApiError("bad_field", 400, field="bulk_links", bad=x[:80])
+        if x not in out:
+            out.append(x)
+    if len(out) > BULK_MAX:
+        raise ApiError("bad_field", 400, field="bulk_links", max=BULK_MAX)
+    return out
 
 
 async def staff_task_get(request: web.Request) -> web.Response:

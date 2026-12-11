@@ -265,3 +265,40 @@ async def test_hold_review_flow(monkeypatch):
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_bulk_create_by_links():
+    """Список ссылок → по заданию на каждую; ссылка встаёт в выбранный этап, повторы убираются."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    bot = Bot(TOKEN, session=FakeSession())
+    client = TestClient(TestServer(W.create_app(bot, sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+    try:
+        await call(ADMIN, "GET", "/api/me")
+        base = {"title": "Отзыв о кофейне", "category": "Отзывы", "price": "100", "status": "active",
+                "steps": [{"title": "Открыть карточку", "instruction": "", "proof": "none", "link": "https://old.example"},
+                          {"title": "Скрин отзыва", "instruction": "", "proof": "photo"}]}
+        links = "https://yandex.ru/maps/org/1\nhttps://yandex.ru/maps/org/2,\n\nhttps://yandex.ru/maps/org/1"
+        st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={**base, "bulk_links": links, "bulk_step": 1})
+        assert st == 200 and r["created"] == 2
+        _, lst = await call(ADMIN, "GET", "/api/staff/tasks")
+        got = []
+        for t in lst["tasks"]:
+            _, full = await call(ADMIN, "GET", f"/api/staff/tasks/{t['id']}")
+            got.append(full["task"]["steps"][0]["link"])
+        assert sorted(got) == ["https://yandex.ru/maps/org/1", "https://yandex.ru/maps/org/2"]
+        st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={**base, "bulk_links": ["не ссылка"]})
+        assert st == 400 and r.get("field") == "bulk_links"
+        st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={**base, "bulk_links": ["https://a.ru"], "bulk_step": 5})
+        assert st == 400
+        st, r = await call(ADMIN, "POST", "/api/staff/tasks", json=base)
+        assert st == 200 and r["created"] == 1
+    finally:
+        await client.close()
+        await engine.dispose()

@@ -1772,6 +1772,10 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
       <div class="tip">Исполнитель проходит этапы по очереди: следующий откроется, когда он пришлёт подтверждение по текущему. Для простого задания хватит одного этапа.<br><b>🔒 Этапы видит только тот, кто взял задание</b> — до этого в карточке только название, описание и какие отчёты нужны.</div>
       <div class="col" id="steps" style="gap:10px"></div>
       <button class="btn ghost" data-action="add-step">+ Добавить этап</button>
+      ${isNew && !tplMode ? `<details class="card col" id="bulkBox" style="gap:10px"><summary style="cursor:pointer;list-style:none" class="col"><b>Много ссылок — много заданий</b><span class="small muted">Например, 20 карточек на картах: вставь ссылки, создадим 20 одинаковых заданий, в каждом — своя ссылка</span></summary>
+        <label class="f" style="margin-top:10px"><span>Ссылки, по одной в строке</span><textarea id="f_bulk" rows="5" placeholder="https://yandex.ru/maps/org/…" autocomplete="off" spellcheck="false"></textarea><span class="err" data-err="bulk"></span><span class="hint" id="bulkHint">Повторы уберём сами. До 100 ссылок за раз</span></label>
+        <label class="f"><span>В какой этап ставить ссылку</span><input type="text" inputmode="numeric" id="f_bulkstep" value="1" style="max-width:120px"><span class="err" data-err="bulkstep"></span><span class="hint">Номер этапа: ссылка встанет в его поле «Ссылка». Если там уже есть ссылка — заменится</span></label>
+      </details>` : ''}
     </section>
 
     <section data-ws="3" class="col" style="gap:12px" hidden>
@@ -1883,6 +1887,10 @@ function wizCheck(n) {
   } else if (n === 2) {
     syncSteps(); state.edit.steps.forEach((s, i) => { if (!String(s.title).trim()) errs.push(['step' + i, 'Назови этап, например «Пройти опрос»']);
       const l = String(s.link || '').trim(); if (l && !/^(https?:\/\/|t\.me\/|tg:\/\/)\S+$/i.test(l)) errs.push(['link' + i, 'Ссылка должна начинаться с https://']); });
+    const bl = bulkLinks();
+    if (bl) { document.getElementById('bulkBox').open = true; const bad = bl.find((l) => !/^(https?:\/\/|t\.me\/|tg:\/\/)\S+$/i.test(l)); const at = +v('bulkstep');
+      if (bad) errs.push(['bulk', 'Это не ссылка: ' + bad.slice(0, 40)]); else if (bl.length > 100) errs.push(['bulk', 'Не больше 100 ссылок за раз']);
+      if (!(at >= 1 && at <= state.edit.steps.length)) errs.push(['bulkstep', `Номер этапа — от 1 до ${state.edit.steps.length}`]); }
   } else if (n === 3) {
     if (!(parseFloat(v('price').replace(',', '.')) > 0)) errs.push(['price', 'Укажи сумму для исполнителя']);
   }
@@ -1987,6 +1995,7 @@ function rdaysChips() {
   return [[null, `Как обычно · ${def} дн.`], ...[1, 2, 3, 5, 7, 10].map((d) => [d, `${d} ${plural(d, 'день', 'дня', 'дней')}`])]
     .map(([v, l]) => `<button class="chip sm ${cur === v ? 'on' : ''}" data-action="wrdays" data-v="${v ?? ''}" aria-pressed="${cur === v}">${l}</button>`).join('');
 }
+const bulkLinks = () => { const t = document.getElementById('f_bulk'); if (!t) return null; const l = [...new Set(t.value.split(/\s+/).map((x) => x.trim().replace(/[,;]+$/, '')).filter(Boolean))]; return l.length ? l : null; };
 function collectTask() {
   syncSteps();
   const v = (k) => document.getElementById('f_' + k).value;
@@ -2010,14 +2019,16 @@ async function saveTask(btn) {
   const e = state.edit;
   if (btn.dataset.st) e.status = btn.dataset.st;
   for (const s of [1, 2, 3]) { const bad = wizCheck(s); if (bad) { e.step = s; drawWiz(); focusErr(bad); haptic('err'); return; } }
-  const payload = collectTask();
+  const payload = collectTask(), bl = e.isNew && bulkLinks();
+  if (bl) { payload.bulk_links = bl; payload.bulk_step = +document.getElementById('f_bulkstep').value;
+    if (bl.length > 1 && !(await confirmTg(`Создать ${bl.length} ${plural(bl.length, 'задание', 'задания', 'заданий')} — по одному на каждую ссылку?`))) return; }
   btn.disabled = true;
   try {
-    await api(e.isNew ? '/api/staff/tasks' : '/api/staff/tasks/' + e.id, { method: 'POST', body: payload });
+    const r = await api(e.isNew ? '/api/staff/tasks' : '/api/staff/tasks/' + e.id, { method: 'POST', body: payload });
     if (e.isNew) draftDrop();
-    haptic('ok'); toast(e.isNew ? (e.status === 'active' ? 'Опубликовано. Задание уже в ленте' : 'Сохранено в черновики') : 'Сохранено');
+    haptic('ok'); toast(r.created > 1 ? `Создано ${r.created} ${plural(r.created, 'задание', 'задания', 'заданий')}` : e.isNew ? (e.status === 'active' ? 'Опубликовано. Задание уже в ленте' : 'Сохранено в черновики') : 'Сохранено');
     state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff';
-  } catch (err) { btn.disabled = false; if (err.data && err.data.field) { const k = err.data.field, s = k === 'price' ? 3 : ['title', 'category'].includes(k) ? 1 : ['steps', 'step_link'].includes(k) ? 2 : e.step; e.step = s; drawWiz(); } }
+  } catch (err) { btn.disabled = false; if (err.data && err.data.field) { const k = err.data.field, s = k === 'price' ? 3 : ['title', 'category'].includes(k) ? 1 : ['steps', 'step_link', 'bulk_links', 'bulk_step'].includes(k) ? 2 : e.step; e.step = s; drawWiz(); } }
 }
 
 // ---------------------------------------------------------------- события
