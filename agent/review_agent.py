@@ -146,6 +146,8 @@ async def check(ctx, url: str, marker: str | None = None, shot_path: Path | None
         title = (await page.title())[:60]
         if out["http"] in (404, 410):
             out.update(result="gone", note=f"HTTP {out['http']}")
+        elif out["http"] in (403, 429):
+            out.update(result="captcha", note=f"площадка не пустила (HTTP {out['http']}) — с этого адреса проверять не выйдет")
         elif "captcha" in page.url.lower() or any(h in low or h in text for h in CAPTCHA_HINTS):
             out.update(result="captcha", note="площадка показала капчу")
         elif found_dom or net_hits:
