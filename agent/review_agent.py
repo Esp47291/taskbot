@@ -12,6 +12,7 @@
     py review_agent.py login                    открыть браузер: пройти капчу / войти в Яндекс (cookies сохранятся)
     py review_agent.py test "ССЫЛКА"            проверить одну ссылку, сервер не нужен (скрин → test_shot.jpg)
     py review_agent.py test "ССЫЛКА" --visible  то же, но с видимым окном браузера
+    py review_agent.py test "ССЫЛКА-НА-ЗАВЕДЕНИЕ" "ТЕКСТ ОТЗЫВА"   найти отзыв по тексту среди последних 100
     py review_agent.py setup АДРЕС ТОКЕН [ИМЯ]  запомнить адрес бота и токен (из админки бота)
     py review_agent.py once                     забрать проверки с сервера, проверить, отправить
     py review_agent.py loop 15                  повторять каждые 15 минут (окно не закрывать)
@@ -37,7 +38,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "1.1"
+VERSION = "1.2"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("AGENT_HOME") or HERE)  # где хранить настройки, журнал, профиль браузера и тестовый скрин
 CONFIG = DATA / "review_agent.json"
@@ -93,7 +94,151 @@ def review_marker(url: str) -> str | None:
     return m.group(1) if m else None
 
 
-# ---------------------------------------------------------------- проверка в браузере
+# ---------------------------------------------------------------- поиск отзыва по тексту на странице заведения
+def norm_text(t: str) -> str:
+    t = (t or "").lower().replace("ё", "е")
+    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", t)).strip()
+
+
+def fragments(text: str) -> list[str]:
+    """Куски текста для поиска: начало (его видно даже в свёрнутом отзыве) и середина (если начало поменяли)."""
+    words = norm_text(text).split()
+    out = []
+
+    def take(ws):
+        frag = ""
+        for w in ws:
+            frag = (frag + " " + w).strip()
+            if len(frag) >= 45:
+                break
+        return frag
+    if words:
+        out.append(take(words))
+        if len(" ".join(words)) > 150:
+            out.append(take(words[len(words) // 2:]))
+    return [f for f in out if len(f) >= 20]
+
+
+def reviews_page(url: str) -> str:
+    u = urlparse(url)
+    path = u.path
+    if platform_of(url) == "yandex" and "/maps/org/" in path and "/reviews" not in path:
+        return f"{u.scheme}://{u.netloc}{path.rstrip('/')}/reviews/"
+    if platform_of(url) == "2gis" and "/firm/" in path and "/tab/reviews" not in path:
+        return f"{u.scheme}://{u.netloc}{path.rstrip('/')}/tab/reviews"
+    return url
+
+
+JS_SCAN = """(frags) => {
+  const norm = (s) => (s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\\p{L}\\p{N}_]+/gu, ' ').replace(/\\s+/g, ' ').trim();
+  const cands = [...document.querySelectorAll('[class*="review" i], [itemprop="review"], [data-review-id]')]
+    .filter((el) => (el.innerText || '').trim().length > 30);
+  const leaves = cands.filter((el) => !cands.some((o) => o !== el && el.contains(o)));
+  const cards = document.querySelectorAll('.business-review-view, [class*="business-reviews-card-view__review"], [itemprop="review"]');
+  let hit = null;
+  for (const el of leaves) { const t = norm(el.innerText); if (frags.some((f) => t.includes(f))) { hit = el; break; } }
+  if (!hit && frags.some((f) => norm(document.body.innerText).includes(f))) hit = document.body;
+  if (hit && hit !== document.body) {
+    const card = hit.closest('.business-review-view, [class*="business-reviews-card-view__review"], [itemprop="review"]') || hit;
+    card.scrollIntoView({ block: 'center' }); card.style.outline = '3px solid #e5484d'; card.style.outlineOffset = '4px';
+  }
+  return { count: Math.max(cards.length, leaves.length), found: !!hit };
+}"""
+
+JS_SCROLL = """() => {
+  const rv = document.querySelectorAll('.business-review-view, [itemprop="review"], [class*="review" i]');
+  if (rv.length) rv[rv.length - 1].scrollIntoView({ block: 'end' });
+  const all = [...document.querySelectorAll('*')].filter((el) => {
+    const cs = getComputedStyle(el); return /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 50; });
+  for (const el of all) el.scrollTop = el.scrollHeight;  // до самого низа — лента догружает следующие отзывы
+  window.scrollTo(0, document.body.scrollHeight);
+  const last = rv.length ? rv[rv.length - 1].getBoundingClientRect() : null;
+  return last ? { x: Math.max(5, last.left + 20), y: Math.min(innerHeight - 5, Math.max(5, last.top + 10)) } : null;
+}"""
+
+
+async def sort_newest(page) -> bool:
+    """Сортировка «По новизне» (Яндекс) — свежий отзыв окажется сверху."""
+    for label in ("По умолчанию", "По релевантности", "Сначала полезные"):
+        try:
+            loc = page.get_by_text(label, exact=True).first
+            if await loc.is_visible(timeout=1500):
+                await loc.click()
+                await page.wait_for_timeout(700)
+                for opt in ("По новизне", "Сначала новые", "По дате"):
+                    o = page.get_by_text(opt, exact=True).first
+                    if await o.is_visible(timeout=1000):
+                        await o.click()
+                        await page.wait_for_timeout(2000)
+                        return True
+        except Exception:  # noqa: BLE001 — нет такого переключателя, ищем дальше
+            continue
+    return False
+
+
+async def check_text(ctx, url: str, text: str, limit: int = 100, shot_path: Path | None = None) -> dict:
+    """Открыть отзывы заведения и листать, пока не найдём наш текст или не просмотрим limit отзывов."""
+    t0 = time.monotonic()
+    frags = fragments(text)
+    out = {"result": "error", "note": "", "http": None, "ms": 0, "shot": None, "where": ""}
+    if not frags:
+        out.update(result="unclear", note="текст отзыва слишком короткий для поиска")
+        return out
+    page = await ctx.new_page()
+    try:
+        resp = await page.goto(reviews_page(url), wait_until="domcontentloaded", timeout=45_000)
+        out["http"] = resp.status if resp else None
+        await page.wait_for_timeout(2500)
+        if "/reviews" not in page.url and "/maps/org/" in page.url:  # короткая ссылка раскрылась в карточку
+            await page.goto(reviews_page(page.url), wait_until="domcontentloaded", timeout=45_000)
+            await page.wait_for_timeout(2500)
+        low = (await page.content()).lower()
+        if out["http"] in (403, 429) or "captcha" in page.url.lower() or any(h in low for h in CAPTCHA_HINTS):
+            out.update(result="captcha", note=f"площадка не пустила / капча (HTTP {out['http']})")
+        else:
+            sorted_new = await sort_newest(page)
+            seen, stale, res = -1, 0, {"count": 0, "found": False}
+            for _ in range(80):
+                res = await page.evaluate(JS_SCAN, frags)
+                if res["found"] or res["count"] >= limit:
+                    break
+                stale = stale + 1 if res["count"] <= seen else 0
+                seen = max(seen, res["count"])
+                if stale >= 4:  # лента больше не грузится
+                    break
+                pos = await page.evaluate(JS_SCROLL)
+                if pos:  # и колесом мыши над лентой — некоторые площадки грузят дальше только так
+                    try:
+                        await page.mouse.move(pos["x"], pos["y"])
+                        await page.mouse.wheel(0, 1500)
+                    except Exception:  # noqa: BLE001
+                        pass
+                await page.wait_for_timeout(1300)
+            n = res["count"]
+            order = "сначала новые" if sorted_new else "порядок площадки"
+            if res["found"]:
+                out.update(result="found", note=f"текст найден среди {n} отзывов ({order})")
+                await page.wait_for_timeout(600)
+            elif n >= 5:
+                out.update(result="missing", note=f"просмотрел {n} отзывов ({order}) — такого текста нет")
+            else:
+                out.update(result="unclear", note=f"отзывы не загрузились ({n} на странице)")
+            out["where"] = f"отзывов просмотрено: {n}, искали: «{frags[0]}»"
+        try:
+            out["shot"] = await page.screenshot(type="jpeg", quality=70)
+            if shot_path:
+                shot_path.write_bytes(out["shot"])
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception as e:  # noqa: BLE001
+        out.update(result="error", note=f"{type(e).__name__}: {str(e)[:120]}")
+    finally:
+        out["ms"] = int((time.monotonic() - t0) * 1000)
+        await page.close()
+    return out
+
+
+# ---------------------------------------------------------------- проверка по ссылке на отзыв
 async def check(ctx, url: str, marker: str | None = None, shot_path: Path | None = None) -> dict:
     """{result, note, http, ms, shot(bytes|None), where}"""
     t0 = time.monotonic()
@@ -267,7 +412,10 @@ async def run_once(cfg: dict) -> int:
                     break
                 if i:
                     await asyncio.sleep(random.uniform(*PAUSE))
-                r = await check(ctx, c["url"], c.get("marker"))
+                if c.get("mode") == "text" and c.get("text"):
+                    r = await check_text(ctx, c["url"], c["text"], int(c.get("limit") or 100))
+                else:
+                    r = await check(ctx, c["url"], c.get("marker"))
                 captchas = captchas + 1 if r["result"] == "captcha" else 0
                 log(f"#{c['id']} {c['platform']} {r['result']} — {r['note']} ({r['ms']} мс)")
                 try:
@@ -300,18 +448,18 @@ async def run_login() -> None:
     print("Готово, cookies сохранены.")
 
 
-async def run_test(url: str, visible: bool) -> None:
+async def run_test(url: str, visible: bool, text: str | None = None, limit: int = 100) -> None:
     from playwright.async_api import async_playwright
     shot = DATA / "test_shot.jpg"
     cfg = load_config()
     async with async_playwright() as pw:
         ctx = await open_browser(pw, cfg.get("headless", True) and not visible, False)
         try:
-            r = await check(ctx, url, shot_path=shot)
+            r = await (check_text(ctx, url, text, limit, shot_path=shot) if text else check(ctx, url, shot_path=shot))
         finally:
             await ctx.close()
     print(f"\nПлощадка:  {platform_of(url)}")
-    print(f"Номер отзыва в ссылке: {review_marker(url) or 'нет'}")
+    print(f"Ищу по тексту: {fragments(text)}" if text else f"Номер отзыва в ссылке: {review_marker(url) or 'нет'}")
     print(f"ИТОГ:      {r['result']} — {r['note']}")
     print(f"HTTP {r['http']}, {r['ms']} мс; {r['where']}")
     print(f"Скрин:     {shot if shot.exists() else 'не получился'}\n")
@@ -347,7 +495,8 @@ def main() -> None:
     if cmd == "login":
         asyncio.run(run_login())
     elif cmd == "test" and len(args) >= 2:
-        asyncio.run(run_test(args[1], "--visible" in args))
+        rest = [a for a in args[2:] if not a.startswith("--")]
+        asyncio.run(run_test(args[1], "--visible" in args, rest[0] if rest else None))
     elif cmd == "setup" and len(args) >= 3:
         cfg = {"server": args[1].rstrip("/"), "token": args[2], "name": (args[3] if len(args) > 3 else platform.node())[:30]}
         CONFIG.write_text(json.dumps(cfg, ensure_ascii=False, indent=1), encoding="utf-8")

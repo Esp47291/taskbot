@@ -199,6 +199,9 @@ class ReviewCheck(Base):
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime)  # агент взял в работу
     agent: Mapped[str | None] = mapped_column(String(40))  # кто проверил: server / имя компьютера
     photo_id: Mapped[int | None] = mapped_column(Integer)  # скрин страницы, сделанный агентом
+    # mode: link — ищем номер отзыва по ссылке на отзыв; text — открываем отзывы заведения и ищем текст
+    mode: Mapped[str] = mapped_column(String(8), default="link")
+    text: Mapped[str | None] = mapped_column(Text)
 
 
 class CategoryRule(Base):
@@ -490,6 +493,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP",
     "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS agent VARCHAR(40)",
     "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS photo_id INTEGER",
+    "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS mode VARCHAR(8) NOT NULL DEFAULT 'link'",
+    "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS text TEXT",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS autocheck_gone_at TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_until TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_status VARCHAR(10)",

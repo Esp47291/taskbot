@@ -68,6 +68,59 @@ def review_marker(url: str) -> str | None:
     return m.group(1) if m else None
 
 
+TEXT_MIN = 25  # короче — не отличить от чужих отзывов
+
+
+def norm_text(t: str) -> str:
+    t = (t or "").lower().replace("ё", "е")
+    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", t)).strip()
+
+
+def review_text_of(texts: list[str]) -> str | None:
+    """Текст отзыва из ответов исполнителя: самый длинный кусок без ссылок."""
+    best = ""
+    for t in texts:
+        for chunk in re.split(r"https?://\S+", t or ""):
+            chunk = chunk.strip()
+            if len(norm_text(chunk)) > len(norm_text(best)):
+                best = chunk
+    return best if len(norm_text(best)) >= TEXT_MIN else None
+
+
+def org_url(url: str) -> str:
+    """Ссылка на заведение (страница его отзывов) из любой ссылки площадки: на отзыв, на карточку, на фото."""
+    u = urlparse(url)
+    plat = platform_of(url)
+    if plat == "yandex":
+        m = re.search(r"(/maps/org/(?:[^/]+/)?\d+)", u.path)
+        if m:
+            return f"https://yandex.ru{m.group(1)}/reviews/"
+        return url  # короткая ссылка /maps/-/… — агент раскроет её сам
+    if plat == "2gis":
+        m = re.search(r"(/[^/]+/firm/\d+)", u.path)
+        if m:
+            return f"https://2gis.ru{m.group(1)}/tab/reviews"
+    return url
+
+
+async def target(session: AsyncSession, sub: Submission) -> dict | None:
+    """Что проверять: по тексту на странице заведения (если знаем текст и заведение) или по ссылке на отзыв."""
+    proofs = [st.proof_text or "" for st in await S.submission_steps(session, sub.id)]
+    links = [x.rstrip(").,;") for t in proofs for x in S.links_in(t)]
+    task = await session.get(Task, sub.task_id)
+    steps = await S.get_steps(session, task) if task else []
+    text = review_text_of(proofs) or review_text_of([st.copy_text for st in steps])
+    places = [x for x in links + [st.link for st in steps if st.link] if platform_of(x) != "other"]
+    marked = [x for x in links if platform_of(x) != "other" and review_marker(x)]
+    by_text = await S.get_setting(session, "review_check_by") != "link"
+    if text and places and (by_text or not marked):
+        org = org_url(places[0])
+        return {"mode": "text", "url": org, "platform": platform_of(org), "text": text[:2000]}
+    if marked:
+        return {"mode": "link", "url": marked[0], "platform": platform_of(marked[0]), "text": None}
+    return None
+
+
 async def review_link(session: AsyncSession, sub: Submission) -> str | None:
     """Ссылка на отзыв из ответов исполнителя: сначала ссылки известных площадок."""
     links = []
@@ -139,13 +192,13 @@ async def schedule(session: AsyncSession, sub: Submission) -> int:
     """При приёмке: если в отчёте ссылка с карт — две плановые проверки."""
     if await mode(session) <= 0:
         return 0
-    url = await review_link(session, sub)
-    if not url or platform_of(url) == "other":
+    t = await target(session, sub)
+    if not t:
         return 0
     now = S.utcnow()
     for label, delta in CHECK_AT:
-        session.add(ReviewCheck(submission_id=sub.id, url=url[:600], platform=platform_of(url),
-                                due_at=now + delta, label=label))
+        session.add(ReviewCheck(submission_id=sub.id, url=t["url"][:600], platform=t["platform"], mode=t["mode"],
+                                text=t["text"], due_at=now + delta, label=label))
     await session.flush()
     return len(CHECK_AT)
 
@@ -196,7 +249,10 @@ async def run_due(session: AsyncSession, limit: int = PER_RUN, sleep=asyncio.sle
     for i, chk in enumerate(due):
         if i:
             await sleep(random.uniform(*DELAY))
-        r = await fetch_check(chk.url)
+        if chk.mode == "text":  # искать текст среди отзывов умеет только агент с браузером
+            r = {"result": "unclear", "http": None, "note": "поиск по тексту — только агентом с браузером", "ms": 0}
+        else:
+            r = await fetch_check(chk.url)
         chk.result, chk.http_status, chk.note, chk.ms = r["result"], r["http"], r["note"][:300], r["ms"]
         chk.checked_at, chk.agent = S.utcnow(), "server"
         out.append((chk, await apply_result(session, chk)))
@@ -219,8 +275,9 @@ async def claim(session: AsyncSession, agent: str, limit: int = 5) -> list[dict]
         .order_by(ReviewCheck.due_at).limit(limit))).scalars().all()
     for r in rows:
         r.claimed_at = now
-    return [{"id": r.id, "url": r.url, "platform": r.platform, "marker": review_marker(r.url), "label": r.label}
-            for r in rows]
+    limit_reviews = min(200, max(20, int(await S.get_num(session, "review_scan_limit") or 100)))
+    return [{"id": r.id, "url": r.url, "platform": r.platform, "marker": review_marker(r.url), "label": r.label,
+             "mode": r.mode or "link", "text": r.text, "limit": limit_reviews} for r in rows]
 
 
 async def submit(session: AsyncSession, chk_id: int, agent: str, data: dict, photo: bytes | None) -> tuple[ReviewCheck | None, dict]:
@@ -245,10 +302,10 @@ async def submit(session: AsyncSession, chk_id: int, agent: str, data: dict, pho
     return chk, await apply_result(session, chk)
 
 
-async def hold_check_now(session: AsyncSession, sub: Submission, url: str) -> None:
+async def hold_check_now(session: AsyncSession, sub: Submission, t: dict) -> None:
     """Конец удержания в режиме агента: проверка сразу в очередь (результат придёт, когда агент её возьмёт)."""
-    session.add(ReviewCheck(submission_id=sub.id, url=url[:600], platform=platform_of(url),
-                            due_at=S.utcnow(), label="hold"))
+    session.add(ReviewCheck(submission_id=sub.id, url=t["url"][:600], platform=t["platform"], mode=t["mode"],
+                            text=t["text"], due_at=S.utcnow(), label="hold"))
 
 
 async def stats(session: AsyncSession, days: int = 30, owner=None) -> dict:
@@ -271,11 +328,13 @@ async def stats(session: AsyncSession, days: int = 30, owner=None) -> dict:
                                   .join(Task, Task.id == Submission.task_id).where(ReviewCheck.checked_at.is_not(None))
                                   .order_by(ReviewCheck.checked_at.desc()).limit(30))).all()
     last = [{"id": c.id, "sub": c.submission_id, "task": title, "url": c.url, "platform": c.platform, "label": c.label,
-             "result": c.result, "http": c.http_status, "note": c.note or "", "ms": c.ms,
+             "result": c.result, "http": c.http_status, "note": c.note or "", "ms": c.ms, "mode": c.mode,
              "at": c.checked_at.isoformat() + "Z", "agent": c.agent, "photo": f"/api/attach/{c.photo_id}" if c.photo_id else None} for c, title in rows]
     seen = (await S.get_setting(session, "agent_seen")).split("|", 1)
     return {"mode": await mode(session), "days": days, "platforms": by, "pending": pending, "last": last,
             "checker": "agent" if await by_agent(session) else "server",
+            "by": "link" if await S.get_setting(session, "review_check_by") == "link" else "text",
+            "scan_limit": int(await S.get_num(session, "review_scan_limit") or 100),
             "agent_seen": seen[0] or None, "agent_name": seen[1] if len(seen) > 1 else None}
 
 

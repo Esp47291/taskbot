@@ -138,8 +138,9 @@ async def check_holds(bot: Bot, sessionmaker: async_sessionmaker) -> None:
         auto_ok = []
         for sub in due:
             url = await RC.review_link(session, sub)
-            if agent and url:  # браузерный агент проверит сам; исполнителя пока всё равно просим скрин
-                await RC.hold_check_now(session, sub, url)
+            tgt = await RC.target(session, sub) if agent else None
+            if tgt:  # браузерный агент проверит сам; исполнителя пока всё равно просим скрин
+                await RC.hold_check_now(session, sub, tgt)
                 sub.hold_status = "confirm"
                 continue
             res = (await RC.fetch_check(url))["result"] if url else "unclear"

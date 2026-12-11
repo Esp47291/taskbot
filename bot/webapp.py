@@ -431,6 +431,10 @@ async def staff_autocheck_agent(request: web.Request) -> web.Response:
         data = await body(request)
         if data.get("checker") in ("server", "agent"):
             await S.set_setting(session, "review_checker", data["checker"])
+        if data.get("by") in ("text", "link"):
+            await S.set_setting(session, "review_check_by", data["by"])
+        if str(data.get("limit", "")).isdigit():
+            await S.set_setting(session, "review_scan_limit", str(min(200, max(20, int(data["limit"])))))
         if data.get("renew"):
             await RC.agent_token(session, renew=True)
     base = (settings.WEBAPP_URL or "").rstrip("/")
