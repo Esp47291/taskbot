@@ -1,6 +1,13 @@
 import os
+import tempfile
 
-from bot.db import Base, init_db, make_engine
+os.environ.setdefault("BOT_TOKEN", "123456:TEST")
+from bot.config import settings  # noqa: E402
+from bot.db import Base, init_db, make_engine  # noqa: E402
+
+# фото из чатов в тестах — во временную папку
+settings.ATTACH_DIR = tempfile.mkdtemp(prefix="taskbot-att-")
+settings.BACKUP_DIR = tempfile.mkdtemp(prefix="taskbot-bak-")
 
 # По умолчанию SQLite в памяти; для PostgreSQL:
 # TEST_DATABASE_URL=postgresql+asyncpg://user:pass@host:5432/db pytest -q

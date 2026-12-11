@@ -1492,7 +1492,8 @@ const withPhoto = (key, fields) => { const f = state.att[key]; if (!f) return fi
 const photoHtml = (url) => url ? `<img class="mphoto" data-att="${esc(url)}" alt="Фото" data-action="zoom">` : '';
 async function loadAttach(img) {
   const u = img.dataset.att; if (state.attCache[u]) { img.src = state.attCache[u]; return; }
-  try { const res = await api(u, { raw: true }); if (!res.ok) return; state.attCache[u] = URL.createObjectURL(await res.blob()); img.src = state.attCache[u]; } catch (e) {}
+  const gone = () => { const sp = document.createElement('span'); sp.className = 'tiny muted'; sp.textContent = '📷 Фото удалено — храним 90 дней'; img.replaceWith(sp); };
+  try { const res = await api(u, { raw: true }); if (!res.ok) { if (res.status === 404) gone(); return; } state.attCache[u] = URL.createObjectURL(await res.blob()); img.src = state.attCache[u]; } catch (e) { if (e && e.status === 404) gone(); }
 }
 const loadAttaches = (root) => (root || document).querySelectorAll('img[data-att]').forEach(loadAttach);
 document.addEventListener('change', async (ev) => {

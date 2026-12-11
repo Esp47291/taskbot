@@ -74,6 +74,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     ),
     "support_contact": "",  # например @my_manager
     "manager_payout_days": "3",  # за сколько дней менеджер должен сам выплатить на карту за свои задания
+    "backup_to_telegram": "1",  # 1 — бот присылает ночную копию базы в Telegram
     "link_once_categories": "[]",  # сферы, где одну и ту же ссылку (место на картах и т.п.) человек делает один раз
     "work_username": "",  # рабочий ник админа: его видят исполнители вместо настоящего во всех заданиях админа
     "channel": "",  # @channel или -100..., пусто = без обязательной подписки
@@ -117,6 +118,7 @@ SETTING_LABELS: dict[str, str] = {
     "help_text": "Текст помощи",
     "support_contact": "Контакт поддержки",
     "manager_payout_days": "Сколько дней у менеджера на выплату на карту за свои задания",
+    "backup_to_telegram": "Присылать ночную копию базы в Telegram (1/0)",
     "work_username": "Рабочий ник для исполнителей (вместо твоего, во всех твоих заданиях), например @team_work",
     "channel": "Канал для подписки",
     "channel_link": "Ссылка на канал",
@@ -150,7 +152,7 @@ SETTING_LABELS: dict[str, str] = {
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
-NUMERIC_SETTINGS = {"manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
+NUMERIC_SETTINGS = {"backup_to_telegram", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
                     "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",

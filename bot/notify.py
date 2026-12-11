@@ -313,8 +313,10 @@ async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg
 
 
 async def photo_file(session, photo_id: int | None) -> BufferedInputFile | None:
+    from . import images as IMG
     a = await session.get(Attachment, photo_id) if photo_id else None
-    return BufferedInputFile(a.data, filename="photo.jpg") if a else None
+    data = await IMG.read_photo(a) if a else None
+    return BufferedInputFile(data, filename="photo.jpg") if data else None
 
 
 async def new_ticket(bot: Bot, session, ticket, author: User, followup: str | None = None, photo_id: int | None = None) -> None:

@@ -11,7 +11,7 @@ RUN pip install -r requirements.txt
 COPY bot ./bot
 COPY webapp ./webapp
 
-RUN useradd --create-home appuser
+RUN useradd --create-home appuser && mkdir -p /app/data/attachments && chown -R appuser /app/data
 USER appuser
 
 CMD ["python", "-m", "bot.main"]

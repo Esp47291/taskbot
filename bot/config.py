@@ -24,8 +24,14 @@ class Settings(BaseSettings):
     # Выплаты через CryptoBot (Crypto Pay API). Пусто — способ «скоро» не показывается рабочим.
     CRYPTO_PAY_TOKEN: str = ""
     CRYPTO_PAY_TESTNET: bool = False
+    # Ночные копии базы (их делает контейнер backup): бот отправляет свежую копию в Telegram — копия не только на сервере.
+    BACKUP_DIR: str = "/app/backups"
+    BACKUP_CHAT_ID: int | None = None  # пусто — первому админу
+    # Фото из чатов и обращений — файлами (не в базе), старше ATTACH_KEEP_DAYS удаляются
+    ATTACH_DIR: str = "/app/data/attachments"
+    ATTACH_KEEP_DAYS: int = 90
 
-    @field_validator("STAFF_CHAT_ID", mode="before")
+    @field_validator("STAFF_CHAT_ID", "BACKUP_CHAT_ID", mode="before")
     @classmethod
     def _empty_to_none(cls, v):
         return None if v in ("", None) else v

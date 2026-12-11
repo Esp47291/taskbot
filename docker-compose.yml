@@ -25,6 +25,9 @@ services:
     # Mini App слушает только localhost сервера: снаружи к нему ходит nginx или caddy по HTTPS
     ports:
       - "127.0.0.1:${WEBAPP_HOST_PORT:-18088}:8088"
+    volumes:
+      - botdata:/app/data          # фото из чатов и обращений (не в базе — копии базы остаются лёгкими)
+      - ./backups:/app/backups:ro  # чтобы отправить свежую копию базы в Telegram
     depends_on:
       db:
         condition: service_healthy
@@ -94,5 +97,6 @@ services:
 
 volumes:
   pgdata:
+  botdata:
   caddy_data:
   caddy_config:

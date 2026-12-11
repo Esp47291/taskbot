@@ -161,11 +161,13 @@ def _mark_published(mapper, connection, task: Task) -> None:
 
 
 class Attachment(Base):
-    """Фото в чате или обращении. Храним уже пересобранным JPEG (до 1600 px), отдаём только участникам."""
+    """Фото в чате или обращении: пересобранный JPEG (до 1600 px) файлом на диске (path), отдаём только участникам.
+    data — у старых записей, пока их не перенесли в файлы."""
     __tablename__ = "attachments"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    data: Mapped[bytes] = mapped_column(LargeBinary)
+    data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    path: Mapped[str | None] = mapped_column(String(200))
     owner_id: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -427,6 +429,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_status VARCHAR(10)",
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",
     "ALTER TABLE task_steps ADD COLUMN IF NOT EXISTS link VARCHAR(500) NOT NULL DEFAULT ''",
+    "ALTER TABLE attachments ADD COLUMN IF NOT EXISTS path VARCHAR(200)",
+    "ALTER TABLE attachments ALTER COLUMN data DROP NOT NULL",
     "ALTER TABLE task_steps ADD COLUMN IF NOT EXISTS copy_text TEXT NOT NULL DEFAULT ''",
     # архив и черновик — одно и то же (исполнители не видят): оставили только черновик
     "UPDATE tasks SET status = 'draft' WHERE status = 'archived'",

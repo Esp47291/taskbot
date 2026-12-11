@@ -472,7 +472,10 @@ async def attach_get(request: web.Request) -> web.Response:
                 break
     if not ok:
         raise ApiError("forbidden", 403)
-    return web.Response(body=a.data, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
+    data = await IMG.read_photo(a)
+    if not data:
+        raise ApiError("not_found", 404)
+    return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800"})
 
 
 async def current_step(request: web.Request) -> web.Response:

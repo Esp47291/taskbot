@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -123,6 +124,53 @@ async def check_payouts(bot: Bot, sessionmaker: async_sessionmaker) -> None:
                 notify._kb([kb.ib("✅ Выплатил сам", f"mp:pay:{p.id}")], [btn] if btn else []), admins_only=True)
 
 
+BACKUP_TG_LIMIT = 49 * 1024 * 1024  # бот может отправить файл до 50 МБ
+
+
+async def send_backup(bot: Bot, sessionmaker: async_sessionmaker) -> None:
+    """Свежую ночную копию базы — в Telegram (раз в день), чтобы она была не только на сервере."""
+    import glob
+    import os
+
+    from aiogram.types import FSInputFile
+    files = sorted(glob.glob(os.path.join(settings.BACKUP_DIR, "taskbot-*.sql.gz")))
+    if not files:
+        return
+    path = files[-1]
+    name = os.path.basename(path)
+    async with sessionmaker() as session:
+        if await S.get_setting(session, "backup_sent") == name or await S.get_num(session, "backup_to_telegram") <= 0:
+            return
+        chat = settings.BACKUP_CHAT_ID or (min(settings.admin_ids) if settings.admin_ids else None)
+        if not chat:
+            return
+        size = os.path.getsize(path)
+        try:
+            if size > BACKUP_TG_LIMIT:
+                await bot.send_message(chat, f"🗄 Копия базы {name}: {size / 1048576:.0f} МБ — больше лимита Telegram, лежит только на сервере в /opt/taskbot/backups")
+            else:
+                await bot.send_document(chat, FSInputFile(path, filename=name), disable_notification=True,
+                                        caption=f"🗄 Копия базы за {name[8:18]} · {size / 1048576:.1f} МБ. Храни этот чат — из файла можно всё восстановить.")
+        except Exception as e:  # noqa: BLE001
+            log.warning("backup send failed: %s", e)
+            return
+        await S.set_setting(session, "backup_sent", name)
+        await session.commit()
+
+
+async def cleanup_attachments(bot: Bot, sessionmaker: async_sessionmaker) -> None:
+    """Фото из чатов и обращений старше ATTACH_KEEP_DAYS — удаляем (файл и запись)."""
+    from . import images as IMG
+    async with sessionmaker() as session:
+        moved = await IMG.migrate_to_files(session)  # старые фото из базы — в файлы
+        n = await IMG.cleanup(session, settings.ATTACH_KEEP_DAYS)
+        await session.commit()
+    if moved:
+        log.info("attachments moved to files: %s", moved)
+    if n:
+        log.info("attachments cleanup: %s removed", n)
+
+
 async def send_digest(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     """Раз в день в digest_hour по местному времени. Каждому — только если есть о чём."""
     now_local = S.to_local(utcnow())
@@ -165,6 +213,9 @@ def setup_scheduler(bot: Bot, sessionmaker: async_sessionmaker) -> AsyncIOSchedu
     sched.add_job(run_reminders, "interval", minutes=1, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_reviews, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_payouts, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
+    sched.add_job(send_backup, "interval", minutes=60, kwargs=kw, max_instances=1, coalesce=True)
+    sched.add_job(cleanup_attachments, "interval", hours=12, kwargs=kw, max_instances=1, coalesce=True,
+                  next_run_time=datetime.now(timezone.utc) + timedelta(minutes=3))
     sched.add_job(send_digest, "interval", minutes=10, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(announce_new_tasks, "interval", minutes=10, kwargs=kw, max_instances=1, coalesce=True)
     return sched
