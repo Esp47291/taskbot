@@ -405,6 +405,8 @@ async def worker_detail(session: AsyncSession, user_id: int) -> dict | None:
     w["categories"] = [{"name": c, "count": n} for c, n in cats]
     from . import antifraud as AF
     w["flag"] = await AF.referral_flag(session, user_id)
+    from . import services as SV
+    w["quality"] = await SV.user_quality(session, user_id)
     return w
 
 

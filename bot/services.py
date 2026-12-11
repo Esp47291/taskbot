@@ -336,6 +336,22 @@ async def user_level(session: AsyncSession, user_id: int) -> dict:
             "next_name": LEVELS[idx + 1] if idx < 2 else None, "pro": pro, "master": master}
 
 
+QUALITY_POINTS = {2: 100, 1: 70, 0: 0}
+QUALITY_MIN_RATED = 3  # пока оценок меньше — качество не считаем и задания не закрываем
+
+
+async def user_quality(session: AsyncSession, user_id: int) -> dict:
+    """Качество работы по оценкам менеджеров за последние 30 оценённых заданий: % (отлично 100, норм 70, слабо 0)."""
+    rows = (await session.execute(
+        select(Submission.quality).where(Submission.user_id == user_id, Submission.status == "approved",
+                                         Submission.quality.is_not(None))
+        .order_by(Submission.reviewed_at.desc()).limit(30))).scalars().all()
+    n = len(rows)
+    pct = round(sum(QUALITY_POINTS[q] for q in rows) / n) if n else None
+    return {"pct": pct if n >= QUALITY_MIN_RATED else None, "count": n,
+            "good": rows.count(2), "ok": rows.count(1), "poor": rows.count(0)}
+
+
 async def required_level(session: AsyncSession, task: Task) -> int:
     """Уровень для задания: выбранный менеджером, а дорогие (от level_price ₽, если задано) — не ниже «Профи»."""
     need = task.min_level or 0
@@ -371,6 +387,10 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
             level = (await user_level(session, user_id))["index"]
         if level < need:
             return "level", f"Откроется на уровне «{LEVELS[need]}»"
+    if task.min_quality:
+        q = (await user_quality(session, user_id))["pct"]
+        if q is not None and q < task.min_quality:
+            return "quality", f"Для исполнителей с качеством от {task.min_quality}% — у тебя {q}%"
     if task.total_limit and await _count(
         session, Submission.task_id == task.id, Submission.status.in_(ACTIVE_SUB)
     ) >= task.total_limit:
@@ -1099,11 +1119,13 @@ async def _lock_submission(session: AsyncSession, sub_id: int) -> Submission | N
     return res.scalar_one_or_none()
 
 
-async def approve_submission(session: AsyncSession, sub_id: int, reviewer_id: int) -> ReviewResult:
+async def approve_submission(session: AsyncSession, sub_id: int, reviewer_id: int, quality: int | None = None) -> ReviewResult:
     sub = await _lock_submission(session, sub_id)
     if not sub or sub.status != "submitted":
         return ReviewResult(ok=False, submission=sub)
     sub.status = "approved"
+    if quality in (0, 1, 2):
+        sub.quality = quality
     sub.reviewed_at = utcnow()
     sub.reviewer_id = reviewer_id
     task = await session.get(Task, sub.task_id)
@@ -1876,7 +1898,7 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "min_quality", "steps")
 
 BOT_USERNAME = ""  # заполняется при запуске (bot.get_me) — для ссылки на бота в шаблонах
 

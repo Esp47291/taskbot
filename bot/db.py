@@ -83,6 +83,7 @@ class Task(Base):
     review_days: Mapped[int | None] = mapped_column(Integer)
     # удержание: через сколько дней после принятия проверить, что результат (отзыв) на месте; 0 — сразу можно вывести
     hold_days: Mapped[int] = mapped_column(Integer, default=0)
+    min_quality: Mapped[int] = mapped_column(Integer, default=0)  # качество исполнителя, %: ниже — не возьмёт
     # когда задание стало «опубликовано» (ставится само при переходе в active) — для оповещений о новых
     published_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     # отлёжка: через сколько часов после выполнения человек снова может взять такое же задание (по названию,
@@ -134,6 +135,8 @@ class Submission(Base):
     hold_auto: Mapped[str | None] = mapped_column(String(10))  # что увидел бот по ссылке: gone / unknown
     hold_photo_id: Mapped[int | None] = mapped_column(Integer)  # свежий скрин от исполнителя (Attachment)
     hold_note: Mapped[str | None] = mapped_column(String(300))
+    # оценка качества работы менеджером при приёмке: 2 — отлично, 1 — нормально, 0 — слабо
+    quality: Mapped[int | None] = mapped_column(Integer)
     revision_at: Mapped[datetime | None] = mapped_column(DateTime)
     revisions: Mapped[int] = mapped_column(Integer, default=0)
     # Зависшая проверка: 0 — ничего, 1 — напомнили менеджеру, 2 — сообщили админу
@@ -440,6 +443,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE task_steps ADD COLUMN IF NOT EXISTS link VARCHAR(500) NOT NULL DEFAULT ''",
     "ALTER TABLE attachments ADD COLUMN IF NOT EXISTS path VARCHAR(200)",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS hold_days INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS min_quality INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS quality INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_until TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_status VARCHAR(10)",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_auto VARCHAR(10)",

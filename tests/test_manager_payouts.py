@@ -307,3 +307,56 @@ async def test_bulk_create_by_links():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_worker_quality_gate():
+    """Оценка качества при приёмке → % исполнителя; задание «от 50%» закрыто тому, у кого ниже (при 3+ оценках)."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    bot = Bot(TOKEN, session=FakeSession())
+    client = TestClient(TestServer(W.create_app(bot, sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+    try:
+        for u in (ADMIN, WORKER):
+            await call(u, "GET", "/api/me")
+        _, r = await call(ADMIN, "POST", "/api/staff/tasks", json={
+            "title": "Опрос", "category": "Опросы", "price": "10", "status": "active", "min_seconds": 0, "per_user_limit": 5,
+            "steps": [{"title": "Ответ", "instruction": "", "proof": "text"}]})
+        tid = r["task"]["id"]
+        _, r = await call(ADMIN, "POST", "/api/staff/tasks", json={
+            "title": "Сложное", "category": "Тесты", "price": "50", "status": "active", "min_seconds": 0, "min_quality": 50,
+            "steps": [{"title": "Ответ", "instruction": "", "proof": "text"}]})
+        hard = r["task"]["id"]
+        assert r["task"]["min_quality"] == 50
+        for i, q in enumerate((0, 0, None, 1)):
+            await call(WORKER, "POST", f"/api/tasks/{tid}/start", json={})
+            await call(WORKER, "POST", "/api/current/step", data=FormData({"text": f"ответ номер {i} подробный"}))
+            _, rv = await call(ADMIN, "GET", "/api/staff/reviews?status=submitted")
+            st, _ = await call(ADMIN, "POST", f"/api/staff/reviews/{rv['reviews'][0]['id']}/approve",
+                               json={} if q is None else {"quality": q})
+            assert st == 200
+            if i == 1:  # две оценки — ещё рано судить
+                _, me = await call(WORKER, "GET", "/api/me")
+                assert me["quality"] is None
+        _, me = await call(WORKER, "GET", "/api/me")
+        assert me["quality"] == 23  # (0 + 0 + 70) / 3
+        st, r = await call(WORKER, "POST", f"/api/tasks/{hard}/start", json={})
+        assert st == 409
+        _, lst = await call(WORKER, "GET", "/api/tasks")
+        assert "качеством от 50%" in str(lst["locked"]), lst["locked"]
+        _, rv = await call(ADMIN, "GET", "/api/staff/reviews?status=done")
+        assert rv["reviews"][0]["worker"]["quality"]["poor"] == 2
+        # approve без тела (старые клиенты / бот) по-прежнему работает
+        await call(WORKER, "POST", f"/api/tasks/{tid}/start", json={})
+        await call(WORKER, "POST", "/api/current/step", data=FormData({"text": "ещё один ответ"}))
+        _, rv = await call(ADMIN, "GET", "/api/staff/reviews?status=submitted")
+        resp = await client.post(f"/api/staff/reviews/{rv['reviews'][0]['id']}/approve", headers={"X-Init-Data": init_data(ADMIN)})
+        assert resp.status == 200
+    finally:
+        await client.close()
+        await engine.dispose()

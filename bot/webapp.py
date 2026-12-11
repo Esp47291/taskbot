@@ -253,6 +253,7 @@ async def me(request: web.Request) -> web.Response:
         "gender_hidden": await S.gender_hidden_count(session, user),
         "locked_bonus": money(await S.locked_bonus(session, user.id)),
         "held": money(await S.held_amount(session, user.id)),
+        "quality": (await S.user_quality(session, user.id))["pct"],
         "holds_confirm": len([s for s in await S.holds_of(session, user.id) if s.hold_status == "confirm"]),
         "payout_methods": [{"id": k, "name": v, "live": k in live, "min": money(await S.min_withdraw_for(session, k))}
                            for k, v in S.PAYOUT_METHODS.items()],
@@ -368,7 +369,7 @@ async def tasks_list(request: web.Request) -> web.Response:
     return web.json_response({"categories": cats, "locked": locked, "nearby": nearby, "city": user.city})
 
 
-LOCK_ORDER = {"doing": 0, "cooldown": 1, "similar": 1, "level": 2, "city": 3, "gender": 4}
+LOCK_ORDER = {"doing": 0, "cooldown": 1, "similar": 1, "level": 2, "quality": 2, "city": 3, "gender": 4}
 
 
 async def task_detail(request: web.Request) -> web.Response:
@@ -738,7 +739,7 @@ async def threads_list(request: web.Request) -> web.Response:
 
 TASK_INT_FIELDS = {"duration_min": (1, 600), "daily_limit": (0, 100000), "total_limit": (0, 1000000),
                    "repeat_hours": (0, 24 * 365), "min_seconds": (0, 86400), "per_user_limit": (0, 1000),
-                   "hold_days": (0, 14)}
+                   "hold_days": (0, 14), "min_quality": (0, 100)}
 
 
 def scope(request) -> int | None:
@@ -789,7 +790,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0, "icon_id": t.icon_id, "icon_url": icon_url(t.icon_id),
         "funnel": await S.step_funnel(session, t),
         "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
-        "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t), "hold_days": t.hold_days or 0,
+        "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t), "hold_days": t.hold_days or 0, "min_quality": t.min_quality or 0,
         "cd_hours": t.cd_hours, "cd_scope": t.cd_scope or "title",
         "owner": {"id": owner.id, "name": owner.full_name or "Менеджер", "is_manager": owner.role == "manager"} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
@@ -1079,7 +1080,9 @@ async def review_json(session, sub: Submission) -> dict:
                  "steps": [{"title": st.title, "instruction": st.instruction or "", "proof": st.proof_type} for st in tsteps]},
         "worker": {"id": worker.id, "name": worker.full_name, "username": worker.username,
                    "approved": wst["approved"], "rejected": wst["rejected"],
-                   "level": S.LEVELS[(await S.user_level(session, worker.id))["index"]], "flag": flag},
+                   "level": S.LEVELS[(await S.user_level(session, worker.id))["index"]], "flag": flag,
+                   "quality": await S.user_quality(session, worker.id)},
+        "quality": sub.quality,
         "similar": similar,
         "owner": await owner_json(session, task),
         "revisions": sub.revisions, "revision_limit": S.REVISION_LIMIT,
@@ -1129,7 +1132,8 @@ async def staff_review_action(request: web.Request) -> web.Response:
     sub = await _own_submission(request)
     action = request.match_info["action"]
     if action == "approve":
-        result = await S.approve_submission(session, sub.id, user.id)
+        q = (await body(request)).get("quality") if request.can_read_body else None
+        result = await S.approve_submission(session, sub.id, user.id, int(q) if str(q) in ("0", "1", "2") else None)
     else:
         reason = str((await body(request)).get("reason", "")).strip()
         result = await S.reject_submission(session, sub.id, user.id, reason)

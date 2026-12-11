@@ -779,7 +779,8 @@ function levelCard(me) {
   const pct = l.next_at ? Math.min(100, Math.round((l.approved / l.next_at) * 100)) : 100;
   return `<div class="card col" style="gap:10px"><div class="row between"><div class="row" style="gap:8px"><h2>Уровень</h2>${levelBadge(me)}</div><button class="qbtn" data-action="info" data-k="levels" aria-label="Что дают уровни">${ICON.q}</button></div>
     ${l.next_at ? `<div class="row between small"><span class="muted">До «${esc(l.next_name)}»</span><b class="mono">${l.approved} / ${l.next_at}</b></div><div class="bar"><i style="width:${pct}%"></i></div>
-      <span class="tiny muted">Засчитываются принятые задания. Ещё ${l.next_at - l.approved} — и откроются новые задания</span>` : '<span class="small muted">Максимальный уровень: тебе открыты все задания</span>'}</div>`;
+      <span class="tiny muted">Засчитываются принятые задания. Ещё ${l.next_at - l.approved} — и откроются новые задания</span>` : '<span class="small muted">Максимальный уровень: тебе открыты все задания</span>'}
+    ${me.quality != null ? `<div class="row between small" style="border-top:1px solid var(--line);padding-top:10px"><span class="muted">Качество работы — по оценкам менеджеров</span><b class="mono" style="color:${me.quality < 70 ? 'var(--warn)' : 'inherit'}">${me.quality}%</b></div>` : ''}</div>`;
 }
 const cityForm = (me, btn = 'Сохранить') => `<div class="row"><input type="text" id="cityInp" list="cityList" maxlength="64" autocomplete="off" value="${esc(me.city || '')}" placeholder="Твой город" aria-label="Город"><button class="btn" style="height:46px;flex-shrink:0" data-action="save-city">${btn}</button></div>
   <datalist id="cityList">${(me.cities || []).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`;
@@ -1312,7 +1313,11 @@ const REJECT_REASONS = ['Скриншот не тот', 'Не видно нуж�
 const REVISE_REASONS = ['Пришли другой скриншот', 'Сделай скриншот целиком, не обрезая', 'Ответь подробнее, 2–3 предложения', 'Не та страница, проверь ссылку'];
 const flagHtml = (lines, title) => lines && lines.length ? `<div class="flag"><b>⚠ ${esc(title)}</b>${lines.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : '';
 const dupHtml = (s) => s.dups && s.dups.length ? flagHtml(s.dups.map((d) => `${d.user}${d.username ? ' @' + d.username : ''} — «${d.task}», ${when(d.date)}`), 'Такой же скриншот уже присылали') : '';
-const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · ${esc(r.worker.level || '')} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
+// качество работы: менеджер по желанию ставит оценку при приёмке; из оценок складывается % исполнителя
+state.qual = state.qual || {};
+const qualPct = (q) => q && q.pct != null ? ` · качество ${q.pct}%` : '';
+const qualRow = (id) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap" data-qual="${id}"><span class="tiny muted">Качество работы:</span>${[[2, '👍 Отлично'], [1, '👌 Норм'], [0, '👎 Слабо']].map(([v, l]) => `<button class="chip sm ${state.qual[id] === v ? 'on' : ''}" data-action="qual" data-id="${id}" data-v="${v}" aria-pressed="${state.qual[id] === v}">${l}</button>`).join('')}</div>`;
+const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
   ${r.similar ? `<div class="warnbox"><b>⚠ Похожее задание недавно</b><span>${esc(r.similar)}</span></div>` : ''}
   ${r.worker.flag ? flagHtml(r.worker.flag.reasons, r.worker.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}`;
 // на проверке: что за задание и что исполнитель должен был сделать на каждом этапе
@@ -1350,7 +1355,7 @@ function rvCard(r, rv) {
     <div class="row" style="gap:10px;align-items:flex-start">
       <div class="avatar" style="width:40px;height:40px;flex:0 0 auto;background:${glyphFor(r.worker.name || '?')[1]};color:var(--ink)">${esc((r.worker.name || '?')[0])}</div>
       <div class="col" style="gap:2px;flex:1;min-width:0"><div class="row between" style="gap:8px"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.worker.name || 'Исполнитель')}</b><span class="price" style="flex:0 0 auto">${rub(r.reward)}</span></div>
-        <span class="tiny muted" style="overflow-wrap:anywhere">${r.worker.username ? '@' + esc(r.worker.username) + ' · ' : ''}${esc(r.worker.level || '')} · ✓${r.worker.approved} ✕${r.worker.rejected}</span></div></div>
+        <span class="tiny muted" style="overflow-wrap:anywhere">${r.worker.username ? '@' + esc(r.worker.username) + ' · ' : ''}${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · ✓${r.worker.approved} ✕${r.worker.rejected}</span></div></div>
     <div class="col" style="gap:3px;background:rgba(196,74,110,.05);border-radius:14px;padding:10px 12px">
       <b class="small" style="overflow-wrap:anywhere">${esc(r.task.title)}</b>
       <span class="tiny muted">${esc(r.task.category || '')}${r.task.city ? ' · ' + esc(r.task.city) : ''} · ${r.task.steps ? r.task.steps.length : r.steps.length} ${plural(r.task.steps ? r.task.steps.length : r.steps.length, 'этап', 'этапа', 'этапов')}${photos ? ' · ' + photos + ' фото' : ''}${r.owner && rv === 'managers' ? ' · менеджер ' + esc(r.owner.name) : ''}</span>
@@ -1364,6 +1369,7 @@ function rvCard(r, rv) {
 }
 function rvBody(r) {
   return `${workerFlags(r)}${stepsHtml(r, false)}
+    ${r.status === 'submitted' ? qualRow(r.id) : r.quality != null ? `<span class="tiny muted">Качество: ${['👎 слабо', '👌 норм', '👍 отлично'][r.quality]}</span>` : ''}
     ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>` : ''}
     <div class="row" style="justify-content:center;flex-wrap:wrap"><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><a class="btn link" href="#/support/worker/${r.task.id}/${r.worker.id}">Пожаловаться</a></div>`;
 }
@@ -1469,7 +1475,7 @@ function decisionSheet(kind, r) {
   });
 }
 async function reviewDecide(kind, r) {
-  if (kind === 'approve') { await api(`/api/staff/reviews/${r.id}/approve`, { method: 'POST' }); haptic('ok'); toast('Принято, деньги начислены'); return true; }
+  if (kind === 'approve') { await api(`/api/staff/reviews/${r.id}/approve`, { body: state.qual[r.id] != null ? { quality: state.qual[r.id] } : {} }); haptic('ok'); toast('Принято, деньги начислены'); return true; }
   const v = await decisionSheet(kind, r); if (!v) return false;
   if (kind === 'reject') { await api(`/api/staff/reviews/${r.id}/reject`, { body: { reason: v.note } }); toast('Отклонено, исполнитель уведомлён'); }
   else { await api(`/api/staff/reviews/${r.id}/revise`, { body: { step: v.step, note: v.note } }); haptic('ok'); toast('Вернули на доработку'); }
@@ -1493,6 +1499,7 @@ async function viewQuickReview() {
     <div class="wprog" style="grid-template-columns:repeat(${Math.min(q.list.length, 12)},minmax(0,1fr))">${q.list.slice(0, 12).map((_, k) => `<button disabled class="${k < q.i ? 'done' : k === q.i ? 'cur' : ''}" aria-hidden="true"></button>`).join('')}</div>
     <div class="dark col" style="gap:8px"><div class="row between" style="align-items:flex-start;gap:10px"><h2 style="font-size:19px;line-height:1.25">${esc(r.task.title)}</h2><span class="price">${rub(r.reward)}</span></div>${workerLine(r)}</div>
     <div class="card col" style="gap:10px">${r.steps.length ? stepsHtml(r, true) : taskInfoHtml(r) + '<span class="small muted">Отчёт без вложений: исполнитель прошёл этапы без скриншотов и текста</span>'}</div>
+    <div class="card" style="padding:12px 14px">${qualRow(r.id)}</div>
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn link" data-action="ri-all">${state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции'}</button><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><button class="btn link" data-action="qr-skip">Пропустить</button></div>
   </div>
   <div class="wizbar" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" data-action="qr" data-k="revise" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" data-action="qr" data-k="reject">Отклонить</button><button class="btn soft" data-action="qr" data-k="approve">Принять</button></div>`, null, true);
@@ -1675,6 +1682,7 @@ async function viewWorker(id) {
       <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${stat('За 30 дней', `${w.days_30} дн.`)}${stat('Всего', `${w.days_active} дн.`)}${stat('Интервал', w.avg_gap == null ? '—' : `${String(w.avg_gap).replace('.', ',')} дн.`)}</div></div>
     <div class="card col" style="gap:10px"><h2>Задания</h2>
       <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${stat('Взял', w.taken)}${stat('Принято', w.approved, pct(w.approve_rate) + ' принятых')}${stat('Отклонено', w.rejected)}${stat('Бросил', w.dropped)}${stat('На проверке', w.pending)}${stat('Выполняет', w.in_progress)}</div>
+      ${w.quality && w.quality.count ? `<div class="row between small"><span>Качество работы${w.quality.pct == null ? ' <span class="muted">(мало оценок)</span>' : ''}</span><b>${w.quality.pct != null ? w.quality.pct + '% · ' : ''}👍${w.quality.good} 👌${w.quality.ok} 👎${w.quality.poor}</b></div>` : ''}
       ${w.categories.length ? `<div class="row wrap" style="gap:6px">${w.categories.map((c) => `<span class="tag">${esc(c.name)} · ${c.count}</span>`).join('')}</div>` : ''}</div>
     <div class="card col" style="gap:10px"><h2>Деньги</h2><div class="list small">
       <div class="row between"><span>Заработал на заданиях</span><b>${rub(w.earned)}</b></div>
@@ -1719,7 +1727,7 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
   const t = isNew ? { ...blank, ...(tplData || {}) } : (await api('/api/staff/tasks/' + id)).task;
   state.templates = tpls.templates;
   state.fee = list.fee;
-  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, rdays: t.review_days || null, hold: t.hold_days || 0, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title', cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
+  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, minQ: t.min_quality || 0, rdays: t.review_days || null, hold: t.hold_days || 0, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title', cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
     step: isNew ? (startStep ?? 0) : 1, tpl: tplMode || null };
   const draft = isNew && startStep == null && !tplMode ? draftLoad() : null;
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
@@ -1811,7 +1819,10 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
         <datalist id="wizCities">${((state.me && state.me.cities) || []).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>
         <div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:14px"><div class="row between"><span class="small" style="font-weight:600">Кто может взять</span><button class="qbtn" data-action="info" data-k="levels" aria-label="Что такое уровни">${ICON.q}</button></div>
           <div class="seg three">${[[0, 'Все'], [1, 'от Профи'], [2, 'Мастер']].map(([k, l]) => `<button class="${state.edit.minLevel === k ? 'on' : ''}" data-action="elevel" data-l="${k}">${l}</button>`).join('')}</div>
-          <span class="hint">«Проверенные» — у кого уже есть принятые задания. Новички такое задание увидят, но взять не смогут</span></div>
+          <span class="hint">«Проверенные» — у кого уже есть принятые задания. Новички такое задание увидят, но взять не смогут</span>
+          <span class="small" style="font-weight:600;margin-top:6px">Качество работы исполнителя</span>
+          <div class="seg four" id="mqSeg">${[[0, 'Любое'], [50, 'от 50%'], [70, 'от 70%'], [85, 'от 85%']].map(([k, l]) => `<button class="${(state.edit.minQ || 0) === k ? 'on' : ''}" data-action="eminq" data-q="${k}" aria-pressed="${(state.edit.minQ || 0) === k}">${l}</button>`).join('')}</div>
+          <span class="hint">Качество — из твоих оценок при приёмке (👍 / 👌 / 👎). У кого оценок меньше трёх — пускаем всех</span></div>
         <div class="row between" style="gap:12px;border-top:1px solid var(--line);padding-top:14px"><div class="col" style="gap:2px"><span class="small" style="font-weight:600">Сколько раз один человек</span><span class="tiny muted" id="perHint"></span></div>
           <div class="stepper"><button data-action="per" data-d="-1" aria-label="Меньше">−</button><b id="perVal"></b><button data-action="per" data-d="1" aria-label="Больше">+</button></div></div>
       </div>
@@ -2006,7 +2017,7 @@ function collectTask() {
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, hold_days: state.edit.hold || 0, icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof, link: (s.link || '').trim(), copy_text: (s.copy_text || '').trim() })) };
+    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, hold_days: state.edit.hold || 0, min_quality: state.edit.minQ || 0, icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof, link: (s.link || '').trim(), copy_text: (s.copy_text || '').trim() })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
@@ -2123,7 +2134,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'rworker') { state.rworker = el.dataset.v; state.rOpen = new Set(); clearTimers(); viewStaff(); }
     else if (act === 'rgroup') { state.rgroup = !state.rgroup; el.textContent = state.rgroup ? 'Списком' : 'По исполнителям'; rvRedraw(); }
     else if (act === 'rkind') { state.reviewsKind = el.dataset.k; state.rOpen = new Set(); state.rworker = ''; clearTimers(); viewStaff(); }
-    else if (act === 'approve') { el.disabled = true; await api(`/api/staff/reviews/${el.dataset.id}/approve`, { method: 'POST' }); haptic('ok'); toast('Принято, деньги начислены'); clearTimers(); viewStaff(); }
+    else if (act === 'approve') { el.disabled = true; await api(`/api/staff/reviews/${el.dataset.id}/approve`, { body: state.qual[el.dataset.id] != null ? { quality: state.qual[el.dataset.id] } : {} }); haptic('ok'); toast('Принято, деньги начислены'); clearTimers(); viewStaff(); }
     else if (act === 'reject') { const r = (state.rlist || []).find((x) => String(x.id) === el.dataset.id) || (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('reject', r)) { clearTimers(); viewStaff(); } }
     else if (act === 'zoom') { const lb = document.createElement('div'); lb.className = 'lightbox'; lb.innerHTML = `<img src="${el.src}" alt="">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb); }
     else if (act === 'set-role') { const user = el.dataset.user || document.getElementById('roleUser').value.trim(); if (!user) return; await api('/api/staff/role', { body: { user, role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Назначен менеджером' : 'Роль снята'); clearTimers(); viewStaff(); }
@@ -2205,8 +2216,11 @@ document.addEventListener('click', async (e) => {
       if (r === -1 && state.edit.radius === -1) state.edit.radius = state.edit.prevRadius ?? 0;  // второе нажатие — выключить
       else { if (r === -1) state.edit.prevRadius = state.edit.radius; state.edit.radius = r; } document.querySelectorAll('#radiusBox [data-action="eradius"]').forEach((b) => { b.classList.toggle('on', +b.dataset.r === state.edit.radius); b.setAttribute('aria-pressed', +b.dataset.r === state.edit.radius); });
       const hint = document.getElementById('radiusHint'); if (hint) hint.textContent = radiusHint(state.edit.radius); haptic(); draftSave(); }
+    else if (act === 'eminq') { state.edit.minQ = +el.dataset.q; el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); }); haptic(); draftSave(); }
     else if (act === 'elevel') { state.edit.minLevel = +el.dataset.l; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
     else if (act === 'hold') { state.edit.hold = +el.dataset.d; document.querySelectorAll('#holdSeg button').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); haptic(); draftSave(); }
+    else if (act === 'qual') { const id = el.dataset.id, v = +el.dataset.v; state.qual[id] = state.qual[id] === v ? undefined : v;
+      el.parentElement.querySelectorAll('[data-action="qual"]').forEach((b) => { const on = state.qual[id] === +b.dataset.v; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); haptic(); }
     else if (act === 'mdays') { state.mdays = +el.dataset.d; haptic(); viewStaff(); }
     else if (act === 'hold-res') { if (el.dataset.a === 'fail' && !(await confirmTg('Отзыв удалён? Оплату за задание спишем с баланса исполнителя.'))) return; el.disabled = true; try { await api(`/api/staff/holds/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' }); haptic('ok'); toast(el.dataset.a === 'ok' ? 'Деньги исполнителя свободны' : 'Оплата списана'); clearTimers(); viewStaff(); } finally { el.disabled = false; } }
     else if (act === 'hold-send') { const k = 'h' + el.dataset.id; if (!state.att[k]) { toast('Прикрепи скриншот отзыва'); return; } el.disabled = true; try { const t = document.getElementById('hn' + el.dataset.id); await api(`/api/holds/${el.dataset.id}/confirm`, { body: withPhoto(k, { text: t ? t.value.trim() : '' }) }); state.att[k] = null; haptic('ok'); toast('Спасибо! Менеджер проверит'); state.me = null; viewHolds(); } finally { el.disabled = false; } }
