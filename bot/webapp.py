@@ -424,26 +424,19 @@ async def staff_autocheck(request: web.Request) -> web.Response:
 
 
 async def staff_autocheck_agent(request: web.Request) -> web.Response:
-    """Админу: кто проверяет (сервер/агент), токен и готовые команды для агента."""
+    """Админу: настройки автопроверки и токен агента (программа на компьютере админа)."""
     require_admin(request)
     session = request["session"]
     if request.method == "POST":
         data = await body(request)
-        if data.get("checker") in ("server", "agent"):
-            await S.set_setting(session, "review_checker", data["checker"])
-        if data.get("by") in ("text", "link"):
-            await S.set_setting(session, "review_check_by", data["by"])
-        if str(data.get("limit", "")).isdigit():
-            await S.set_setting(session, "review_scan_limit", str(min(200, max(20, int(data["limit"])))))
+        for key, field, lo, hi in (("review_scan_limit", "limit", 20, 200), ("review_similarity", "similarity", 50, 95),
+                                   ("review_wait_hours", "wait", 1, 240), ("review_autocheck", "mode", 0, 1)):
+            if str(data.get(field, "")).isdigit():
+                await S.set_setting(session, key, str(min(hi, max(lo, int(data[field])))))
         if data.get("renew"):
             await RC.agent_token(session, renew=True)
-    base = (settings.WEBAPP_URL or "").rstrip("/")
-    return web.json_response({"checker": "agent" if await RC.by_agent(session) else "server",
-                              "token": await RC.agent_token(session), "server": base,
-                              "script": AGENT_SCRIPT_URL})
-
-
-AGENT_SCRIPT_URL = "https://raw.githubusercontent.com/Esp47291/taskbot/main/agent/review_agent.py"
+    return web.json_response({"token": await RC.agent_token(session),
+                              "server": (settings.WEBAPP_URL or "").rstrip("/")})
 
 
 # ---------------------------------------------------------------- агент перепроверки (свой токен, не Telegram)
@@ -475,8 +468,7 @@ def agent_handler(fn):
 async def agent_ping(request: web.Request) -> web.Response:
     session = request["session"]
     await S.set_setting(session, "agent_seen", f"{S.utcnow().isoformat()}Z|{request['agent']}")
-    return web.json_response({"ok": True, "mode": await RC.mode(session),
-                              "checker": "agent" if await RC.by_agent(session) else "server"})
+    return web.json_response({"ok": True, "mode": await RC.mode(session), "checker": "agent"})
 
 
 @agent_handler
@@ -485,11 +477,7 @@ async def agent_checks(request: web.Request) -> web.Response:
         limit = min(20, max(1, int(request.query.get("limit", 5))))
     except ValueError:
         limit = 5
-    session = request["session"]
-    if not await RC.by_agent(session):  # проверяет сервер — агенту работы нет
-        await S.set_setting(session, "agent_seen", f"{S.utcnow().isoformat()}Z|{request['agent']}")
-        return web.json_response({"checks": [], "checker": "server"})
-    return web.json_response({"checks": await RC.claim(session, request["agent"], limit), "checker": "agent"})
+    return web.json_response({"checks": await RC.claim(request["session"], request["agent"], limit), "checker": "agent"})
 
 
 @agent_handler
@@ -504,26 +492,17 @@ async def agent_result(request: web.Request) -> web.Response:
                     raise ApiError("too_big", 413)
             elif part.name:
                 data[part.name] = (await part.text())[:400]
+    elif request.content_type == "application/x-www-form-urlencoded":
+        data = {k: str(v)[:400] for k, v in (await request.post()).items()}
     else:
         data = await body(request)
-    chk, info = await RC.submit(session, int(request.match_info["chk_id"]), request["agent"], data, photo)
+    chk, kind = await RC.submit(session, int(request.match_info["chk_id"]), request["agent"], data, photo)
     if not chk:
         raise ApiError("not_found", 404)
     await session.commit()
-    if info.get("gone") or info.get("hold_ok"):
-        from .scheduler import autocheck_followup
-        await autocheck_followup(request.app[BOT], session, request.app[SM], chk, info)
+    if kind:
+        await notify.autocheck_report(request.app[BOT], session, request.app[SM], chk, kind)
     return web.json_response({"ok": True, "result": chk.result})
-
-
-async def staff_autocheck_try(request: web.Request) -> web.Response:
-    """Проверить одну ссылку прямо сейчас (с сервера бота)."""
-    require_admin(request)
-    url = str((await body(request)).get("url") or "").strip()
-    if not re.match(r"^https?://\S+$", url):
-        raise ApiError("bad_field", 400, field="url")
-    r = await RC.fetch_check(url)
-    return web.json_response({**r, "marker": RC.review_marker(url)})
 
 
 async def rules_public(request: web.Request) -> web.Response:
@@ -934,7 +913,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0, "icon_id": t.icon_id, "icon_url": icon_url(t.icon_id),
         "funnel": await S.step_funnel(session, t),
         "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
-        "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t), "hold_days": t.hold_days or 0, "min_quality": t.min_quality or 0,
+        "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t), "hold_days": t.hold_days or 0, "min_quality": t.min_quality or 0, "ac_url": t.ac_url or "", "ac_text": t.ac_text or "",
         "cd_hours": t.cd_hours, "cd_scope": t.cd_scope or "title",
         "owner": {"id": owner.id, "name": owner.full_name or "Менеджер", "is_manager": owner.role == "manager"} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
@@ -1000,6 +979,15 @@ async def cd_general_json(session) -> dict:
 
 def _validate_task(data: dict, partial: bool) -> dict:
     out = {}
+    if "ac_url" in data or "ac_text" in data:  # автопроверка отзыва: только Яндекс Карты, ссылка на заведение + текст
+        url, text = str(data.get("ac_url") or "").strip()[:500], str(data.get("ac_text") or "").strip()[:2000]
+        if url and not RC.valid_org_link(url):
+            raise ApiError("bad_field", 400, field="ac_url")
+        if url and len(RC.norm_text(text)) < RC.TEXT_MIN:
+            raise ApiError("bad_field", 400, field="ac_text")
+        if text and not url:
+            raise ApiError("bad_field", 400, field="ac_url")
+        out["ac_url"], out["ac_text"] = url, text
     for key, limit in (("title", 128), ("category", 64), ("description", 1500)):
         if key in data or not partial:
             val = str(data.get(key, "")).strip()[:limit]
@@ -1109,11 +1097,14 @@ def _validate_task(data: dict, partial: bool) -> dict:
 async def staff_task_create(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
     raw = await body(request)
+    links = _bulk_links(raw.get("bulk_links"))
+    ya = [x for x in links if RC.valid_org_link(x)]
+    if links and str(raw.get("ac_text") or "").strip() and not str(raw.get("ac_url") or "").strip() and ya:
+        raw["ac_url"] = ya[0]  # массово + автопроверка: ссылка на заведение берётся из списка
     data = _validate_task(raw, partial=False)
     steps = data.pop("steps")
     status = data.pop("status", "draft")
     # массово: одна ссылка — одно задание, ссылка встаёт в выбранный этап
-    links = _bulk_links(raw.get("bulk_links"))
     if not links:
         links = [None]
     try:
@@ -1130,6 +1121,8 @@ async def staff_task_create(request: web.Request) -> web.Response:
         own = [dict(st) for st in steps]
         if link:
             own[at]["link"] = link
+            if task.ac_text and RC.valid_org_link(link):
+                task.ac_url = link
         await S.set_steps(session, task, own)
         first = first or task
     return web.json_response({"task": await staff_task_json(session, first), "created": len(links)})
@@ -2462,7 +2455,6 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/friends", friends)
     r.add_get("/api/rules", rules_public)
     r.add_get("/api/staff/autocheck", staff_autocheck)
-    r.add_post("/api/staff/autocheck/try", staff_autocheck_try)
     r.add_get("/api/staff/autocheck/agent", staff_autocheck_agent)
     r.add_post("/api/staff/autocheck/agent", staff_autocheck_agent)
     r.add_get("/agent/ping", agent_ping)

@@ -61,30 +61,6 @@ services:
         max-size: "1m"
         max-file: "2"
 
-  # Браузерная перепроверка отзывов (включается отдельно: bash checker.sh on). Ест до 700 МБ памяти,
-  # пока открыт браузер; между проверками браузер закрыт.
-  checker:
-    build:
-      context: .
-      dockerfile: Dockerfile.checker
-    profiles: ["checker"]
-    restart: unless-stopped
-    environment:
-      AGENT_SERVER: http://bot:8088
-      AGENT_TOKEN: ${AGENT_TOKEN:-}
-      AGENT_NAME: сервер
-    volumes:
-      - ./checker-data:/data
-    depends_on:
-      - bot
-    mem_limit: 700m
-    shm_size: 256m
-    logging:
-      driver: json-file
-      options:
-        max-size: "1m"
-        max-file: "2"
-
   # Мониторинг: раз в 10 минут проверяет бота и Mini App, пишет админам, если что-то упало
   watchdog:
     build: .

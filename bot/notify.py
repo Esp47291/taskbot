@@ -400,16 +400,34 @@ async def rules_first_time(bot: Bot, session, user_id: int, task: Task | None) -
     await send_safe(bot, user_id, T.RULES_FIRST.format(category=h(task.category), text=h(text)))
 
 
-async def autocheck_gone(bot: Bot, session, chk) -> None:
-    """Менеджеру задания: бот перепроверил отзыв и не нашёл его."""
+async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> None:
+    """Итог автопроверки отзыва — менеджеру задания (или админам). Бот ничего не принимает сам."""
     sub = await session.get(Submission, chk.submission_id)
     task = await session.get(Task, sub.task_id) if sub else None
     if not sub or not task:
         return
     worker = await session.get(User, sub.user_id)
-    when = "через сутки" if chk.label == "1d" else "через неделю" if chk.label == "7d" else "при проверке"
-    text = T.AUTOCHECK_GONE.format(title=h(task.title), worker=user_label(worker), when=when,
-                                   reward=S.fmt_money(sub.reward), url=h(chk.url))
-    btn = webapp_button("Открыть проверенные", "staff/reviews")
+    hours = int((chk.checked_at - sub.submitted_at).total_seconds() // 3600) if sub.submitted_at and chk.checked_at else 72
+    score = f"совпадение {chk.score}%" if chk.score else ""
+    head = {
+        "found": T.AC_FOUND, "missing": T.AC_MISSING if sub.status != "approved" else T.AC_GONE,
+        "hold_found": T.AC_HOLD_FOUND, "hold_missing": T.AC_HOLD_MISSING,
+    }[kind]
+    text = head.format(title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker),
+                       hours=hours, score=score, note=h(chk.note or ""))
+    rows = []
+    if sub.status == "submitted":
+        rows.append([kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")])
+    btn = webapp_button("Открыть автопроверку", "staff/holds")
+    if btn:
+        rows.append([btn])
+    markup = _kb(*rows) if rows else None
     for chat in await report_recipients(session, task):
-        await send_safe(bot, chat, text, reply_markup=_kb([btn]) if btn else None)
+        photo = await photo_file(session, chk.photo_id)
+        if photo:
+            try:
+                await bot.send_photo(chat, photo, caption=text[:1024], reply_markup=markup)
+                continue
+            except Exception as e:  # noqa: BLE001 — без фото отправим текстом
+                log.warning("autocheck photo to %s failed: %s", chat, e)
+        await send_safe(bot, chat, text, reply_markup=markup, sessionmaker=sessionmaker)

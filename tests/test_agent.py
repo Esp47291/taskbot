@@ -61,57 +61,6 @@ async def fake_maps():
     return srv
 
 
-@pytest.mark.skipif(not HAVE_PW or os.environ.get("SKIP_BROWSER") == "1", reason="нет playwright/браузера")
-async def test_agent_end_to_end(tmp_path):
-    settings.ADMIN_IDS = "1"
-    engine = await fresh_engine()
-    sm = make_sessionmaker(engine)
-    bot = Bot(TOKEN, session=FakeSession())
-    client = TestClient(TestServer(W.create_app(bot, sm, TOKEN)))
-    await client.start_server()
-    maps = await fake_maps()
-    base = f"http://127.0.0.1:{maps.port}/maps/org/x/1/reviews/?reviews%5BpublicId%5D="
-    try:
-        async with sm() as s:
-            s.add_all([User(id=1, full_name="Админ", role="admin"), User(id=50, full_name="Исп")])
-            t = Task(title="Отзыв", category="Отзывы", price=Decimal(10), status="active", instruction="", proof_type="any")
-            s.add(t)
-            await s.flush()
-            sub = Submission(task_id=t.id, user_id=50, reward=Decimal(10), status="approved",
-                             started_at=S.utcnow(), submitted_at=S.utcnow(), reviewed_at=S.utcnow())
-            s.add(sub)
-            await s.flush()
-            for pid in ("ok123456789", "deleted98765"):
-                s.add(ReviewCheck(submission_id=sub.id, url=base + pid, platform="yandex", due_at=S.utcnow(), label="1d"))
-            await S.set_setting(s, "review_checker", "agent")
-            token = await RC.agent_token(s)
-            await s.commit()
-        # чужой токен — отказ
-        r = await client.get("/agent/checks", headers={"X-Agent-Token": "wrong"})
-        assert r.status == 401
-        env = dict(os.environ, AGENT_SERVER=str(client.make_url("")), AGENT_TOKEN=token, AGENT_NAME="test-pc")
-        work = tmp_path / "agent"
-        work.mkdir()
-        (work / "review_agent.py").write_text(AGENT.read_text(encoding="utf-8"), encoding="utf-8")
-        src = (work / "review_agent.py").read_text(encoding="utf-8").replace("PAUSE = (20, 45)", "PAUSE = (0, 0)")
-        (work / "review_agent.py").write_text(src, encoding="utf-8")
-        proc = await asyncio.create_subprocess_exec(sys.executable, str(work / "review_agent.py"), "once", env=env,
-                                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        out, _ = await asyncio.wait_for(proc.communicate(), 120)
-        text = out.decode("utf-8", "ignore")
-        assert proc.returncode == 0, text
-        async with sm() as s:
-            rows = (await s.execute(select(ReviewCheck).order_by(ReviewCheck.id))).scalars().all()
-            assert [r.result for r in rows] == ["found", "missing"], text
-            assert all(r.photo_id and r.agent == "test-pc" for r in rows)
-            st = await RC.stats(s)
-            assert st["checker"] == "agent" and st["agent_name"] == "test-pc"
-    finally:
-        await client.close()
-        await maps.close()
-        await engine.dispose()
-
-
 FEED = """<!doctype html><html><body style="margin:0">
 <div id=sort><span id=cur>По умолчанию</span><div id=menu style="display:none"><span id=opt>По новизне</span></div></div>
 <div id=panel style="height:400px;overflow-y:auto"><div id=list></div></div>
@@ -159,18 +108,6 @@ def load_agent():
     return mod
 
 
-def test_fragments_and_urls():
-    A = load_agent()
-    fr = A.fragments("Заходили с подругой в субботу, Капучино — отличный!")
-    assert fr == ["заходили с подругой в субботу капучино отличный"]
-    assert A.reviews_page("https://yandex.ru/maps/org/kofe/555/") == "https://yandex.ru/maps/org/kofe/555/reviews/"
-    assert A.reviews_page("https://2gis.ru/moscow/firm/7000/") == "https://2gis.ru/moscow/firm/7000/tab/reviews"
-    assert RC.org_url("https://yandex.ru/maps/org/kofe/555/reviews/?reviews%5BpublicId%5D=abc") == \
-        "https://yandex.ru/maps/org/kofe/555/reviews/"
-    assert RC.review_text_of(["вот: https://yandex.ru/x " + MINE]) == MINE
-    assert RC.review_text_of(["Готово https://yandex.ru/x"]) is None
-
-
 @pytest.mark.skipif(not HAVE_PW or os.environ.get("SKIP_BROWSER") == "1", reason="нет playwright/браузера")
 async def test_check_text_scrolls_and_sorts():
     from playwright.async_api import async_playwright
@@ -181,9 +118,17 @@ async def test_check_text_scrolls_and_sorts():
         async with async_playwright() as pw:
             b = await pw.chromium.launch()
             ctx = await b.new_context()
-            r = await A.check_text(ctx, f"http://127.0.0.1:{srv.port}/maps/org/kofe/555/reviews/", MINE, 100)
-            assert r["result"] == "found" and "сначала новые" in r["note"] and r["shot"], r
-            r = await A.check_text(ctx, f"http://127.0.0.1:{srv2.port}/maps/org/kofe/555/reviews/", MINE, 30)
+            url = f"http://127.0.0.1:{srv.port}/maps/org/kofe/555/reviews/"
+            r = await A.check_text(ctx, url, MINE, 100, 80)
+            assert r["result"] == "found" and "сначала новые" in r["note"] and r["shot"] and r["score"] >= 90, r
+            # исполнитель ошибся: опечатки, другая пунктуация, слово пропущено — сходство всё равно высокое
+            typo = "заходили с подргой в субботу капучино отличный круасаны свежие тёплые, персонал очень вежливый"
+            r = await A.check_text(ctx, url, typo, 100, 80)
+            assert r["result"] == "found" and 80 <= r["score"] < 100, r
+            # совсем другой текст — не путаем с чужими отзывами
+            r = await A.check_text(ctx, url, "Ужасное место, кофе холодный, официант грубил, больше не придём сюда никогда", 30, 80)
+            assert r["result"] == "missing" and r["score"] < 60, r
+            r = await A.check_text(ctx, f"http://127.0.0.1:{srv2.port}/maps/org/kofe/555/reviews/", MINE, 30, 80)
             assert r["result"] == "missing" and int(re.search(r"просмотрел (\d+)", r["note"]).group(1)) >= 30, r
             await b.close()
     finally:
@@ -191,23 +136,50 @@ async def test_check_text_scrolls_and_sorts():
         await srv2.close()
 
 
-async def test_target_prefers_text():
-    from bot.db import SubmissionStep, TaskStep
+
+
+@pytest.mark.skipif(not HAVE_PW or os.environ.get("SKIP_BROWSER") == "1", reason="нет playwright/браузера")
+async def test_agent_once_end_to_end(tmp_path):
+    """Агент как на компьютере админа: забирает проверку, находит текст, шлёт итог и скрин — менеджеру приходит сообщение."""
+    settings.ADMIN_IDS = "1"
     engine = await fresh_engine()
     sm = make_sessionmaker(engine)
-    async with sm() as s:
-        s.add(User(id=50, full_name="Исп"))
-        t = Task(title="Отзыв", category="Отзывы", price=Decimal(10), status="active", instruction="", proof_type="any")
-        s.add(t)
-        await s.flush()
-        s.add(TaskStep(task_id=t.id, position=0, title="Открой", proof_type="none", link="https://yandex.ru/maps/org/kofe/555/"))
-        sub = Submission(task_id=t.id, user_id=50, reward=Decimal(10), status="submitted", started_at=S.utcnow())
-        s.add(sub)
-        await s.flush()
-        s.add(SubmissionStep(submission_id=sub.id, position=1, title="Текст", proof_text=MINE))
-        await s.commit()
-        tg = await RC.target(s, sub)
-        assert tg == {"mode": "text", "url": "https://yandex.ru/maps/org/kofe/555/reviews/", "platform": "yandex", "text": MINE}
-        await S.set_setting(s, "review_check_by", "link")
-        assert (await RC.target(s, sub))["mode"] == "text"  # ссылки на сам отзыв нет — всё равно по тексту
-    await engine.dispose()
+    tg = FakeSession()
+    bot = Bot(TOKEN, session=tg)
+    client = TestClient(TestServer(W.create_app(bot, sm, TOKEN)))
+    await client.start_server()
+    feed = await feed_site(mine_at=12)
+    try:
+        async with sm() as s:
+            s.add_all([User(id=1, full_name="Админ", role="admin"), User(id=50, full_name="Исп")])
+            t = Task(title="Отзыв о кофейне", category="Отзывы", price=Decimal(10), status="active", instruction="",
+                     proof_type="any", ac_url="https://yandex.ru/maps/org/kofe/555/", ac_text=MINE)
+            s.add(t)
+            await s.flush()
+            sub = Submission(task_id=t.id, user_id=50, reward=Decimal(10), status="submitted",
+                             started_at=S.utcnow(), submitted_at=S.utcnow())
+            s.add(sub)
+            await s.flush()
+            s.add(ReviewCheck(submission_id=sub.id, url=f"http://127.0.0.1:{feed.port}/maps/org/kofe/555/reviews/",
+                              platform="yandex", mode="text", text=MINE, due_at=S.utcnow(), label="72h"))
+            token = await RC.agent_token(s)
+            await s.commit()
+        work = tmp_path / "agent"
+        work.mkdir()
+        (work / "review_agent.py").write_text(AGENT.read_text(encoding="utf-8"), encoding="utf-8")
+        env = dict(os.environ, AGENT_SERVER=str(client.make_url("")), AGENT_TOKEN=token, AGENT_NAME="home", AGENT_HEADLESS="1")
+        proc = await asyncio.create_subprocess_exec(sys.executable, str(work / "review_agent.py"), "once", env=env,
+                                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        out, _ = await asyncio.wait_for(proc.communicate(), 120)
+        text = out.decode("utf-8", "ignore")
+        assert proc.returncode == 0, text
+        async with sm() as s:
+            chk = (await s.execute(select(ReviewCheck))).scalar_one()
+            assert chk.result == "found" and chk.photo_id and chk.agent == "home" and chk.score >= 90, text
+            assert (await s.get(Submission, chk.submission_id)).status == "submitted"  # сам бот не принимает
+        assert any("Автопроверка: отзыв на месте" in t for t in tg.texts_to(1))
+        assert not list(work.glob("*.jpg"))  # на компьютере скрины не сохраняются
+    finally:
+        await client.close()
+        await feed.close()
+        await engine.dispose()

@@ -1,4 +1,4 @@
-"""Автоперепроверка отзывов: разбор ответа площадки, план проверок, пометка «удалён» только при уверенности."""
+"""Автопроверка Яндекс Карт: поля в задании → проверка через 72 ч после сдачи → итог менеджеру. Сам бот не принимает."""
 from __future__ import annotations
 
 import os
@@ -7,130 +7,149 @@ from decimal import Decimal
 
 os.environ.setdefault("BOT_TOKEN", "123456:TEST")
 
-from aiohttp import web  # noqa: E402
-from aiohttp.test_utils import TestServer  # noqa: E402
+from aiohttp import FormData  # noqa: E402
+from aiohttp.test_utils import TestClient, TestServer  # noqa: E402
+from aiogram import Bot  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 
 from bot import reviewcheck as RC  # noqa: E402
-from bot import services as S  # noqa: E402
+from bot import webapp as W  # noqa: E402
 from bot.config import settings  # noqa: E402
-from bot.db import ReviewCheck, Submission, SubmissionStep, Task, User, make_sessionmaker  # noqa: E402
+from bot.db import ReviewCheck, Submission, make_sessionmaker  # noqa: E402
 from conftest import fresh_engine  # noqa: E402
+from test_flow import FakeSession  # noqa: E402
+from test_webapp import TOKEN, init_data  # noqa: E402
 
-PID = "aBcD1234efGH"
-YA = f"https://yandex.ru/maps/org/kofeynya/1234567/reviews/?reviews%5BpublicId%5D={PID}&utm_source=review"
-
-
-def test_platform_and_marker():
-    assert RC.platform_of(YA) == "yandex" and RC.review_marker(YA) == PID
-    assert RC.platform_of("https://yandex.ru/maps/-/CDqZaB1x") == "yandex"
-    assert RC.platform_of("https://2gis.ru/moscow/firm/70000001/tab/reviews") == "2gis"
-    assert RC.platform_of("https://maps.app.goo.gl/abc") == "google"
-    assert RC.platform_of("https://example.com/x") == "other"
-    assert RC.review_marker("https://2gis.ru/moscow/firm/1/tab/reviews/review/123456789abc") == "123456789abc"
-    assert RC.review_marker("https://yandex.ru/maps/org/x/1/") is None
+ADMIN, MAN, WORKER = 1, 300, 888
+ORG = "https://yandex.ru/maps/org/kofeynya_zerno/167852790123/?ll=37.6,55.7"
+TEXT = "Заходили с подругой в субботу, капучино отличный, круассаны свежие и тёплые, персонал вежливый"
 
 
-def test_verdict_is_careful():
-    assert RC.verdict(["missing"]) is None  # не видно — может, просто не отдали без браузера
-    assert RC.verdict(["captcha", "missing"]) is None
-    assert RC.verdict(["found", "missing"]) == "gone"  # раньше видел, теперь нет
-    assert RC.verdict(["found", "captcha"]) is None
-    assert RC.verdict(["gone"]) == "gone"
+def test_links_and_text():
+    assert RC.org_url(ORG) == "https://yandex.ru/maps/org/kofeynya_zerno/167852790123/reviews/"
+    assert RC.org_url("https://yandex.ru/maps/org/167852790123/reviews?reviews%5BpublicId%5D=x") == \
+        "https://yandex.ru/maps/org/167852790123/reviews/"
+    assert RC.valid_org_link(ORG) and RC.valid_org_link("https://yandex.ru/maps/-/CDqZaB1x")
+    assert not RC.valid_org_link("https://2gis.ru/moscow/firm/1") and not RC.valid_org_link("https://yandex.ru/search/?text=x")
+    assert RC.norm_text("Ёлки, ПАЛКИ!!") == "елки палки"
 
 
-async def _site():
-    state = {"has": True, "full": True}
-
-    async def review(request):
-        pad = "<p>отзыв</p>" * 4000 if state["full"] else ""
-        body = f"<html>{pad}<div data-review-id='{PID}'>Отличный кофе</div></html>" if state["has"] else f"<html>{pad}reviews</html>"
-        return web.Response(text=body, content_type="text/html")
-
-    async def captcha(request):
-        raise web.HTTPFound("/showcaptcha?retpath=x")
-
-    async def showcaptcha(request):
-        return web.Response(text="<form>SmartCaptcha</form>", content_type="text/html")
-
-    async def nope(request):
-        return web.Response(status=404)
-
-    app = web.Application()
-    app.router.add_get("/maps/org/x/1/reviews/", review)
-    app.router.add_get("/maps/cap/", captcha)
-    app.router.add_get("/showcaptcha", showcaptcha)
-    app.router.add_get("/maps/gone/", nope)
-    srv = TestServer(app)
-    await srv.start_server()
-    return srv, state
-
-
-async def test_fetch_check_classifies():
-    srv, state = await _site()
-    base = f"http://127.0.0.1:{srv.port}"
-    try:
-        u = f"{base}/maps/org/x/1/reviews/?reviews%5BpublicId%5D={PID}"
-        assert (await RC.fetch_check(u))["result"] == "found"
-        state["has"] = False
-        assert (await RC.fetch_check(u))["result"] == "missing"
-        state["full"] = False  # пустая заглушка (как отдаёт Яндекс без браузера) — не «отзыва нет», а «непонятно»
-        assert (await RC.fetch_check(u))["result"] == "unclear"
-        state["full"] = True
-        assert (await RC.fetch_check(f"{base}/maps/org/x/1/reviews/"))["result"] == "unclear"
-        assert (await RC.fetch_check(f"{base}/maps/cap/?reviews%5BpublicId%5D={PID}"))["result"] == "captcha"
-        assert (await RC.fetch_check(f"{base}/maps/gone/"))["result"] == "gone"
-        assert (await RC.fetch_check("http://127.0.0.1:1/maps/"))["result"] == "error"
-    finally:
-        await srv.close()
-
-
-async def test_schedule_run_and_mark(monkeypatch):
-    settings.ADMIN_IDS = "1"
+async def test_flow_72h_notifies_never_accepts():
+    settings.ADMIN_IDS = str(ADMIN)
     engine = await fresh_engine()
     sm = make_sessionmaker(engine)
-    async with sm() as s:
-        s.add_all([User(id=1, full_name="Админ", role="admin"), User(id=50, full_name="Исп")])
-        await s.flush()
-        t = Task(title="Отзыв", category="Отзывы", price=Decimal(100), status="active", instruction="", proof_type="any")
-        s.add(t)
-        await s.flush()
-        ids = []
-        for k in range(2):
-            sub = Submission(task_id=t.id, user_id=50, reward=Decimal(100), status="submitted",
-                             started_at=S.utcnow(), submitted_at=S.utcnow())
-            s.add(sub)
-            await s.flush()
-            s.add(SubmissionStep(submission_id=sub.id, position=0, title="Ссылка",
-                                 proof_text=f"Готово, вот отзыв: {YA}{k}"))
-            ids.append(sub.id)
-        await s.commit()
-    async with sm() as s:
-        await S.set_setting(s, "review_autocheck", "2")
-        for sid in ids:
-            await S.approve_submission(s, sid, 1)
-        await s.commit()
-        rows = (await s.execute(select(ReviewCheck).order_by(ReviewCheck.id))).scalars().all()
-        assert [(r.submission_id, r.label, r.platform) for r in rows] == [
-            (ids[0], "1d", "yandex"), (ids[0], "7d", "yandex"), (ids[1], "1d", "yandex"), (ids[1], "7d", "yandex")]
-    answers = {f"{YA}0": ["found", "missing"], f"{YA}1": ["missing", "missing"]}
+    tg = FakeSession()
+    bot = Bot(TOKEN, session=tg)
+    client = TestClient(TestServer(W.create_app(bot, sm, TOKEN)))
+    await client.start_server()
 
-    async def fake(url, timeout=15):
-        return {"result": answers[url].pop(0), "http": 200, "note": "", "ms": 5, "platform": "yandex"}
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
 
-    async def no_sleep(_):
-        return None
-    monkeypatch.setattr(RC, "fetch_check", fake)
-    async with sm() as s:
-        assert await RC.run_due(s, sleep=no_sleep) == []  # рано: ещё не прошли сутки
-        for r in (await s.execute(select(ReviewCheck))).scalars():
-            r.due_at -= timedelta(days=8)
-        await s.commit()
-        done = await RC.run_due(s, sleep=no_sleep)
-        marked = {chk.submission_id for chk, info in done if info["gone"]}
-        assert marked == {ids[0]}  # первый: был виден → пропал. Второй ни разу не был виден — не помечаем
-        st = await RC.stats(s)
-        assert st["platforms"]["yandex"]["total"] == 4 and st["platforms"]["yandex"]["answered_pct"] == 100
-        assert (await s.get(Submission, ids[0])).autocheck_gone_at is not None
-        assert (await s.get(Submission, ids[1])).autocheck_gone_at is None
-    await engine.dispose()
+    async def agent(method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Agent-Token": token, "X-Agent-Name": "home"}, **kw)
+        return resp.status, await resp.json()
+    try:
+        for u in (ADMIN, MAN, WORKER):
+            await call(u, "GET", "/api/me")
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN), "role": "manager"})
+        base = {"title": "Отзыв о кофейне", "category": "Отзывы", "price": "100", "status": "active", "min_seconds": 0,
+                "per_user_limit": 3, "steps": [{"title": "Скрин отзыва", "instruction": "", "proof": "text"}]}
+        # поля проверяются: не Яндекс / без текста — ошибка
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": "https://2gis.ru/moscow/firm/1", "ac_text": TEXT})
+        assert st == 400 and r["field"] == "ac_url"
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_text": "коротко"})
+        assert st == 400 and r["field"] == "ac_text"
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_text": TEXT})
+        assert st == 200 and r["task"]["ac_url"] == ORG
+        tid = r["task"]["id"]
+        # задание без полей автопроверки — не проверяется
+        _, r2 = await call(MAN, "POST", "/api/staff/tasks", json={**base, "title": "Без автопроверки"})
+        plain = r2["task"]["id"]
+
+        async with sm() as s:
+            token = await RC.agent_token(s)
+            await s.commit()
+        sids = []
+        for t in (tid, tid, plain):
+            await call(WORKER, "POST", f"/api/tasks/{t}/start", json={})
+            await call(WORKER, "POST", "/api/current/step", data=FormData({"text": "Готово, отзыв опубликовал"}))
+            async with sm() as s:
+                sids.append((await s.execute(select(Submission.id).order_by(Submission.id.desc()))).scalars().first())
+        async with sm() as s:
+            rows = (await s.execute(select(ReviewCheck))).scalars().all()
+            assert sorted(r.submission_id for r in rows) == sids[:2]  # третье — без полей
+            assert all(r.label == "72h" and r.mode == "text" and r.text == TEXT and
+                       r.url.endswith("/167852790123/reviews/") for r in rows)
+            assert all(timedelta(hours=71) < r.due_at - S_now() < timedelta(hours=73) for r in rows)
+        # рано — агенту пусто
+        st, r = await agent("GET", "/agent/checks")
+        assert st == 200 and r["checks"] == []
+        assert (await client.get("/agent/checks", headers={"X-Agent-Token": "x"})).status == 401
+        async with sm() as s:
+            for r in (await s.execute(select(ReviewCheck))).scalars():
+                r.due_at -= timedelta(hours=73)
+            await s.commit()
+        st, r = await agent("GET", "/agent/checks")
+        got = {c["id"]: c for c in r["checks"]}
+        assert len(got) == 2 and all(c["text"] == TEXT and c["limit"] == 100 and c["similarity"] == 80 for c in got.values())
+        first, second = sorted(got)
+        # 1-й: нашёл → менеджеру скрин с кнопкой «Принять», отчёт по-прежнему ждёт решения
+        fd = FormData({"result": "found", "note": "совпадение 93%", "score": "93", "http": "200", "ms": "9000"})
+        fd.add_field("shot", _jpeg(), filename="s.jpg", content_type="image/jpeg")
+        st, _ = await agent("POST", f"/agent/checks/{first}", data=fd)
+        assert st == 200
+        sent = [m for m in tg.calls if getattr(m, "chat_id", None) == MAN
+                and "Автопроверка: отзыв на месте" in (getattr(m, "caption", None) or getattr(m, "text", None) or "")]
+        assert sent and type(sent[-1]).__name__ == "SendPhoto" and "Принять" in str(sent[-1].reply_markup)
+        async with sm() as s:
+            chk = await s.get(ReviewCheck, first)
+            sub = await s.get(Submission, chk.submission_id)
+            assert sub.status == "submitted" and sub.autocheck == "found" and chk.photo_id and chk.score == 93
+        # 2-й: не нашёл → повтор через сутки, менеджеру пока ничего
+        await agent("POST", f"/agent/checks/{second}", data=FormData({"result": "missing", "note": "просмотрел 100"}))
+        async with sm() as s:
+            retry = (await s.execute(select(ReviewCheck).where(ReviewCheck.label == "retry"))).scalar_one()
+            assert retry.result is None and timedelta(hours=23) < retry.due_at - S_now() < timedelta(hours=25)
+            retry.due_at -= timedelta(hours=25)
+            await s.commit()
+        assert not any("не найден" in t for t in tg.texts_to(MAN))
+        _, r = await agent("GET", "/agent/checks")
+        await agent("POST", f"/agent/checks/{r['checks'][0]['id']}", data=FormData({"result": "missing", "note": "просмотрел 100"}))
+        assert any("Автопроверка: отзыв не найден" in t for t in tg.texts_to(MAN))
+        # капча — повтор через час, без сообщений
+        async with sm() as s:
+            s.add(ReviewCheck(submission_id=sids[0], url=RC.org_url(ORG), platform="yandex", mode="text", text=TEXT,
+                              due_at=S_now(), label="72h"))
+            await s.commit()
+        _, r = await agent("GET", "/agent/checks")
+        await agent("POST", f"/agent/checks/{r['checks'][0]['id']}", data=FormData({"result": "captcha"}))
+        async with sm() as s:
+            nxt = (await s.execute(select(ReviewCheck).where(ReviewCheck.result.is_(None)))).scalars().all()
+            assert len(nxt) == 1 and nxt[0].due_at > S_now() + timedelta(minutes=50)
+        # статистика и настройки — только админу
+        assert (await call(MAN, "GET", "/api/staff/autocheck"))[0] == 403
+        _, st_ = await call(ADMIN, "GET", "/api/staff/autocheck")
+        assert st_["counts"]["found"] == 1 and st_["counts"]["missing"] == 2 and st_["agent_name"] == "home"
+        _, a = await call(ADMIN, "POST", "/api/staff/autocheck/agent", json={"similarity": "90", "wait": "48", "limit": "500"})
+        assert a["token"] == token
+        _, st_ = await call(ADMIN, "GET", "/api/staff/autocheck")
+        assert (st_["similarity"], st_["wait_hours"], st_["scan_limit"]) == (90, 48, 200)
+    finally:
+        await client.close()
+        await engine.dispose()
+
+
+def S_now():
+    from bot import services as S
+    return S.utcnow()
+
+
+def _jpeg() -> bytes:
+    import io
+
+    from PIL import Image
+    b = io.BytesIO()
+    Image.new("RGB", (80, 60), (200, 30, 30)).save(b, "JPEG")
+    return b.getvalue()

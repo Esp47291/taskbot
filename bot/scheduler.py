@@ -128,57 +128,34 @@ BACKUP_TG_LIMIT = 49 * 1024 * 1024  # бот может отправить фа�
 
 
 async def check_holds(bot: Bot, sessionmaker: async_sessionmaker) -> None:
-    """Удержание: срок вышел — бот проверяет ссылку на отзыв и просит исполнителя свежий скрин;
-    молчит 2 дня — решение за менеджером."""
+    """Удержание: срок вышел — просим исполнителя свежий скрин (и, если в задании заполнена автопроверка,
+    агент сам ищет отзыв на Яндекс Картах); молчит 2 дня — решение за менеджером."""
     async with sessionmaker() as session:
         from . import reviewcheck as RC
         due, silent = await S.due_holds(session)
-        trusted = await RC.mode(session) >= 2
-        agent = await RC.by_agent(session) and await RC.mode(session) > 0
-        auto_ok = []
         for sub in due:
-            url = await RC.review_link(session, sub)
-            tgt = await RC.target(session, sub) if agent else None
-            if tgt:  # браузерный агент проверит сам; исполнителя пока всё равно просим скрин
-                await RC.hold_check_now(session, sub, tgt)
-                sub.hold_status = "confirm"
-                continue
-            res = (await RC.fetch_check(url))["result"] if url else "unclear"
-            sub.autocheck = res if url else sub.autocheck
-            sub.hold_auto = "gone" if res == "gone" else "found" if res == "found" else "unknown"
-            if trusted and res == "found":  # бот сам увидел отзыв — скрин у исполнителя не просим
-                await S.hold_resolve(session, sub.id, True, None)
-                auto_ok.append(sub)
-            else:
-                sub.hold_status = "confirm"
-        due = [x for x in due if x not in auto_ok]
+            await RC.hold_check_now(session, sub)
+            sub.hold_status = "confirm"
         for sub in silent:
             sub.hold_status = "check"
             sub.hold_note = sub.hold_note or "Исполнитель не прислал скрин"
         await session.commit()
-        for sub in auto_ok:
-            await notify.hold_result(bot, session, sessionmaker, sub)
         for sub in due:
             await notify.hold_ask(bot, session, sessionmaker, sub)
         for sub in silent:
             await notify.hold_check(bot, session, sub)
 
 
-async def review_autocheck(bot: Bot, sessionmaker: async_sessionmaker) -> None:
-    """Плановые перепроверки отзывов (через сутки и неделю после приёмки)."""
-    from . import reviewcheck as RC
+async def announce_autocheck(bot: Bot, sessionmaker: async_sessionmaker) -> None:
+    """Один раз: рассказать менеджерам про поля автопроверки в задании."""
     async with sessionmaker() as session:
-        done = await RC.run_due(session)
-        for chk, info in done:
-            await autocheck_followup(bot, session, sessionmaker, chk, info)
-
-
-async def autocheck_followup(bot: Bot, session, sessionmaker, chk, info: dict) -> None:
-    if info.get("gone"):
-        await notify.autocheck_gone(bot, session, chk)
-    if info.get("hold_ok"):
-        sub = await session.get(Submission, chk.submission_id)
-        await notify.hold_result(bot, session, sessionmaker, sub)
+        if await S.get_setting(session, "ann_autocheck"):
+            return
+        await S.set_setting(session, "ann_autocheck", "1")
+        await session.commit()
+        ids = (await session.execute(select(User.id).where(User.role == "manager", User.is_banned.is_(False)))).scalars().all()
+    for uid in ids:
+        await send_safe(bot, uid, T.AUTOCHECK_ANNOUNCE, sessionmaker=sessionmaker)
 
 
 async def ensure_training(bot: Bot, sessionmaker: async_sessionmaker) -> None:
@@ -291,7 +268,7 @@ def setup_scheduler(bot: Bot, sessionmaker: async_sessionmaker) -> AsyncIOSchedu
     sched.add_job(send_backup, "interval", minutes=60, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_holds, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(award_contest, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
-    sched.add_job(review_autocheck, "interval", minutes=10, kwargs=kw, max_instances=1, coalesce=True)
+    sched.add_job(announce_autocheck, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=2), kwargs=kw)
     sched.add_job(ensure_training, "date", run_date=datetime.now(timezone.utc) + timedelta(seconds=40), kwargs=kw)
     sched.add_job(cleanup_attachments, "interval", hours=12, kwargs=kw, max_instances=1, coalesce=True,
                   next_run_time=datetime.now(timezone.utc) + timedelta(minutes=3))

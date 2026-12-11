@@ -91,6 +91,8 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "welcome_bonus": "20",
     "review_autocheck": "1",
     "review_scan_limit": "100",
+    "review_similarity": "80",
+    "review_wait_hours": "72",
     "training_reward": "10",
     "contest_prize": "300",
     "welcome_bonus_lock": "1",  # 1 = бонус выводится только после первого принятого задания
@@ -136,8 +138,10 @@ SETTING_LABELS: dict[str, str] = {
     "task_timeout_min": "Таймаут задания, мин",
     "reject_bonus": "Бонус за отказ, ₽",
     "welcome_bonus": "Приветственный бонус, ₽",
-    "review_scan_limit": "Поиск отзыва по тексту: сколько последних отзывов заведения просматривать (20–200)",
-    "review_autocheck": "Бот перепроверяет отзывы через 1 и 7 дней: 0 — выкл, 1 — тихо, только статистика, 2 — помечать удалённые и сам закрывать удержание",
+    "review_scan_limit": "Автопроверка: сколько последних отзывов заведения просматривать (20–200)",
+    "review_similarity": "Автопроверка: с какого сходства текста считать отзыв найденным, % (50–95)",
+    "review_wait_hours": "Автопроверка: через сколько часов после сдачи отчёта проверять отзыв",
+    "review_autocheck": "Автопроверка отзывов на Яндекс Картах: 1 — включена, 0 — выключена",
     "training_reward": "Оплата обучающего задания для новичков, ₽ (0 — не создавать)",
     "contest_prize": "Приз конкурса приглашений за неделю, ₽ (0 — конкурса нет)",
     "welcome_bonus_lock": "Бонус только после 1-го задания (1/0)",
@@ -161,7 +165,7 @@ SETTING_LABELS: dict[str, str] = {
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
-NUMERIC_SETTINGS = {"backup_to_telegram", "review_autocheck", "review_scan_limit", "contest_prize", "training_reward", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
+NUMERIC_SETTINGS = {"backup_to_telegram", "review_autocheck", "review_scan_limit", "review_similarity", "review_wait_hours", "contest_prize", "training_reward", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
                     "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",
@@ -1092,6 +1096,8 @@ async def submit_step(
         sub.submitted_at = utcnow()
         sub.review_stage = 0
         await log_event(session, sub.user_id, "submit", sub.task_id)
+        from . import reviewcheck as RC  # автопроверка отзыва на Яндекс Картах через 72 ч
+        await RC.schedule_submit(session, sub)
     await session.flush()
     return None, finished
 
@@ -1148,8 +1154,6 @@ async def approve_submission(session: AsyncSession, sub_id: int, reviewer_id: in
     if task and task.hold_days:  # деньги на балансе, но вывести можно после проверки, что результат на месте
         sub.hold_until = utcnow() + timedelta(days=task.hold_days)
         sub.hold_status = "holding"
-    from . import reviewcheck as RC  # ссылка на карты в отчёте — бот сам перепроверит через сутки и неделю
-    await RC.schedule(session, sub)
 
     worker = await session.get(User, sub.user_id)
     l1 = await session.get(User, worker.referrer_id) if worker and worker.referrer_id else None
@@ -1885,7 +1889,7 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "min_quality", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "min_quality", "ac_url", "ac_text", "steps")
 
 BOT_USERNAME = ""  # заполняется при запуске (bot.get_me) — для ссылки на бота в шаблонах
 

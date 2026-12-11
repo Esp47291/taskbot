@@ -1,9 +1,0 @@
-# Браузерный проверяльщик отзывов (по желанию): docker compose --profile checker …  или  bash checker.sh on
-FROM python:3.12-slim-bookworm
-ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 AGENT_HOME=/data
-RUN pip install playwright==1.49.1 \
- && playwright install --with-deps chromium \
- && rm -rf /var/lib/apt/lists/* /root/.cache/pip
-WORKDIR /agent
-COPY agent/review_agent.py /agent/review_agent.py
-CMD ["python", "/agent/review_agent.py", "loop", "10"]

@@ -184,14 +184,6 @@ async def test_hold_review_flow(monkeypatch):
         Image.new("RGB", (40, 40), (1, 2, 3)).save(b, "PNG")
         return b.getvalue()
 
-    checked = []
-
-    from bot import reviewcheck as RC
-
-    async def fake_check(url, timeout=15):
-        checked.append(url)
-        return {"result": "gone" if "deleted" in url else "captcha", "http": 200, "note": "", "ms": 1, "platform": "yandex"}
-    monkeypatch.setattr(RC, "fetch_check", fake_check)
 
     try:
         for u in (ADMIN, MAN1, WORKER):
@@ -226,9 +218,8 @@ async def test_hold_review_flow(monkeypatch):
                 (await s.get(Submission, sid)).hold_until = utcnow() - timedelta(minutes=1)
             await s.commit()
         await SCH.check_holds(bot, sm)
-        assert len(checked) == 2
         asks = [t for t in tg.texts_to(WORKER) if "Подтверди, что отзыв на месте" in t]
-        assert len(asks) == 2 and sum("Бот не нашёл отзыв" in t for t in asks) == 1
+        assert len(asks) == 2
         _, me = await call(WORKER, "GET", "/api/me")
         assert me["holds_confirm"] == 2
 
@@ -253,7 +244,7 @@ async def test_hold_review_flow(monkeypatch):
             await s.commit()
         await SCH.check_holds(bot, sm)
         _, r = await call(MAN1, "GET", "/api/staff/holds")
-        assert [h["id"] for h in r["holds"]] == [sids[1]] and r["holds"][0]["auto"] == "gone" and not r["holds"][0]["photo"]
+        assert [h["id"] for h in r["holds"]] == [sids[1]] and not r["holds"][0]["photo"]
         st, _ = await call(MAN1, "POST", f"/api/staff/holds/{sids[1]}/fail")
         assert st == 200
         assert (await call(MAN1, "POST", f"/api/staff/holds/{sids[1]}/ok"))[0] == 409
