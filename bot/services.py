@@ -2055,9 +2055,13 @@ async def moderate_rating(session: AsyncSession, sub_id: int, approve: bool) -> 
     return sub
 
 
-async def manager_stats(session: AsyncSession, owner_id: int | None) -> dict:
-    """Сводка по заданиям одного менеджера (owner_id) или по заданиям без владельца (None = создал бот/админ)."""
-    owner_cond = Task.created_by == owner_id if owner_id is not None else Task.created_by.is_(None)
+async def manager_stats(session: AsyncSession, owner_id: int | None, days: int | None = None) -> dict:
+    """Сводка по заданиям одного менеджера (owner_id) или по заданиям без владельца (None = создал бот/админ).
+    days — только отчёты, проверенные за последние N дней (для аналитики по периоду)."""
+    own = Task.created_by == owner_id if owner_id is not None else Task.created_by.is_(None)
+    owner_cond = own
+    if days:
+        owner_cond = and_(own, or_(Submission.reviewed_at.is_(None), Submission.reviewed_at >= utcnow() - timedelta(days=days)))
     base = select(func.count(Submission.id)).join(Task, Task.id == Submission.task_id).where(owner_cond)
 
     async def cnt(*conds) -> int:
@@ -2094,8 +2098,25 @@ async def manager_stats(session: AsyncSession, owner_id: int | None) -> dict:
     )).scalars().all()
     pct, fmin = await get_num(session, "fee_percent"), await get_num(session, "fee_min")
     fee = sum((fee_for(Decimal(r), pct, fmin) for r in rewards), Decimal(0))
-    tasks_total = (await session.execute(select(func.count(Task.id)).where(owner_cond, Task.status != "deleted"))).scalar_one()
-    tasks_active = (await session.execute(select(func.count(Task.id)).where(owner_cond, Task.status == "active"))).scalar_one()
+    tasks_total = (await session.execute(select(func.count(Task.id)).where(own, Task.status != "deleted"))).scalar_one()
+    tasks_active = (await session.execute(select(func.count(Task.id)).where(own, Task.status == "active"))).scalar_one()
+    now = utcnow()
+    stale = await cnt(Submission.status == "submitted", Submission.submitted_at < now - timedelta(hours=48))
+    workers = (await session.execute(
+        select(func.count(func.distinct(Submission.user_id))).join(Task, Task.id == Submission.task_id)
+        .where(owner_cond, Submission.status == "approved"))).scalar_one()
+    holds_failed = await cnt(Submission.hold_status == "failed")
+    debt = {"owed": Decimal(0), "card_pending": Decimal(0), "card_overdue": Decimal(0)}
+    if owner_id is not None:
+        for st_, amount, due in (await session.execute(
+                select(PayoutPart.status, PayoutPart.amount, PayoutPart.due_at)
+                .where(PayoutPart.payer_id == owner_id, PayoutPart.status.in_(("pending", "owed"))))).all():
+            if st_ == "owed":
+                debt["owed"] += amount
+            else:
+                debt["card_pending"] += amount
+                if due and due < now:
+                    debt["card_overdue"] += amount
     return {
         "tasks_total": tasks_total,
         "tasks_active": tasks_active,
@@ -2109,6 +2130,10 @@ async def manager_stats(session: AsyncSession, owner_id: int | None) -> dict:
         "paid": Decimal(paid or 0),
         "avg_review_hours": round(sum(hours) / len(hours), 1) if hours else None,
         "fee": fee,
+        "stale": stale,
+        "workers": workers,
+        "holds_failed": holds_failed,
+        **debt,
     }
 
 

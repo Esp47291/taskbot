@@ -1500,9 +1500,12 @@ async function viewQuickReview() {
   document.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches();
 }
 async function staffManagers() {
-  const { managers } = await api('/api/staff/managers');
+  const days = state.mdays ?? 30;
+  const { managers } = await api('/api/staff/managers' + (days ? '?days=' + days : ''));
+  const period = `<div class="seg three">${[[7, '7 дней'], [30, '30 дней'], [0, 'Всё время']].map(([d, l]) => `<button class="${days === d ? 'on' : ''}" data-action="mdays" data-d="${d}" aria-pressed="${days === d}">${l}</button>`).join('')}</div>`;
+  const kp = (label, val, warn) => `<div class="col" style="gap:0"><span class="tiny muted">${label}</span><b style="color:${warn ? 'var(--warn)' : 'inherit'}">${val}</b></div>`;
   return `<div class="card col" style="gap:10px"><h2>Назначить менеджера</h2><span class="small muted">ID или @username. Человек должен хотя бы раз открыть бота.</span>
-      <div class="row"><input type="text" id="roleUser" placeholder="@username или 123456"><button class="btn" data-action="set-role" data-role="manager">Назначить</button></div></div>` +
+      <div class="row"><input type="text" id="roleUser" placeholder="@username или 123456"><button class="btn" data-action="set-role" data-role="manager">Назначить</button></div></div>` + period + 
     (managers.length ? managers.map((m) => `<div class="card col" style="gap:8px">
       <div class="row between"><div class="col" style="gap:2px"><b>${esc(m.name || 'Без имени')}</b><span class="tiny muted">${m.username ? '@' + esc(m.username) + ' · ' : ''}${m.role === 'manager' ? 'менеджер' : m.role === 'admin' ? 'админ' : 'бывший менеджер'}</span></div>
         <span class="stars">${m.rating ? '★ ' + m.rating.toFixed(2) + ` <span class="muted">(${m.rating_count})</span>` : '<span class="muted">нет оценок</span>'}</span></div>
@@ -1514,7 +1517,9 @@ async function staffManagers() {
         <div class="col" style="gap:0"><span class="tiny muted">Проверка</span><b>${m.avg_review_hours != null ? m.avg_review_hours + ' ч' : '—'}</b></div>
         <div class="col" style="gap:0"><span class="tiny muted">Выплачено</span><b>${rub(m.paid)}</b></div>
         <div class="col" style="gap:0"><span class="tiny muted">Комиссия</span><b>${rub(m.fee)}</b></div>
-        <div class="col" style="gap:0"><span class="tiny muted">Жалоб</span><b style="color:${m.complaints ? 'var(--warn)' : 'inherit'}">${m.complaints}</b></div></div>
+        <div class="col" style="gap:0"><span class="tiny muted">Жалоб</span><b style="color:${m.complaints ? 'var(--warn)' : 'inherit'}">${m.complaints}</b></div>
+        ${kp('Висят &gt;2 сут', m.stale, m.stale)}${kp('Исполнителей', m.workers)}${kp('Отзывов удалено', m.holds_failed, m.holds_failed)}</div>
+      ${m.role === 'manager' && (m.owed || m.card_pending) ? `<div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${kp('Должен тебе', rub(m.owed), m.owed)}${kp('Платит на карту', rub(m.card_pending))}${kp('Просрочено', rub(m.card_overdue), m.card_overdue)}</div>` : ''}
       ${m.role === 'manager' ? `<button class="btn link" data-action="set-role" data-role="user" data-user="${m.id}">Снять роль менеджера</button>` : ''}</div>`).join('') : '<div class="card empty">Менеджеров пока нет</div>');
 }
 // ---- фото в чатах и обращениях: кнопка «прикрепить», превью, загрузка с авторизацией (кэш на сессию)
@@ -2202,6 +2207,7 @@ document.addEventListener('click', async (e) => {
       const hint = document.getElementById('radiusHint'); if (hint) hint.textContent = radiusHint(state.edit.radius); haptic(); draftSave(); }
     else if (act === 'elevel') { state.edit.minLevel = +el.dataset.l; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
     else if (act === 'hold') { state.edit.hold = +el.dataset.d; document.querySelectorAll('#holdSeg button').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); haptic(); draftSave(); }
+    else if (act === 'mdays') { state.mdays = +el.dataset.d; haptic(); viewStaff(); }
     else if (act === 'hold-res') { if (el.dataset.a === 'fail' && !(await confirmTg('Отзыв удалён? Оплату за задание спишем с баланса исполнителя.'))) return; el.disabled = true; try { await api(`/api/staff/holds/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' }); haptic('ok'); toast(el.dataset.a === 'ok' ? 'Деньги исполнителя свободны' : 'Оплата списана'); clearTimers(); viewStaff(); } finally { el.disabled = false; } }
     else if (act === 'hold-send') { const k = 'h' + el.dataset.id; if (!state.att[k]) { toast('Прикрепи скриншот отзыва'); return; } el.disabled = true; try { const t = document.getElementById('hn' + el.dataset.id); await api(`/api/holds/${el.dataset.id}/confirm`, { body: withPhoto(k, { text: t ? t.value.trim() : '' }) }); state.att[k] = null; haptic('ok'); toast('Спасибо! Менеджер проверит'); state.me = null; viewHolds(); } finally { el.disabled = false; } }
     else if (act === 'cdw-mode') { const e = state.edit, m = el.dataset.m; e.cd = m === 'general' ? null : m === 'off' ? 0 : (e.cd > 0 ? e.cd : 72); drawCdWiz(); haptic(); draftSave(); }

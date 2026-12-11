@@ -262,6 +262,11 @@ async def test_hold_review_flow(monkeypatch):
         assert st == 200
         _, r = await call(ADMIN, "GET", "/api/staff/withdrawals?status=pending")
         assert [(p["payer"]["id"] if p["payer"] else None, p["amount"]) for p in r["withdrawals"][0]["parts"]] == [(MAN1, 100)]
+        # аналитика по менеджерам: удалённый отзыв, долг на карту, период
+        for q in ("", "?days=7"):
+            _, r = await call(ADMIN, "GET", "/api/staff/managers" + q)
+            m = next(x for x in r["managers"] if x["id"] == MAN1)
+            assert m["holds_failed"] == 1 and m["card_pending"] == 100 and m["approved"] == 2 and m["workers"] == 1
     finally:
         await client.close()
         await engine.dispose()

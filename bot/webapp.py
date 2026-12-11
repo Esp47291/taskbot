@@ -819,8 +819,7 @@ async def staff_summary(request: web.Request) -> web.Response:
         "unread": await S.unread_count(session, user, settings.admin_ids),
         "me": await S.manager_stats(session, user.id),
     }
-    out["me"]["paid"] = money(out["me"]["paid"])
-    out["me"]["fee"] = money(out["me"]["fee"])
+    _money_stats(out["me"])
     if request["is_admin"]:
         out["pending_reviews_managers"] = await S.count_for_review(session, owner_id="managers")
         out["pending_ratings"] = (await session.execute(
@@ -1171,10 +1170,17 @@ async def staff_step_photo(request: web.Request) -> web.StreamResponse:
     return web.Response(body=buf.getvalue(), content_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
 
+def _money_stats(st: dict) -> dict:
+    for k in ("paid", "fee", "owed", "card_pending", "card_overdue"):
+        st[k] = money(st[k])
+    return st
+
+
 async def staff_managers(request: web.Request) -> web.Response:
     if not request["is_admin"]:
         raise ApiError("forbidden", 403)
     session = request["session"]
+    days = int(request.query.get("days")) if request.query.get("days", "").isdigit() else None
     owner_ids = set((await session.execute(select(Task.created_by).where(Task.created_by.is_not(None)).distinct())).scalars())
     owner_ids.update(u.id for u in await S.managers(session))
     owner_ids.add(request["user"].id)  # себя — чтобы задать свой рабочий ник
@@ -1183,9 +1189,7 @@ async def staff_managers(request: web.Request) -> web.Response:
         u = await session.get(User, oid)
         if not u:
             continue
-        st = await S.manager_stats(session, oid)
-        st["paid"] = money(st["paid"])
-        st["fee"] = money(st["fee"])
+        st = _money_stats(await S.manager_stats(session, oid, days))
         st["complaints"] = await S.complaints_count(session, oid)
         out.append({"id": u.id, "name": u.full_name, "username": u.username, "public_username": u.public_username,
                     "role": u.role, "pending": await S.count_for_review(session, owner_id=u.id), **st})
