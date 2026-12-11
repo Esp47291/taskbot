@@ -1432,14 +1432,44 @@ async function autocheckCard() {
       <div class="row between"><b>${PLAT[p] || p}</b><span class="small">${x.total} ${plural(x.total, 'проверка', 'проверки', 'проверок')} · ответ в <b>${x.answered_pct ?? '—'}%</b></span></div>
       <div class="row wrap tiny" style="gap:4px 12px;color:var(--ink2)"><span>виден ${pct(x.found, x.total)}</span><span>нет на странице ${pct(x.missing, x.total)}</span><span>удалён ${pct(x.gone, x.total)}</span><span style="color:${x.captcha ? 'var(--warn)' : 'inherit'}">капча ${pct(x.captcha, x.total)}</span><span>ошибки ${pct(x.error, x.total)}</span>${x.unclear ? `<span>непонятно ${pct(x.unclear, x.total)}</span>` : ''}</div></div>`).join('')
     : '<span class="small muted">Проверок ещё не было. Первые пойдут через сутки после приёмки отчётов со ссылками на карты.</span>';
-  const last = d.last.slice(0, 8).map((c) => `<div class="row between tiny" style="gap:8px"><a href="${esc(c.url)}" data-link="${esc(c.url)}" style="color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1">${esc(c.task)}</a><span style="flex:0 0 auto">${c.label === '1d' ? 'сутки' : c.label === '7d' ? 'неделя' : ''} · ${AC_NAMES[c.result] || c.result}</span></div>`).join('');
-  return `<details class="card col grp" ${state.acOpen ? 'open' : ''} id="acBox" style="gap:10px"><summary><b>🤖 Бот перепроверяет отзывы</b><span class="tiny muted">${d.pending ? d.pending + ' в очереди' : ''}</span></summary>
+  const last = d.last.slice(0, 8).map((c) => `<div class="row between tiny" style="gap:8px;align-items:center">${c.photo ? `<img data-att="${esc(c.photo)}" data-action="zoom" alt="Скрин страницы" style="width:44px;height:32px;object-fit:cover;border-radius:6px;background:var(--line);flex:0 0 auto">` : ''}<a href="${esc(c.url)}" data-link="${esc(c.url)}" style="color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1">${esc(c.task)}</a><span style="flex:0 0 auto">${c.label === '1d' ? 'сутки' : c.label === '7d' ? 'неделя' : c.label === 'hold' ? 'холд' : ''} · ${AC_NAMES[c.result] || c.result}</span></div>`).join('');
+  const seen = d.agent_seen ? Math.round((Date.now() - new Date(d.agent_seen)) / 60000) : null;
+  const seenTxt = seen == null ? 'ещё не подключался' : seen < 2 ? 'на связи сейчас' : seen < 90 ? `был на связи ${seen} мин назад` : `был на связи ${Math.round(seen / 60)} ч назад`;
+  const who = `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:10px"><b class="small">Кто проверяет</b>
+    <div class="seg"><button class="${d.checker === 'server' ? 'on' : ''}" data-action="ac-checker" data-v="server" aria-pressed="${d.checker === 'server'}">Сервер</button><button class="${d.checker === 'agent' ? 'on' : ''}" data-action="ac-checker" data-v="agent" aria-pressed="${d.checker === 'agent'}">Агент (браузер)</button></div>
+    <span class="tiny muted" style="line-height:1.45">${d.checker === 'agent' ? `Проверки забирает агент — программа на твоём компьютере или на сервере. Агент «${esc(d.agent_name || '—')}»: <b style="color:${seen != null && seen < 60 ? 'inherit' : 'var(--warn)'}">${seenTxt}</b>` : 'Сервер сам открывает ссылку простым запросом. Яндекс так отдаёт пустую страницу — для него нужен агент.'}</span>
+    <button class="btn ghost" data-action="ac-howto">${state.acHow ? 'Скрыть инструкцию' : 'Как подключить агента'}</button>
+    <div id="acHow">${state.acHow ? await agentHowto() : ''}</div></div>`;
+  return `<details class="card col grp" ${state.acOpen ? 'open' : ''} id="acBox" style="gap:10px" ontoggle="state.acOpen = this.open"><summary><b>🤖 Бот перепроверяет отзывы</b><span class="tiny muted">${d.pending ? d.pending + ' в очереди' : ''}</span></summary>
     <span class="small muted" style="line-height:1.45;margin-top:8px;display:block">Через сутки и через неделю после приёмки бот заходит по ссылке исполнителя. «Ответ» — доля проверок, где бот смог понять, есть отзыв или нет. Если ответов мало, а капчи много, площадка не пускает бота и надёжно проверять не выйдет.</span>
-    ${modeSeg}<span class="tiny muted">${d.mode === 2 ? 'Помечает удалённые, пишет менеджеру и сам закрывает удержание, если отзыв виден.' : d.mode === 1 ? 'Только собирает статистику, никого не помечает.' : 'Выключено.'}</span>
+    ${modeSeg}<span class="tiny muted">${d.mode === 2 ? 'Помечает удалённые, пишет менеджеру и сам закрывает удержание, если отзыв виден.' : d.mode === 1 ? 'Только собирает статистику, никого не помечает.' : 'Выключено.'}</span>${who}
     <div class="col" style="gap:8px">${table}</div>
     ${last ? `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:8px"><span class="tiny muted">Последние проверки — открой и сверь, прав ли бот</span>${last}</div>` : ''}
     <div class="row" style="gap:8px;border-top:1px solid var(--line);padding-top:10px"><input type="text" inputmode="url" id="acUrl" placeholder="Ссылка на отзыв — проверить сейчас" autocomplete="off"><button class="btn ghost" style="flex:0 0 auto" data-action="ac-try">Проверить</button></div>
     <div id="acRes" class="small"></div></details>`;
+}
+async function agentHowto() {
+  const a = await api('/api/staff/autocheck/agent');
+  const cmd = (t) => `<div class="row" style="gap:6px;align-items:flex-start"><code class="mono tiny" style="flex:1;min-width:0;overflow-wrap:anywhere;background:rgba(0,0,0,.04);border-radius:10px;padding:8px 10px;user-select:all">${esc(t)}</code><button type="button" class="copy" data-action="copy" data-v="${esc(t)}" aria-label="Скопировать">${COPY_ICON}</button></div>`;
+  const srv = a.server || 'https://АДРЕС-ТВОЕГО-БОТА';
+  return `<div class="col" style="gap:8px;margin-top:6px">
+    <b class="small">На твоём компьютере (Windows)</b>
+    <span class="tiny muted" style="line-height:1.45">1. Поставь Python с python.org — при установке отметь «Add Python to PATH». 2. Открой PowerShell и вставляй по одной строке:</span>
+    ${cmd('mkdir C:\\review-agent; cd C:\\review-agent')}
+    ${cmd(`iwr ${a.script} -OutFile review_agent.py`)}
+    ${cmd('py -m pip install playwright')}
+    ${cmd('py -m playwright install chromium')}
+    <span class="tiny muted">3. Проверь одну ссылку на отзыв (скрин появится в папке как test_shot.jpg):</span>
+    ${cmd('py review_agent.py test "ССЫЛКА-НА-ОТЗЫВ"')}
+    <span class="tiny muted">4. Подключи к боту и включи автозапуск каждые 15 минут:</span>
+    ${cmd(`py review_agent.py setup ${srv} ${a.token} home`)}
+    ${cmd('py review_agent.py install 15')}
+    <span class="tiny muted" style="line-height:1.45">Работает, пока компьютер включён и ты вошёл в Windows. Пропущенные проверки сделает при следующем запуске.</span>
+    <b class="small" style="margin-top:6px">Или на сервере</b>
+    <span class="tiny muted" style="line-height:1.45">Нужно ~700 МБ свободной памяти на время проверки. По SSH:</span>
+    ${cmd('cd /opt/taskbot && bash checker.sh test "ССЫЛКА-НА-ОТЗЫВ"')}
+    ${cmd('cd /opt/taskbot && bash checker.sh on')}
+    <div class="row between" style="margin-top:6px"><span class="tiny muted">Токен — как пароль, никому не показывай</span><button class="btn link" style="padding:0" data-action="ac-renew">Новый токен</button></div></div>`;
 }
 async function staffHolds(vseg) {
   const ac = state.me.is_admin ? await autocheckCard() : '';
@@ -2289,6 +2319,9 @@ document.addEventListener('click', async (e) => {
     else if (act === 'rule-save') { const i = el.dataset.i, cat = i === 'New' ? document.getElementById('ruleNewCat').value.trim() : el.dataset.c;
       if (!cat) { toast('Впиши название сферы'); return; }
       el.disabled = true; try { await api('/api/staff/rules', { body: { category: cat, text: document.getElementById('rule' + i).value } }); haptic('ok'); toast('Правила сохранены'); viewStaff(); } finally { el.disabled = false; } }
+    else if (act === 'ac-checker') { await api('/api/staff/autocheck/agent', { body: { checker: el.dataset.v } }); state.acOpen = true; haptic('ok'); toast(el.dataset.v === 'agent' ? 'Теперь проверяет агент' : 'Теперь проверяет сервер'); viewStaff(); }
+    else if (act === 'ac-howto') { state.acHow = !state.acHow; state.acOpen = true; viewStaff(); }
+    else if (act === 'ac-renew') { if (!(await confirmTg('Сделать новый токен? Старый перестанет работать — агента нужно будет подключить заново (команда setup).'))) return; await api('/api/staff/autocheck/agent', { body: { renew: true } }); toast('Новый токен готов'); state.acOpen = true; state.acHow = true; viewStaff(); }
     else if (act === 'ac-mode') { await api('/api/staff/settings', { body: { review_autocheck: el.dataset.v } }); state.acOpen = true; haptic('ok'); toast('Режим перепроверки сохранён'); viewStaff(); }
     else if (act === 'ac-try') { const u = document.getElementById('acUrl').value.trim(), box = document.getElementById('acRes'); if (!/^https?:\/\//.test(u)) { toast('Вставь ссылку https://…'); return; }
       el.disabled = true; box.textContent = 'Проверяю… до 15 секунд';

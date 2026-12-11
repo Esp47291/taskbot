@@ -127,7 +127,7 @@ async def test_schedule_run_and_mark(monkeypatch):
             r.due_at -= timedelta(days=8)
         await s.commit()
         done = await RC.run_due(s, sleep=no_sleep)
-        marked = {chk.submission_id for chk, gone in done if gone}
+        marked = {chk.submission_id for chk, info in done if info["gone"]}
         assert marked == {ids[0]}  # первый: был виден → пропал. Второй ни разу не был виден — не помечаем
         st = await RC.stats(s)
         assert st["platforms"]["yandex"]["total"] == 4 and st["platforms"]["yandex"]["answered_pct"] == 100

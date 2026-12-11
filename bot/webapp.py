@@ -37,7 +37,7 @@ from . import services as S
 from . import reviewcheck as RC
 from . import texts as T
 from .config import settings
-from .db import Attachment, CooldownRule, Icon, Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
+from .db import Attachment, CooldownRule, Icon, ReviewCheck, Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
 from .middlewares import is_subscribed, subscribe_link
 from .utils import h
 
@@ -423,6 +423,95 @@ async def staff_autocheck(request: web.Request) -> web.Response:
     return web.json_response(await RC.stats(request["session"], days))
 
 
+async def staff_autocheck_agent(request: web.Request) -> web.Response:
+    """Админу: кто проверяет (сервер/агент), токен и готовые команды для агента."""
+    require_admin(request)
+    session = request["session"]
+    if request.method == "POST":
+        data = await body(request)
+        if data.get("checker") in ("server", "agent"):
+            await S.set_setting(session, "review_checker", data["checker"])
+        if data.get("renew"):
+            await RC.agent_token(session, renew=True)
+    base = (settings.WEBAPP_URL or "").rstrip("/")
+    return web.json_response({"checker": "agent" if await RC.by_agent(session) else "server",
+                              "token": await RC.agent_token(session), "server": base,
+                              "script": AGENT_SCRIPT_URL})
+
+
+AGENT_SCRIPT_URL = "https://raw.githubusercontent.com/Esp47291/taskbot/main/agent/review_agent.py"
+
+
+# ---------------------------------------------------------------- агент перепроверки (свой токен, не Telegram)
+def agent_handler(fn):
+    async def wrapper(request: web.Request) -> web.Response:
+        async with request.app[SM]() as session:
+            tok = await S.get_setting(session, "agent_token")
+            got = request.headers.get("X-Agent-Token", "")
+            import hmac
+            if not tok or not hmac.compare_digest(tok, got):
+                return web.json_response({"error": "unauthorized"}, status=401)
+            request["session"] = session
+            request["agent"] = (request.headers.get("X-Agent-Name") or "agent")[:40]
+            try:
+                resp = await fn(request)
+                await session.commit()
+                return resp
+            except ApiError as e:
+                await session.rollback()
+                return web.json_response({"error": e.code, **e.extra}, status=e.status)
+            except Exception:
+                await session.rollback()
+                log.exception("agent api error")
+                return web.json_response({"error": "server"}, status=500)
+    return wrapper
+
+
+@agent_handler
+async def agent_ping(request: web.Request) -> web.Response:
+    session = request["session"]
+    await S.set_setting(session, "agent_seen", f"{S.utcnow().isoformat()}Z|{request['agent']}")
+    return web.json_response({"ok": True, "mode": await RC.mode(session),
+                              "checker": "agent" if await RC.by_agent(session) else "server"})
+
+
+@agent_handler
+async def agent_checks(request: web.Request) -> web.Response:
+    try:
+        limit = min(20, max(1, int(request.query.get("limit", 5))))
+    except ValueError:
+        limit = 5
+    session = request["session"]
+    if not await RC.by_agent(session):  # проверяет сервер — агенту работы нет
+        await S.set_setting(session, "agent_seen", f"{S.utcnow().isoformat()}Z|{request['agent']}")
+        return web.json_response({"checks": [], "checker": "server"})
+    return web.json_response({"checks": await RC.claim(session, request["agent"], limit), "checker": "agent"})
+
+
+@agent_handler
+async def agent_result(request: web.Request) -> web.Response:
+    session = request["session"]
+    data, photo = {}, None
+    if request.content_type.startswith("multipart/"):
+        async for part in await request.multipart():
+            if part.name == "shot":
+                photo = await part.read(decode=False)
+                if len(photo) > MAX_UPLOAD:
+                    raise ApiError("too_big", 413)
+            elif part.name:
+                data[part.name] = (await part.text())[:400]
+    else:
+        data = await body(request)
+    chk, info = await RC.submit(session, int(request.match_info["chk_id"]), request["agent"], data, photo)
+    if not chk:
+        raise ApiError("not_found", 404)
+    await session.commit()
+    if info.get("gone") or info.get("hold_ok"):
+        from .scheduler import autocheck_followup
+        await autocheck_followup(request.app[BOT], session, request.app[SM], chk, info)
+    return web.json_response({"ok": True, "result": chk.result})
+
+
 async def staff_autocheck_try(request: web.Request) -> web.Response:
     """Проверить одну ссылку прямо сейчас (с сервера бота)."""
     require_admin(request)
@@ -512,6 +601,12 @@ async def attach_get(request: web.Request) -> web.Response:
     if not ok:
         for s in (await session.execute(select(Submission).where(Submission.hold_photo_id == aid))).scalars():
             if s.user_id == user.id or S.can_manage_task(user, await session.get(Task, s.task_id), settings.admin_ids):
+                ok = True
+                break
+    if not ok:  # скрин отзыва, сделанный агентом перепроверки
+        for c in (await session.execute(select(ReviewCheck).where(ReviewCheck.photo_id == aid))).scalars():
+            sub = await session.get(Submission, c.submission_id)
+            if sub and S.can_manage_task(user, await session.get(Task, sub.task_id), settings.admin_ids):
                 ok = True
                 break
     if not ok:
@@ -2364,6 +2459,11 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_get("/api/rules", rules_public)
     r.add_get("/api/staff/autocheck", staff_autocheck)
     r.add_post("/api/staff/autocheck/try", staff_autocheck_try)
+    r.add_get("/api/staff/autocheck/agent", staff_autocheck_agent)
+    r.add_post("/api/staff/autocheck/agent", staff_autocheck_agent)
+    r.add_get("/agent/ping", agent_ping)
+    r.add_get("/agent/checks", agent_checks)
+    r.add_post("/agent/checks/{chk_id:\\d+}", agent_result)
     r.add_get("/api/staff/rules", staff_rules)
     r.add_post("/api/staff/rules", staff_rules)
     r.add_get("/api/threads", threads_list)

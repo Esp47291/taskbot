@@ -15,7 +15,7 @@ from . import notify
 from . import services as S
 from . import texts as T
 from .config import settings
-from .db import Reminder, Task, User, Withdrawal, utcnow
+from .db import Reminder, Submission, Task, User, Withdrawal, utcnow
 from .utils import broadcast_copy, h, notify_staff, send_safe, user_label
 
 log = logging.getLogger(__name__)
@@ -134,9 +134,14 @@ async def check_holds(bot: Bot, sessionmaker: async_sessionmaker) -> None:
         from . import reviewcheck as RC
         due, silent = await S.due_holds(session)
         trusted = await RC.mode(session) >= 2
+        agent = await RC.by_agent(session) and await RC.mode(session) > 0
         auto_ok = []
         for sub in due:
             url = await RC.review_link(session, sub)
+            if agent and url:  # браузерный агент проверит сам; исполнителя пока всё равно просим скрин
+                await RC.hold_check_now(session, sub, url)
+                sub.hold_status = "confirm"
+                continue
             res = (await RC.fetch_check(url))["result"] if url else "unclear"
             sub.autocheck = res if url else sub.autocheck
             sub.hold_auto = "gone" if res == "gone" else "found" if res == "found" else "unknown"
@@ -163,9 +168,16 @@ async def review_autocheck(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     from . import reviewcheck as RC
     async with sessionmaker() as session:
         done = await RC.run_due(session)
-        for chk, gone in done:
-            if gone:
-                await notify.autocheck_gone(bot, session, chk)
+        for chk, info in done:
+            await autocheck_followup(bot, session, sessionmaker, chk, info)
+
+
+async def autocheck_followup(bot: Bot, session, sessionmaker, chk, info: dict) -> None:
+    if info.get("gone"):
+        await notify.autocheck_gone(bot, session, chk)
+    if info.get("hold_ok"):
+        sub = await session.get(Submission, chk.submission_id)
+        await notify.hold_result(bot, session, sessionmaker, sub)
 
 
 async def ensure_training(bot: Bot, sessionmaker: async_sessionmaker) -> None:

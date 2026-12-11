@@ -196,6 +196,9 @@ class ReviewCheck(Base):
     note: Mapped[str | None] = mapped_column(String(300))
     ms: Mapped[int | None] = mapped_column(Integer)
     checked_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime)  # агент взял в работу
+    agent: Mapped[str | None] = mapped_column(String(40))  # кто проверил: server / имя компьютера
+    photo_id: Mapped[int | None] = mapped_column(Integer)  # скрин страницы, сделанный агентом
 
 
 class CategoryRule(Base):
@@ -484,6 +487,9 @@ MIGRATIONS_PG = [
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS auto_accept BOOLEAN NOT NULL DEFAULT FALSE",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS quality INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS autocheck VARCHAR(12)",
+    "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMP",
+    "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS agent VARCHAR(40)",
+    "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS photo_id INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS autocheck_gone_at TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_until TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_status VARCHAR(10)",

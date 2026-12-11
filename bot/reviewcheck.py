@@ -121,6 +121,20 @@ async def mode(session: AsyncSession) -> int:
     return int(await S.get_num(session, "review_autocheck"))
 
 
+async def by_agent(session: AsyncSession) -> bool:
+    """Проверяет не сам сервер простым запросом, а агент с настоящим браузером (на ПК или в контейнере)."""
+    return await S.get_setting(session, "review_checker") == "agent"
+
+
+async def agent_token(session: AsyncSession, renew: bool = False) -> str:
+    import secrets
+    tok = await S.get_setting(session, "agent_token")
+    if not tok or renew:
+        tok = secrets.token_urlsafe(24)
+        await S.set_setting(session, "agent_token", tok)
+    return tok
+
+
 async def schedule(session: AsyncSession, sub: Submission) -> int:
     """При приёмке: если в отчёте ссылка с карт — две плановые проверки."""
     if await mode(session) <= 0:
@@ -148,26 +162,32 @@ def verdict(results: list[str]) -> str | None:
     return None
 
 
-async def apply_result(session: AsyncSession, chk: ReviewCheck) -> bool:
-    """Записывает итог в отчёт. True — бот только что решил, что отзыв удалён (в режиме «помечать»)."""
+async def apply_result(session: AsyncSession, chk: ReviewCheck) -> dict:
+    """Записывает итог в отчёт. gone — бот только что решил, что отзыв удалён (в режиме «помечать»);
+    hold_ok — конец удержания: агент увидел отзыв, деньги исполнителя свободны без скрина."""
+    out = {"gone": False, "hold_ok": False}
     sub = await session.get(Submission, chk.submission_id)
     if not sub:
-        return False
+        return out
     sub.autocheck = chk.result
-    if await mode(session) < 2 or sub.autocheck_gone_at:
-        return False
+    if await mode(session) < 2:
+        return out
+    if chk.label == "hold" and chk.result == "found" and sub.hold_status in S.HOLD_OPEN:
+        out["hold_ok"] = bool(await S.hold_resolve(session, sub.id, True, None))
+    if sub.autocheck_gone_at:
+        return out
     hist = (await session.execute(select(ReviewCheck.result).where(
         ReviewCheck.submission_id == sub.id, ReviewCheck.result.is_not(None))
         .order_by(ReviewCheck.checked_at, ReviewCheck.id))).scalars().all()
     if verdict(list(hist)) == "gone":
         sub.autocheck_gone_at = S.utcnow()
-        return True
-    return False
+        out["gone"] = True
+    return out
 
 
-async def run_due(session: AsyncSession, limit: int = PER_RUN, sleep=asyncio.sleep) -> list[tuple[ReviewCheck, bool]]:
-    """Проверяет подошедшие по сроку. Возвращает [(проверка, отзыв только что помечен удалённым)]."""
-    if await mode(session) <= 0:
+async def run_due(session: AsyncSession, limit: int = PER_RUN, sleep=asyncio.sleep) -> list[tuple[ReviewCheck, dict]]:
+    """Сервер сам проверяет подошедшие по сроку (если не агент). Возвращает [(проверка, итог apply_result)]."""
+    if await mode(session) <= 0 or await by_agent(session):
         return []
     due = (await session.execute(select(ReviewCheck).where(
         ReviewCheck.result.is_(None), ReviewCheck.due_at <= S.utcnow())
@@ -178,10 +198,57 @@ async def run_due(session: AsyncSession, limit: int = PER_RUN, sleep=asyncio.sle
             await sleep(random.uniform(*DELAY))
         r = await fetch_check(chk.url)
         chk.result, chk.http_status, chk.note, chk.ms = r["result"], r["http"], r["note"][:300], r["ms"]
-        chk.checked_at = S.utcnow()
+        chk.checked_at, chk.agent = S.utcnow(), "server"
         out.append((chk, await apply_result(session, chk)))
         await session.commit()
     return out
+
+
+CLAIM_TTL = timedelta(minutes=20)
+
+
+async def claim(session: AsyncSession, agent: str, limit: int = 5) -> list[dict]:
+    """Агент забирает подошедшие проверки. Взятая, но без ответа 20 минут — снова в очереди."""
+    now = S.utcnow()
+    await S.set_setting(session, "agent_seen", f"{now.isoformat()}Z|{agent[:40]}")
+    if await mode(session) <= 0:
+        return []
+    rows = (await session.execute(select(ReviewCheck).where(
+        ReviewCheck.result.is_(None), ReviewCheck.due_at <= now,
+        (ReviewCheck.claimed_at.is_(None)) | (ReviewCheck.claimed_at < now - CLAIM_TTL))
+        .order_by(ReviewCheck.due_at).limit(limit))).scalars().all()
+    for r in rows:
+        r.claimed_at = now
+    return [{"id": r.id, "url": r.url, "platform": r.platform, "marker": review_marker(r.url), "label": r.label}
+            for r in rows]
+
+
+async def submit(session: AsyncSession, chk_id: int, agent: str, data: dict, photo: bytes | None) -> tuple[ReviewCheck | None, dict]:
+    chk = await session.get(ReviewCheck, chk_id)
+    if not chk or chk.result is not None:
+        return None, {}
+    res = str(data.get("result") or "error")
+    chk.result = res if res in RESULTS else "error"
+    try:
+        chk.http_status = int(data["http"]) if data.get("http") not in (None, "") else None
+        chk.ms = int(data["ms"]) if data.get("ms") not in (None, "") else None
+    except (TypeError, ValueError):
+        pass
+    chk.note = str(data.get("note") or "")[:300]
+    chk.checked_at, chk.agent = S.utcnow(), agent[:40]
+    if photo:
+        from . import images as IMG
+        try:
+            chk.photo_id = await IMG.store_photo(session, photo, None)
+        except Exception:  # noqa: BLE001 — битый скрин не должен терять результат
+            pass
+    return chk, await apply_result(session, chk)
+
+
+async def hold_check_now(session: AsyncSession, sub: Submission, url: str) -> None:
+    """Конец удержания в режиме агента: проверка сразу в очередь (результат придёт, когда агент её возьмёт)."""
+    session.add(ReviewCheck(submission_id=sub.id, url=url[:600], platform=platform_of(url),
+                            due_at=S.utcnow(), label="hold"))
 
 
 async def stats(session: AsyncSession, days: int = 30, owner=None) -> dict:
@@ -205,13 +272,25 @@ async def stats(session: AsyncSession, days: int = 30, owner=None) -> dict:
                                   .order_by(ReviewCheck.checked_at.desc()).limit(30))).all()
     last = [{"id": c.id, "sub": c.submission_id, "task": title, "url": c.url, "platform": c.platform, "label": c.label,
              "result": c.result, "http": c.http_status, "note": c.note or "", "ms": c.ms,
-             "at": c.checked_at.isoformat() + "Z"} for c, title in rows]
-    return {"mode": await mode(session), "days": days, "platforms": by, "pending": pending, "last": last}
+             "at": c.checked_at.isoformat() + "Z", "agent": c.agent, "photo": f"/api/attach/{c.photo_id}" if c.photo_id else None} for c, title in rows]
+    seen = (await S.get_setting(session, "agent_seen")).split("|", 1)
+    return {"mode": await mode(session), "days": days, "platforms": by, "pending": pending, "last": last,
+            "checker": "agent" if await by_agent(session) else "server",
+            "agent_seen": seen[0] or None, "agent_name": seen[1] if len(seen) > 1 else None}
 
 
 # ---------------------------------------------------------------- разовая проверка с сервера
 async def _cli(arg: str) -> None:
     import sys
+    if arg == "token":  # для checker.sh: токен агента (создаст, если ещё нет)
+        from .config import settings
+        from .db import make_engine, make_sessionmaker
+        engine = make_engine(settings.DATABASE_URL)
+        async with make_sessionmaker(engine)() as session:
+            print(await agent_token(session))
+            await session.commit()
+        await engine.dispose()
+        return
     if arg.startswith("http"):
         r = await fetch_check(arg)
         print(f"{r['platform']:7} {r['result']:8} http={r['http']} {r['ms']} мс  {r['note']}")
