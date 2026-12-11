@@ -564,3 +564,59 @@ async def test_step_link_copy_and_link_once():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_gender_variants_same_title():
+    """Одинаковые задания для девушек, для мужчин и для всех: человек видит то, которое может взять,
+    а не «только для девушек»; если взять нельзя — видит настоящую причину."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=FakeSession()), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    async def task(gender, price, cd=None):
+        body = {"title": "Отзыв на Яндекс Картах", "category": "Отзывы", "price": str(price), "status": "active",
+                "min_seconds": 0, "gender": gender, "steps": [{"title": "Отзыв", "instruction": "Оставь отзыв", "proof": "text"}]}
+        if cd is not None:
+            body["cd_hours"] = cd
+        st, r = await call(ADMIN, "POST", "/api/staff/tasks", json=body)
+        assert st == 200, r
+        return r["task"]["id"]
+
+    async def feed(uid):
+        _, r = await call(uid, "GET", "/api/tasks")
+        return [t["id"] for c in r["categories"] for t in c["tasks"]], {x["id"]: x for x in r["locked"]}
+
+    MALE, NOGENDER = WORKER, WORKER + 1
+    try:
+        for u in (ADMIN, MALE, NOGENDER):
+            await call(u, "GET", "/api/me")
+        st, r = await call(MALE, "POST", "/api/profile", json={"gender": "male"})
+        assert st == 200, r
+        girls = await task("female", 200, cd=72)   # дороже и выложено первым
+        boys = await task("male", 100, cd=72)
+        anyone = await task("any", 100, cd=72)
+
+        ids, locked = await feed(MALE)
+        assert girls not in ids and girls not in locked  # чужой пол — не показываем вовсе
+        assert len({boys, anyone} & set(ids)) == 1
+        ids, locked = await feed(NOGENDER)
+        assert ids.count(anyone) == 1 and boys not in ids and girls not in ids
+
+        # сделал одно — остальные закрыты отлёжкой: показываем её, а не «только для девушек»
+        cur_ids = (await feed(MALE))[0]
+        took = next(x for x in (boys, anyone) if x in cur_ids)
+        await call(MALE, "POST", f"/api/tasks/{took}/start", json={})
+        await call(MALE, "POST", "/api/current/step", data=FormData({"text": "Оставил отзыв"}))
+        ids, locked = await feed(MALE)
+        assert not ({girls, boys, anyone} & set(ids))
+        shown = [x for x in locked.values() if x["title"] == "Отзыв на Яндекс Картах"]
+        assert len(shown) == 1 and shown[0]["reason"] == "similar" and shown[0]["id"] != girls
+    finally:
+        await client.close()
+        await engine.dispose()

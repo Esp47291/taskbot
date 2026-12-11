@@ -330,6 +330,8 @@ async def tasks_list(request: web.Request) -> web.Response:
         if code is None:
             open_tasks.append(t)
         elif code not in S.HIDDEN_LOCK:  # закончившиеся просто не показываем
+            if code == "gender" and user.gender in ("male", "female"):
+                continue  # задание для другого пола — не для этого человека, не показываем вовсе
             locked_raw.append((t, code, why))
     # одинаковые по названию выдаём по одному: ближайшее по городу, а среди равных — по очереди «1 через 1»:
     # чьё задание давно не брали, то и первое (а не у кого раньше выложено)
@@ -344,6 +346,8 @@ async def tasks_list(request: web.Request) -> web.Response:
             tj["near_km"] = km
             nearby.append(tj)
         open_by_cat.setdefault(t.category, []).append(tj)
+    # из одинаковых закрытых показываем одно — с самой полезной причиной: «снова можно через…», а не «только для девушек»
+    locked_raw.sort(key=lambda x: LOCK_ORDER.get(x[1], 5))
     seen = set()
     for t, code, why in locked_raw:
         k = S.title_key(t.title)
@@ -360,6 +364,9 @@ async def tasks_list(request: web.Request) -> web.Response:
             x.pop("_rot", None)
     cats = [{"name": c, "tasks": open_by_cat[c]} for c in sorted(open_by_cat)]
     return web.json_response({"categories": cats, "locked": locked, "nearby": nearby, "city": user.city})
+
+
+LOCK_ORDER = {"doing": 0, "cooldown": 1, "similar": 1, "level": 2, "city": 3, "gender": 4}
 
 
 async def task_detail(request: web.Request) -> web.Response:
