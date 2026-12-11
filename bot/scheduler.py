@@ -146,6 +146,20 @@ async def check_holds(bot: Bot, sessionmaker: async_sessionmaker) -> None:
             await notify.hold_check(bot, session, sub)
 
 
+async def award_contest(bot: Bot, sessionmaker: async_sessionmaker) -> None:
+    """Понедельник: приз конкурса приглашений за прошлую неделю."""
+    from . import contest as C
+    async with sessionmaker() as session:
+        res = await C.award(session)
+        await session.commit()
+    if res:
+        await send_safe(bot, res["user_id"], T.CONTEST_WIN.format(prize=S.fmt_money(res["prize"]), count=res["count"]))
+        async with sessionmaker() as session:
+            u = await session.get(User, res["user_id"])
+            await notify_staff(bot, session, T.CONTEST_ADMIN.format(who=user_label(u), count=res["count"],
+                                                                    prize=S.fmt_money(res["prize"])), admins_only=True)
+
+
 async def send_backup(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     """Свежую ночную копию базы — в Telegram (раз в день), чтобы она была не только на сервере."""
     import glob
@@ -234,6 +248,7 @@ def setup_scheduler(bot: Bot, sessionmaker: async_sessionmaker) -> AsyncIOSchedu
     sched.add_job(check_payouts, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(send_backup, "interval", minutes=60, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_holds, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
+    sched.add_job(award_contest, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(cleanup_attachments, "interval", hours=12, kwargs=kw, max_instances=1, coalesce=True,
                   next_run_time=datetime.now(timezone.utc) + timedelta(minutes=3))
     sched.add_job(send_digest, "interval", minutes=10, kwargs=kw, max_instances=1, coalesce=True)

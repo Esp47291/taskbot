@@ -88,6 +88,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "task_timeout_min": "60",
     "reject_bonus": "0",
     "welcome_bonus": "20",
+    "contest_prize": "300",
     "welcome_bonus_lock": "1",  # 1 = бонус выводится только после первого принятого задания
     "fee_percent": "12",
     "fee_min": "15",
@@ -131,6 +132,7 @@ SETTING_LABELS: dict[str, str] = {
     "task_timeout_min": "Таймаут задания, мин",
     "reject_bonus": "Бонус за отказ, ₽",
     "welcome_bonus": "Приветственный бонус, ₽",
+    "contest_prize": "Приз конкурса приглашений за неделю, ₽ (0 — конкурса нет)",
     "welcome_bonus_lock": "Бонус только после 1-го задания (1/0)",
     "fee_percent": "Комиссия платформы, %",
     "fee_min": "Минимальная комиссия, ₽",
@@ -152,7 +154,7 @@ SETTING_LABELS: dict[str, str] = {
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
-NUMERIC_SETTINGS = {"backup_to_telegram", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
+NUMERIC_SETTINGS = {"backup_to_telegram", "contest_prize", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
                     "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",

@@ -817,10 +817,22 @@ function histRow(i) {
 }
 
 // ---------------------------------------------------------------- друзья
+function contestCard(ct) {
+  const left = Math.max(0, new Date(ct.ends_at) - Date.now()) / 36e5, d = Math.floor(left / 24), h = Math.floor(left % 24);
+  const leftTxt = d ? `${d} ${plural(d, 'день', 'дня', 'дней')} ${h} ч` : `${h} ч`;
+  const row = (r) => `<div class="row between small" style="padding:6px 0;${r.me ? 'font-weight:700' : ''}"><span>${r.place === 1 ? '🥇' : r.place === 2 ? '🥈' : r.place === 3 ? '🥉' : r.place + '.'} ${esc(r.name)}${r.me ? ' · это ты' : ''}</span><b class="mono">${r.count}</b></div>`;
+  return `<div class="card col" style="gap:10px">
+    <div class="row between" style="align-items:flex-start;gap:10px"><div class="col" style="gap:2px"><b>🏆 Конкурс недели</b><span class="small muted">Кто приведёт больше друзей — получит приз</span></div><span class="price" style="flex:0 0 auto">${rub(ct.prize)}</span></div>
+    <span class="tiny muted" style="line-height:1.45">Друг засчитывается, если пришёл по твоей ссылке на этой неделе и у него приняли хотя бы одно задание. Итоги в понедельник в 00:00 МСК · осталось ${leftTxt}</span>
+    ${ct.top.length ? `<div class="col" style="gap:0">${ct.top.slice(0, 5).map(row).join('')}${ct.me.place > 5 ? '<div class="tiny muted" style="text-align:center">…</div>' + row({ place: ct.me.place, name: 'Ты', count: ct.me.count, me: true }).replace(' · это ты', '') : ''}</div>`
+      : '<span class="small muted">Пока никто не засчитан — стань первым</span>'}
+    ${!ct.me.place ? `<span class="small" style="color:var(--ink2)">У тебя пока 0. Позови друзей — засчитаем, когда они выполнят первое задание</span>` : ''}
+    ${ct.last_winner ? `<span class="tiny muted">Прошлая неделя: ${esc(ct.last_winner)}</span>` : ''}</div>`;
+}
 async function viewFriends() {
   render(skeleton(), 'friends');
   const me = await loadMe();
-  const { friends } = await api('/api/friends');
+  const { friends, contest: ct } = await api('/api/friends');
   const income = me.stats.earned_refs;
   render(`<div style="padding:18px 16px;display:flex;flex-direction:column;gap:14px">
     <div class="dark col" style="gap:8px"><div class="row between" style="align-items:flex-start"><h1 style="font-size:26px;line-height:1.15">Зови друзей,<br>получай процент</h1><button class="qbtn" style="width:40px;height:40px;border-radius:20px" data-action="info" data-k="refs" aria-label="Как работают приглашения">${ICON.q}</button></div>
@@ -829,6 +841,7 @@ async function viewFriends() {
       <div class="card"><span class="mono" style="font-size:32px;font-weight:700">${me.ref.l2}%</span><div class="small muted">с друзей твоих друзей</div></div></div>
     <div class="card col" style="gap:12px"><b>Твоя ссылка</b><div class="mono small" style="background:var(--bg);border-radius:14px;padding:12px 14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(me.ref.link)}</div>
       <div class="kpi" style="gap:8px"><button class="btn" data-action="copy" data-text="${esc(me.ref.link)}">Скопировать</button><button class="btn ghost" data-action="share" data-text="${esc(me.ref.link)}">Поделиться</button></div></div>
+    ${ct && ct.on ? contestCard(ct) : ''}
     <div class="card col" style="padding:6px 16px"><div class="row between" style="padding:12px 0 4px"><b>Приглашённые · ${me.stats.ref_l1 + me.stats.ref_l2}</b><b style="color:var(--green)">+${rub(income)}</b></div>
       <div class="list">${friends.length ? friends.map((f) => `<div class="row"><div class="avatar" style="width:40px;height:40px;background:${glyphFor(f.name)[1]}">${esc((f.name || '?')[0])}</div>
         <div class="col" style="flex:1;gap:2px"><span>${esc(f.name)}</span><span class="tiny muted">${f.level} уровень${f.via ? ' · от ' + esc(f.via) : ''} · ${f.tasks} ${plural(f.tasks, 'задание', 'задания', 'заданий')}</span></div>

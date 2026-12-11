@@ -629,7 +629,9 @@ async def withdraw(request: web.Request) -> web.Response:
 
 
 async def friends(request: web.Request) -> web.Response:
-    return web.json_response({"friends": await S.friends_list(request["session"], request["user"].id)})
+    from . import contest as C
+    return web.json_response({"friends": await S.friends_list(request["session"], request["user"].id),
+                              "contest": await C.board(request["session"], request["user"].id)})
 
 
 # ------------------------------------------------------------------ переписка
