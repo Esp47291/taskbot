@@ -9,6 +9,7 @@
     py -m playwright install chromium
 
 Команды:
+    py review_agent.py login                    открыть браузер: пройти капчу / войти в Яндекс (cookies сохранятся)
     py review_agent.py test "ССЫЛКА"            проверить одну ссылку, сервер не нужен (скрин → test_shot.jpg)
     py review_agent.py test "ССЫЛКА" --visible  то же, но с видимым окном браузера
     py review_agent.py setup АДРЕС ТОКЕН [ИМЯ]  запомнить адрес бота и токен (из админки бота)
@@ -36,13 +37,13 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-VERSION = "1.0"
+VERSION = "1.1"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("AGENT_HOME") or HERE)  # где хранить настройки, журнал, профиль браузера и тестовый скрин
 CONFIG = DATA / "review_agent.json"
 LOG = DATA / "agent.log"
 PROFILE = DATA / "agent_profile"  # cookies сохраняются между запусками — площадки реже показывают капчу
-PER_RUN = 5
+PER_RUN = 10
 PAUSE = (20, 45)  # секунд между ссылками: медленно и вразнобой, как человек
 WAIT_REVIEW = 15  # секунд ждём, пока страница догрузит отзывы
 
@@ -176,11 +177,16 @@ async def check(ctx, url: str, marker: str | None = None, shot_path: Path | None
     return out
 
 
-async def open_browser(pw, headless: bool):
+async def open_browser(pw, headless: bool, minimized: bool = False):
+    """Обычный браузер со своим профилем: площадки режут невидимые (headless) браузеры, а видимый с cookies
+    выглядит как человек. Капчу, если она всё же появится, проходишь сам командой login — профиль её запомнит."""
     PROFILE.mkdir(parents=True, exist_ok=True)
+    args = ["--disable-blink-features=AutomationControlled", "--no-first-run", "--no-default-browser-check"]
+    if minimized and not headless:
+        args.append("--start-minimized")
     opts = dict(headless=headless, locale="ru-RU", timezone_id="Europe/Moscow",
-                viewport={"width": 1280, "height": 900},
-                args=["--disable-blink-features=AutomationControlled"])
+                viewport=None if not headless else {"width": 1280, "height": 900},
+                ignore_default_args=["--enable-automation"], args=args)
     for channel in ("chrome", "msedge", None):  # свой Chrome на ПК выглядит естественнее встроенного
         try:
             kw = dict(opts, channel=channel) if channel else opts
@@ -204,7 +210,9 @@ def load_config() -> dict:
     if os.environ.get("AGENT_HEADLESS") == "0":
         cfg["headless"] = False
     cfg.setdefault("name", platform.node()[:30] or "agent")
-    cfg.setdefault("headless", True)
+    cfg.setdefault("headless", os.name != "nt")  # на компьютере с Windows — видимое окно
+    cfg.setdefault("minimized", True)
+    cfg.setdefault("per_run", PER_RUN)
     return cfg
 
 
@@ -234,7 +242,7 @@ async def run_once(cfg: dict) -> int:
         log("Нет адреса или токена. Сначала: py review_agent.py setup АДРЕС ТОКЕН")
         return 2
     try:
-        got = api(cfg, "GET", f"/agent/checks?limit={PER_RUN}")
+        got = api(cfg, "GET", f"/agent/checks?limit={int(cfg.get('per_run') or PER_RUN)}")
     except urllib.error.HTTPError as e:
         log(f"Сервер ответил {e.code}" + (" — неверный токен, скопируй заново из админки" if e.code == 401 else ""))
         return 1
@@ -250,12 +258,17 @@ async def run_once(cfg: dict) -> int:
         return 0
     from playwright.async_api import async_playwright
     async with async_playwright() as pw:
-        ctx = await open_browser(pw, cfg.get("headless", True))
+        ctx = await open_browser(pw, cfg.get("headless", True), cfg.get("minimized", True))
+        captchas = 0
         try:
             for i, c in enumerate(checks):
+                if captchas >= 2:  # площадка упёрлась — не долбим дальше, остальное вернётся в очередь
+                    log("Две капчи подряд — остальные проверки в следующий раз. Запусти login.bat и пройди капчу.")
+                    break
                 if i:
                     await asyncio.sleep(random.uniform(*PAUSE))
                 r = await check(ctx, c["url"], c.get("marker"))
+                captchas = captchas + 1 if r["result"] == "captcha" else 0
                 log(f"#{c['id']} {c['platform']} {r['result']} — {r['note']} ({r['ms']} мс)")
                 try:
                     api(cfg, "POST", f"/agent/checks/{c['id']}",
@@ -267,11 +280,32 @@ async def run_once(cfg: dict) -> int:
     return 0
 
 
+async def run_login() -> None:
+    """Открыть карты в профиле агента: если есть капча — пройти; можно войти в Яндекс. Закрой окно — готово."""
+    from playwright.async_api import async_playwright
+    async with async_playwright() as pw:
+        ctx = await open_browser(pw, False)
+        page = ctx.pages[0] if ctx.pages else await ctx.new_page()
+        await page.goto("https://yandex.ru/maps/", wait_until="domcontentloaded", timeout=60_000)
+        print("Браузер открыт. Если видишь капчу — пройди её. Можно войти в свой Яндекс-аккаунт.")
+        print("Когда карта нормально откроется — просто закрой окно браузера.")
+        closed = asyncio.Event()
+        ctx.on("close", lambda *_: closed.set())
+        page.on("close", lambda *_: closed.set())
+        await closed.wait()
+        try:
+            await ctx.close()
+        except Exception:  # noqa: BLE001
+            pass
+    print("Готово, cookies сохранены.")
+
+
 async def run_test(url: str, visible: bool) -> None:
     from playwright.async_api import async_playwright
     shot = DATA / "test_shot.jpg"
+    cfg = load_config()
     async with async_playwright() as pw:
-        ctx = await open_browser(pw, not visible)
+        ctx = await open_browser(pw, cfg.get("headless", True) and not visible, False)
         try:
             r = await check(ctx, url, shot_path=shot)
         finally:
@@ -310,7 +344,9 @@ def main() -> None:
         print(__doc__)
         return
     cmd = args[0]
-    if cmd == "test" and len(args) >= 2:
+    if cmd == "login":
+        asyncio.run(run_login())
+    elif cmd == "test" and len(args) >= 2:
         asyncio.run(run_test(args[1], "--visible" in args))
     elif cmd == "setup" and len(args) >= 3:
         cfg = {"server": args[1].rstrip("/"), "token": args[2], "name": (args[3] if len(args) > 3 else platform.node())[:30]}
