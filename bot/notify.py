@@ -398,3 +398,18 @@ async def rules_first_time(bot: Bot, session, user_id: int, task: Task | None) -
     if not text or not await S.first_in_category(session, user_id, task):
         return
     await send_safe(bot, user_id, T.RULES_FIRST.format(category=h(task.category), text=h(text)))
+
+
+async def autocheck_gone(bot: Bot, session, chk) -> None:
+    """Менеджеру задания: бот перепроверил отзыв и не нашёл его."""
+    sub = await session.get(Submission, chk.submission_id)
+    task = await session.get(Task, sub.task_id) if sub else None
+    if not sub or not task:
+        return
+    worker = await session.get(User, sub.user_id)
+    when = "через сутки" if chk.label == "1d" else "через неделю" if chk.label == "7d" else "при проверке"
+    text = T.AUTOCHECK_GONE.format(title=h(task.title), worker=user_label(worker), when=when,
+                                   reward=S.fmt_money(sub.reward), url=h(chk.url))
+    btn = webapp_button("Открыть проверенные", "staff/reviews")
+    for chat in await report_recipients(session, task):
+        await send_safe(bot, chat, text, reply_markup=_kb([btn]) if btn else None)

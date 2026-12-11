@@ -34,6 +34,7 @@ from . import geo as G
 from . import images as IMG
 from . import notify
 from . import services as S
+from . import reviewcheck as RC
 from . import texts as T
 from .config import settings
 from .db import Attachment, CooldownRule, Icon, Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
@@ -410,6 +411,26 @@ async def task_start(request: web.Request) -> web.Response:
         raise ApiError(err, 409)
     await notify.rules_first_time(request.app[BOT], session, user.id, task or await session.get(Task, task_id))
     return web.json_response({"current": await current_json(session, user.id)})
+
+
+async def staff_autocheck(request: web.Request) -> web.Response:
+    """Статистика автоперепроверки отзывов — чтобы понять, насколько стабильно бот видит отзывы."""
+    require_admin(request)
+    try:
+        days = min(365, max(1, int(request.query.get("days", 30))))
+    except ValueError:
+        days = 30
+    return web.json_response(await RC.stats(request["session"], days))
+
+
+async def staff_autocheck_try(request: web.Request) -> web.Response:
+    """Проверить одну ссылку прямо сейчас (с сервера бота)."""
+    require_admin(request)
+    url = str((await body(request)).get("url") or "").strip()
+    if not re.match(r"^https?://\S+$", url):
+        raise ApiError("bad_field", 400, field="url")
+    r = await RC.fetch_check(url)
+    return web.json_response({**r, "marker": RC.review_marker(url)})
 
 
 async def rules_public(request: web.Request) -> web.Response:
@@ -1107,6 +1128,7 @@ async def review_json(session, sub: Submission) -> dict:
                    "level": S.LEVELS[(await S.user_level(session, worker.id))["index"]], "flag": flag,
                    "quality": await S.user_quality(session, worker.id)},
         "quality": sub.quality,
+        "autocheck": {"result": sub.autocheck, "gone": bool(sub.autocheck_gone_at)} if sub.autocheck else None,
         "similar": similar,
         "owner": await owner_json(session, task),
         "revisions": sub.revisions, "revision_limit": S.REVISION_LIMIT,
@@ -1339,7 +1361,7 @@ async def hold_json(session, s: Submission, staff: bool) -> dict:
         steps = await S.submission_steps(session, s.id)
         out.update({
             "worker": {"id": worker.id, "name": worker.full_name or "Исполнитель", "username": worker.username} if worker else None,
-            "auto": s.hold_auto, "link": await S.hold_review_link(session, s), "reviewed_at": iso(s.reviewed_at),
+            "auto": s.hold_auto, "link": await RC.review_link(session, s), "reviewed_at": iso(s.reviewed_at),
             "proof_photos": [st.id for st in steps if st.proof_file_id], "owner": await owner_json(session, task) if task else None})
     return out
 
@@ -2150,7 +2172,7 @@ async def staff_settings(request: web.Request) -> web.Response:
                     num = S.Decimal(-1)
                 if num is None or (num < 0 and key != "digest_hour") or (key.endswith("percent") and num > 100) \
                         or (key == "digest_hour" and not -1 <= num <= 23) \
-                        or (key == "new_tasks_notify" and num not in (0, 1, 2)) \
+                        or (key in ("new_tasks_notify", "review_autocheck") and num not in (0, 1, 2)) \
                         or (key in ("new_tasks_from", "new_tasks_to") and not 0 <= num <= 24) \
                         or (key == "review_days" and not 1 <= num <= S.REVIEW_DAYS_MAX):
                     raise ApiError("bad_field", 400, field=key)
@@ -2340,6 +2362,8 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post("/api/withdraw", withdraw)
     r.add_get("/api/friends", friends)
     r.add_get("/api/rules", rules_public)
+    r.add_get("/api/staff/autocheck", staff_autocheck)
+    r.add_post("/api/staff/autocheck/try", staff_autocheck_try)
     r.add_get("/api/staff/rules", staff_rules)
     r.add_post("/api/staff/rules", staff_rules)
     r.add_get("/api/threads", threads_list)

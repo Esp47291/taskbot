@@ -89,6 +89,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "task_timeout_min": "60",
     "reject_bonus": "0",
     "welcome_bonus": "20",
+    "review_autocheck": "1",
     "training_reward": "10",
     "contest_prize": "300",
     "welcome_bonus_lock": "1",  # 1 = бонус выводится только после первого принятого задания
@@ -134,6 +135,7 @@ SETTING_LABELS: dict[str, str] = {
     "task_timeout_min": "Таймаут задания, мин",
     "reject_bonus": "Бонус за отказ, ₽",
     "welcome_bonus": "Приветственный бонус, ₽",
+    "review_autocheck": "Бот перепроверяет отзывы через 1 и 7 дней: 0 — выкл, 1 — тихо, только статистика, 2 — помечать удалённые и сам закрывать удержание",
     "training_reward": "Оплата обучающего задания для новичков, ₽ (0 — не создавать)",
     "contest_prize": "Приз конкурса приглашений за неделю, ₽ (0 — конкурса нет)",
     "welcome_bonus_lock": "Бонус только после 1-го задания (1/0)",
@@ -157,7 +159,7 @@ SETTING_LABELS: dict[str, str] = {
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
-NUMERIC_SETTINGS = {"backup_to_telegram", "contest_prize", "training_reward", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
+NUMERIC_SETTINGS = {"backup_to_telegram", "review_autocheck", "contest_prize", "training_reward", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
                     "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",
@@ -1144,6 +1146,8 @@ async def approve_submission(session: AsyncSession, sub_id: int, reviewer_id: in
     if task and task.hold_days:  # деньги на балансе, но вывести можно после проверки, что результат на месте
         sub.hold_until = utcnow() + timedelta(days=task.hold_days)
         sub.hold_status = "holding"
+    from . import reviewcheck as RC  # ссылка на карты в отчёте — бот сам перепроверит через сутки и неделю
+    await RC.schedule(session, sub)
 
     worker = await session.get(User, sub.user_id)
     l1 = await session.get(User, worker.referrer_id) if worker and worker.referrer_id else None
@@ -1446,34 +1450,6 @@ def links_in(text: str | None) -> list[str]:
     return re.findall(r"https?://\S+", text or "")
 
 
-async def hold_review_link(session: AsyncSession, sub: Submission) -> str | None:
-    """Ссылка на отзыв из отчёта исполнителя (первая ссылка в ответах)."""
-    for st in await submission_steps(session, sub.id):
-        for url in links_in(st.proof_text):
-            return url.rstrip(").,")
-    return None
-
-
-async def check_review_link(url: str) -> str:
-    """Бот заходит по ссылке на отзыв: gone — страницы/отзыва точно нет; unknown — проверить сам не смог
-    (карты часто отдают страницу только браузеру) — тогда спрашиваем исполнителя свежий скрин."""
-    import aiohttp
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12), headers={
-                "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36",
-                "Accept-Language": "ru-RU,ru;q=0.9"}) as http:
-            async with http.get(url, allow_redirects=True) as r:
-                if r.status in (404, 410):
-                    return "gone"
-                if r.status == 200:
-                    body = (await r.content.read(400_000)).decode("utf-8", "ignore").lower()
-                    if any(x in body for x in ("отзыв удалён", "отзыв удален", "отзыв скрыт", "review has been removed")):
-                        return "gone"
-    except Exception:  # noqa: BLE001 — сеть, капча, таймаут
-        pass
-    return "unknown"
-
-
 async def due_holds(session: AsyncSession) -> tuple[list[Submission], list[Submission]]:
     """(срок удержания вышел — проверить; исполнитель не прислал скрин за 48 ч — к менеджеру)."""
     now = utcnow()
@@ -1493,7 +1469,7 @@ async def hold_confirm(session: AsyncSession, sub: Submission, photo_id: int | N
     await session.flush()
 
 
-async def hold_resolve(session: AsyncSession, sub_id: int, ok: bool, by_id: int) -> Submission | None:
+async def hold_resolve(session: AsyncSession, sub_id: int, ok: bool, by_id: int | None) -> Submission | None:
     """Менеджер: отзыв на месте — деньги свободны; удалён — оплату за задание списываем."""
     sub = (await session.execute(select(Submission).where(Submission.id == sub_id).with_for_update())).scalar_one_or_none()
     if not sub or sub.hold_status not in HOLD_OPEN:
@@ -1503,7 +1479,8 @@ async def hold_resolve(session: AsyncSession, sub_id: int, ok: bool, by_id: int)
         task = await session.get(Task, sub.task_id)
         await change_balance(session, sub.user_id, -Decimal(sub.reward), "hold_fail",
                              f"Отзыв удалён: «{task.title if task else sub.task_id}»", sub.id)
-    await log_event(session, by_id, "hold_ok" if ok else "hold_fail", sub.task_id)
+    if by_id:
+        await log_event(session, by_id, "hold_ok" if ok else "hold_fail", sub.task_id)
     await session.flush()
     return sub
 

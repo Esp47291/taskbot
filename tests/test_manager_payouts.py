@@ -186,10 +186,12 @@ async def test_hold_review_flow(monkeypatch):
 
     checked = []
 
-    async def fake_check(url):
+    from bot import reviewcheck as RC
+
+    async def fake_check(url, timeout=15):
         checked.append(url)
-        return "gone" if "deleted" in url else "unknown"
-    monkeypatch.setattr(S, "check_review_link", fake_check)
+        return {"result": "gone" if "deleted" in url else "captcha", "http": 200, "note": "", "ms": 1, "platform": "yandex"}
+    monkeypatch.setattr(RC, "fetch_check", fake_check)
 
     try:
         for u in (ADMIN, MAN1, WORKER):

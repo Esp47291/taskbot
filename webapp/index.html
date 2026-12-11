@@ -1400,6 +1400,7 @@ function rvCard(r, rv) {
 }
 function rvBody(r) {
   return `${workerFlags(r)}${stepsHtml(r, false)}
+    ${r.autocheck && r.autocheck.gone ? '<div class="warnbox"><b>🤖 Бот не нашёл отзыв при перепроверке</b><span>Открой ссылку исполнителя и проверь сам</span></div>' : r.autocheck ? `<span class="tiny muted">🤖 Перепроверка: ${AC_NAMES[r.autocheck.result] || r.autocheck.result}</span>` : ''}
     ${r.status === 'submitted' ? qualRow(r.id) : r.quality != null ? `<span class="tiny muted">Качество: ${['👎 слабо', '👌 норм', '👍 отлично'][r.quality]}</span>` : ''}
     ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>` : ''}
     <div class="row" style="justify-content:center;flex-wrap:wrap"><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><a class="btn link" href="#/support/worker/${r.task.id}/${r.worker.id}">Пожаловаться</a></div>`;
@@ -1420,7 +1421,28 @@ function rvList() {
 function rvRedraw() { const el = document.getElementById('rvlist'); if (el) { el.innerHTML = rvList(); el.querySelectorAll('img[data-photo]').forEach(loadPhoto); } }
 // «Отзыв на месте?» — удержание: исполнитель прислал свежий скрин или промолчал, решает менеджер
 const rkindSeg = () => `<div class="seg three">${[['submitted', 'Ждут'], ['done', 'Проверено'], ['holds', 'На месте?']].map(([k, l]) => `<button class="${state.reviewsKind === k ? 'on' : ''}" data-action="rkind" data-k="${k}" aria-pressed="${state.reviewsKind === k}">${l}${k === 'holds' && state.holdsCheck ? ' · ' + state.holdsCheck : ''}</button>`).join('')}</div>`;
+const AC_NAMES = { found: 'отзыв виден', missing: 'отзыва нет на странице', gone: 'удалён', captcha: 'капча', unclear: 'непонятно, какой отзыв', error: 'ошибка сети' };
+const PLAT = { yandex: 'Яндекс Карты', '2gis': '2ГИС', google: 'Google Карты', other: 'Другое' };
+async function autocheckCard() {
+  const d = await api('/api/staff/autocheck?days=' + (state.acDays || 30));
+  const plats = Object.entries(d.platforms);
+  const modeSeg = `<div class="seg three">${[[0, 'Выкл'], [1, 'Тихо'], [2, 'Помечать']].map(([k, l]) => `<button class="${d.mode === k ? 'on' : ''}" data-action="ac-mode" data-v="${k}" aria-pressed="${d.mode === k}">${l}</button>`).join('')}</div>`;
+  const pct = (n, t) => t ? Math.round(n / t * 100) + '%' : '—';
+  const table = plats.length ? plats.map(([p, x]) => `<div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:8px">
+      <div class="row between"><b>${PLAT[p] || p}</b><span class="small">${x.total} ${plural(x.total, 'проверка', 'проверки', 'проверок')} · ответ в <b>${x.answered_pct ?? '—'}%</b></span></div>
+      <div class="row wrap tiny" style="gap:4px 12px;color:var(--ink2)"><span>виден ${pct(x.found, x.total)}</span><span>нет на странице ${pct(x.missing, x.total)}</span><span>удалён ${pct(x.gone, x.total)}</span><span style="color:${x.captcha ? 'var(--warn)' : 'inherit'}">капча ${pct(x.captcha, x.total)}</span><span>ошибки ${pct(x.error, x.total)}</span>${x.unclear ? `<span>непонятно ${pct(x.unclear, x.total)}</span>` : ''}</div></div>`).join('')
+    : '<span class="small muted">Проверок ещё не было. Первые пойдут через сутки после приёмки отчётов со ссылками на карты.</span>';
+  const last = d.last.slice(0, 8).map((c) => `<div class="row between tiny" style="gap:8px"><a href="${esc(c.url)}" data-link="${esc(c.url)}" style="color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1">${esc(c.task)}</a><span style="flex:0 0 auto">${c.label === '1d' ? 'сутки' : c.label === '7d' ? 'неделя' : ''} · ${AC_NAMES[c.result] || c.result}</span></div>`).join('');
+  return `<details class="card col grp" ${state.acOpen ? 'open' : ''} id="acBox" style="gap:10px"><summary><b>🤖 Бот перепроверяет отзывы</b><span class="tiny muted">${d.pending ? d.pending + ' в очереди' : ''}</span></summary>
+    <span class="small muted" style="line-height:1.45;margin-top:8px;display:block">Через сутки и через неделю после приёмки бот заходит по ссылке исполнителя. «Ответ» — доля проверок, где бот смог понять, есть отзыв или нет. Если ответов мало, а капчи много, площадка не пускает бота и надёжно проверять не выйдет.</span>
+    ${modeSeg}<span class="tiny muted">${d.mode === 2 ? 'Помечает удалённые, пишет менеджеру и сам закрывает удержание, если отзыв виден.' : d.mode === 1 ? 'Только собирает статистику, никого не помечает.' : 'Выключено.'}</span>
+    <div class="col" style="gap:8px">${table}</div>
+    ${last ? `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:8px"><span class="tiny muted">Последние проверки — открой и сверь, прав ли бот</span>${last}</div>` : ''}
+    <div class="row" style="gap:8px;border-top:1px solid var(--line);padding-top:10px"><input type="text" inputmode="url" id="acUrl" placeholder="Ссылка на отзыв — проверить сейчас" autocomplete="off"><button class="btn ghost" style="flex:0 0 auto" data-action="ac-try">Проверить</button></div>
+    <div id="acRes" class="small"></div></details>`;
+}
 async function staffHolds(vseg) {
+  const ac = state.me.is_admin ? await autocheckCard() : '';
   const { holds } = await api('/api/staff/holds?status=check' + (state.me.is_admin ? '&view=' + (state.rview || 'mine') : ''));
   const card = (x) => `<div class="card col" style="gap:10px">
     <div class="row between" style="gap:8px"><b style="overflow-wrap:anywhere">${x.task ? esc(x.task.title) : '—'}</b><span class="price" style="flex:0 0 auto">${rub(x.reward)}</span></div>
@@ -1432,7 +1454,7 @@ async function staffHolds(vseg) {
       <div class="col" style="gap:4px;flex:1;min-width:0"><span class="tiny muted">Сейчас</span>${x.photo ? photoHtml(x.photo).replace('class="mphoto"', 'class="mphoto" style="width:100%"') : `<span class="small" style="color:var(--warn)">${esc(x.note || 'Скрин не прислал')}</span>`}</div></div>
     ${x.photo && x.note && x.note !== 'Исполнитель не прислал скрин' ? `<span class="small">Комментарий: ${esc(x.note)}</span>` : ''}
     <div class="row" style="gap:8px"><button class="btn danger" style="flex:1" data-action="hold-res" data-a="fail" data-id="${x.id}">Удалён — списать</button><button class="btn soft" style="flex:1" data-action="hold-res" data-a="ok" data-id="${x.id}">На месте</button></div></div>`;
-  return vseg + (holds.length ? holds.map(card).join('') : '<div class="card empty">Проверять нечего: исполнители ещё не прислали свежие скрины</div>');
+  return vseg + ac + (holds.length ? holds.map(card).join('') : '<div class="card empty">Проверять нечего: исполнители ещё не прислали свежие скрины</div>');
 }
 async function staffReviews() {
   const rv = state.me.is_admin ? (state.rview || 'mine') : null;
@@ -2267,6 +2289,11 @@ document.addEventListener('click', async (e) => {
     else if (act === 'rule-save') { const i = el.dataset.i, cat = i === 'New' ? document.getElementById('ruleNewCat').value.trim() : el.dataset.c;
       if (!cat) { toast('Впиши название сферы'); return; }
       el.disabled = true; try { await api('/api/staff/rules', { body: { category: cat, text: document.getElementById('rule' + i).value } }); haptic('ok'); toast('Правила сохранены'); viewStaff(); } finally { el.disabled = false; } }
+    else if (act === 'ac-mode') { await api('/api/staff/settings', { body: { review_autocheck: el.dataset.v } }); state.acOpen = true; haptic('ok'); toast('Режим перепроверки сохранён'); viewStaff(); }
+    else if (act === 'ac-try') { const u = document.getElementById('acUrl').value.trim(), box = document.getElementById('acRes'); if (!/^https?:\/\//.test(u)) { toast('Вставь ссылку https://…'); return; }
+      el.disabled = true; box.textContent = 'Проверяю… до 15 секунд';
+      try { const r = await api('/api/staff/autocheck/try', { body: { url: u } }); box.innerHTML = `<b>${AC_NAMES[r.result] || r.result}</b> · ${PLAT[r.platform] || r.platform} · HTTP ${r.http ?? '—'} · ${r.ms} мс${r.note ? ' · ' + esc(r.note) : ''}${r.marker ? '' : '<br><span class="muted">В ссылке нет номера отзыва — бот не поймёт, какой отзыв искать. Нужна ссылка «Поделиться» именно на отзыв.</span>'}`; }
+      catch (err) { box.textContent = 'Не получилось проверить'; } finally { el.disabled = false; } }
     else if (act === 'mdays') { state.mdays = +el.dataset.d; haptic(); viewStaff(); }
     else if (act === 'hold-res') { if (el.dataset.a === 'fail' && !(await confirmTg('Отзыв удалён? Оплату за задание спишем с баланса исполнителя.'))) return; el.disabled = true; try { await api(`/api/staff/holds/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' }); haptic('ok'); toast(el.dataset.a === 'ok' ? 'Деньги исполнителя свободны' : 'Оплата списана'); clearTimers(); viewStaff(); } finally { el.disabled = false; } }
     else if (act === 'hold-send') { const k = 'h' + el.dataset.id; if (!state.att[k]) { toast('Прикрепи скриншот отзыва'); return; } el.disabled = true; try { const t = document.getElementById('hn' + el.dataset.id); await api(`/api/holds/${el.dataset.id}/confirm`, { body: withPhoto(k, { text: t ? t.value.trim() : '' }) }); state.att[k] = null; haptic('ok'); toast('Спасибо! Менеджер проверит'); state.me = null; viewHolds(); } finally { el.disabled = false; } }

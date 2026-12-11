@@ -139,6 +139,9 @@ class Submission(Base):
     hold_note: Mapped[str | None] = mapped_column(String(300))
     # оценка качества работы менеджером при приёмке: 2 — отлично, 1 — нормально, 0 — слабо
     quality: Mapped[int | None] = mapped_column(Integer)
+    # автоперепроверка отзыва ботом: последний результат и когда бот решил, что отзыв удалён
+    autocheck: Mapped[str | None] = mapped_column(String(12))
+    autocheck_gone_at: Mapped[datetime | None] = mapped_column(DateTime)
     revision_at: Mapped[datetime | None] = mapped_column(DateTime)
     revisions: Mapped[int] = mapped_column(Integer, default=0)
     # Зависшая проверка: 0 — ничего, 1 — напомнили менеджеру, 2 — сообщили админу
@@ -172,6 +175,27 @@ def _mark_published(mapper, connection, task: Task) -> None:
     prev = hist.deleted[0] if hist.deleted else None
     if task.published_at is None or (hist.has_changes() and prev is not None and prev != "active"):
         task.published_at = utcnow()
+
+
+class ReviewCheck(Base):
+    """Плановая перепроверка отзыва ботом (через сутки и через неделю после приёмки)."""
+
+    __tablename__ = "review_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    submission_id: Mapped[int] = mapped_column(ForeignKey("submissions.id"), index=True)
+    url: Mapped[str] = mapped_column(String(600))
+    platform: Mapped[str] = mapped_column(String(12))  # yandex / 2gis / google / other
+    due_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    label: Mapped[str] = mapped_column(String(8))  # 1d / 7d / now
+    # found — отзыв виден; missing — страница открылась, отзыва в ней нет; gone — страницы/отзыва точно нет;
+    # captcha — площадка не пустила бота; unclear — страница есть, но по ссылке не понять, какой отзыв;
+    # error — сеть/таймаут/сбой площадки. None — ещё не проверяли
+    result: Mapped[str | None] = mapped_column(String(10), index=True)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(String(300))
+    ms: Mapped[int | None] = mapped_column(Integer)
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
 
 class CategoryRule(Base):
@@ -459,6 +483,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS newbie_only BOOLEAN NOT NULL DEFAULT FALSE",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS auto_accept BOOLEAN NOT NULL DEFAULT FALSE",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS quality INTEGER",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS autocheck VARCHAR(12)",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS autocheck_gone_at TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_until TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_status VARCHAR(10)",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_auto VARCHAR(10)",
