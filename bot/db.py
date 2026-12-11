@@ -84,6 +84,8 @@ class Task(Base):
     # удержание: через сколько дней после принятия проверить, что результат (отзыв) на месте; 0 — сразу можно вывести
     hold_days: Mapped[int] = mapped_column(Integer, default=0)
     min_quality: Mapped[int] = mapped_column(Integer, default=0)  # качество исполнителя, %: ниже — не возьмёт
+    newbie_only: Mapped[bool] = mapped_column(Boolean, default=False)  # обучение: только тем, у кого ещё нет принятых
+    auto_accept: Mapped[bool] = mapped_column(Boolean, default=False)  # принимается сразу, без проверки
     # когда задание стало «опубликовано» (ставится само при переходе в active) — для оповещений о новых
     published_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     # отлёжка: через сколько часов после выполнения человек снова может взять такое же задание (по названию,
@@ -444,6 +446,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE attachments ADD COLUMN IF NOT EXISTS path VARCHAR(200)",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS hold_days INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS min_quality INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS newbie_only BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS auto_accept BOOLEAN NOT NULL DEFAULT FALSE",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS quality INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_until TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_status VARCHAR(10)",

@@ -146,6 +146,13 @@ async def check_holds(bot: Bot, sessionmaker: async_sessionmaker) -> None:
             await notify.hold_check(bot, session, sub)
 
 
+async def ensure_training(bot: Bot, sessionmaker: async_sessionmaker) -> None:
+    async with sessionmaker() as session:
+        if await S.ensure_training_task(session):
+            log.info("training task created")
+        await session.commit()
+
+
 async def award_contest(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     """Понедельник: приз конкурса приглашений за прошлую неделю."""
     from . import contest as C
@@ -249,6 +256,7 @@ def setup_scheduler(bot: Bot, sessionmaker: async_sessionmaker) -> AsyncIOSchedu
     sched.add_job(send_backup, "interval", minutes=60, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_holds, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(award_contest, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
+    sched.add_job(ensure_training, "date", run_date=datetime.now(timezone.utc) + timedelta(seconds=40), kwargs=kw)
     sched.add_job(cleanup_attachments, "interval", hours=12, kwargs=kw, max_instances=1, coalesce=True,
                   next_run_time=datetime.now(timezone.utc) + timedelta(minutes=3))
     sched.add_job(send_digest, "interval", minutes=10, kwargs=kw, max_instances=1, coalesce=True)

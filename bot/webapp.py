@@ -365,7 +365,7 @@ async def tasks_list(request: web.Request) -> web.Response:
     for lst in open_by_cat.values():
         for x in lst:
             x.pop("_rot", None)
-    cats = [{"name": c, "tasks": open_by_cat[c]} for c in sorted(open_by_cat)]
+    cats = [{"name": c, "tasks": open_by_cat[c]} for c in sorted(open_by_cat, key=lambda c: (c != S.TRAINING_CATEGORY, c))]
     return web.json_response({"categories": cats, "locked": locked, "nearby": nearby, "city": user.city})
 
 
@@ -544,6 +544,7 @@ async def current_step(request: web.Request) -> web.Response:
         "finished": finished,
         "reward": money(sub.reward),
         "review_days": await S.review_days_for(session, task),
+        "accepted": bool(finished and sub.status == "approved"),
         "current": None if finished else await current_json(session, user.id),
     })
 

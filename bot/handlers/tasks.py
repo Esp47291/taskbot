@@ -271,7 +271,8 @@ async def handle_proof(message: Message, bot: Bot, session, user, state: FSMCont
         await show_step(message, session, sub, task)
         return
     days = await S.review_days_for(session, task)
-    await message.answer(T.PROOF_OK.format(days=days, price=S.fmt_money(sub.reward)), reply_markup=kb.back_menu())
+    if not task.auto_accept:  # обучение принимается сразу — придёт сообщение о зачислении
+        await message.answer(T.PROOF_OK.format(days=days, price=S.fmt_money(sub.reward)), reply_markup=kb.back_menu())
     await notify.new_report(bot, session, sub, task, user)
 
 

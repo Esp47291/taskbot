@@ -47,6 +47,12 @@ async def report_recipients(session, task: Task) -> list[int]:
 
 
 async def new_report(bot: Bot, session, sub: Submission, task: Task, user: User) -> None:
+    if task.auto_accept:  # обучение и подобное: принимаем сразу, менеджеру не пишем
+        result = await S.approve_submission(session, sub.id, None)
+        if result.ok:
+            await session.commit()
+            await review_result(bot, session, None, result, approved=True)
+            return
     steps = await S.submission_steps(session, sub.id)
     photos = [s for s in steps if s.proof_file_id]
     caption = (

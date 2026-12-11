@@ -683,8 +683,8 @@ function viewDone() {
   const r = state.done || { reward: 0, review_days: 3 };
   render(`<div class="hero" style="min-height:100vh"><div class="content center" style="padding-top:90px;gap:16px">
     <div style="width:88px;height:88px;border-radius:44px;background:linear-gradient(135deg,#43B864 0%,#23874A 100%);display:flex;align-items:center;justify-content:center;box-shadow:0 14px 34px rgba(35,135,74,.3)">${ICON.check}</div>
-    <h1 style="font-size:28px">Отчёт отправлен</h1>
-    <p style="margin:0;line-height:1.5;color:var(--ink2);max-width:300px">Проверим до ${r.review_days} дн. После проверки на баланс придут <b>${rub(r.reward)}</b>, а бот пришлёт уведомление.</p>
+    <h1 style="font-size:28px">${r.accepted ? 'Готово!' : 'Отчёт отправлен'}</h1>
+    <p style="margin:0;line-height:1.5;color:var(--ink2);max-width:300px">${r.accepted ? `<b>${rub(r.reward)}</b> уже на балансе. Обучение пройдено — теперь бери настоящие задания.` : `Проверим до ${r.review_days} дн. После проверки на баланс придут <b>${rub(r.reward)}</b>, а бот пришлёт уведомление.`}</p>
     <a class="btn wide" href="#/">К заданиям</a></div>${HILLS(200)}</div>`, null);
 }
 

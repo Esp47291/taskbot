@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from . import antifraud as AF
 from . import services as S
 from .config import settings
-from .db import Submission, User
+from .db import Submission, Task, User
 
 MSK = ZoneInfo(settings.TZ)
 
@@ -32,7 +32,8 @@ def week_bounds(now: datetime | None = None, offset: int = 0) -> tuple[datetime,
 async def standings(session: AsyncSession, start: datetime, end: datetime) -> list[dict]:
     """[{user_id, count, at}] — по убыванию; at — когда засчитан последний друг (при равенстве раньше — выше)."""
     first = (select(Submission.user_id.label("uid"), func.min(Submission.reviewed_at).label("first"))
-             .where(Submission.status == "approved", Submission.reviewed_at.is_not(None))
+             .join(Task, Task.id == Submission.task_id)  # обучение не в счёт: его сделает любой новый аккаунт
+             .where(Submission.status == "approved", Submission.reviewed_at.is_not(None), Task.newbie_only.is_(False))
              .group_by(Submission.user_id).subquery())
     rows = (await session.execute(
         select(User.referrer_id, func.count(User.id), func.max(first.c.first))

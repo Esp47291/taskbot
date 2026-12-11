@@ -88,6 +88,7 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "task_timeout_min": "60",
     "reject_bonus": "0",
     "welcome_bonus": "20",
+    "training_reward": "10",
     "contest_prize": "300",
     "welcome_bonus_lock": "1",  # 1 = бонус выводится только после первого принятого задания
     "fee_percent": "12",
@@ -132,6 +133,7 @@ SETTING_LABELS: dict[str, str] = {
     "task_timeout_min": "Таймаут задания, мин",
     "reject_bonus": "Бонус за отказ, ₽",
     "welcome_bonus": "Приветственный бонус, ₽",
+    "training_reward": "Оплата обучающего задания для новичков, ₽ (0 — не создавать)",
     "contest_prize": "Приз конкурса приглашений за неделю, ₽ (0 — конкурса нет)",
     "welcome_bonus_lock": "Бонус только после 1-го задания (1/0)",
     "fee_percent": "Комиссия платформы, %",
@@ -154,7 +156,7 @@ SETTING_LABELS: dict[str, str] = {
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
-NUMERIC_SETTINGS = {"backup_to_telegram", "contest_prize", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
+NUMERIC_SETTINGS = {"backup_to_telegram", "contest_prize", "training_reward", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
                     "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",
@@ -370,6 +372,9 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
         return "inactive", "Задание снято"
     if await session.get(HiddenTask, (user_id, task.id)):
         return "hidden", ""
+    if task.newbie_only and await _count(session, Submission.user_id == user_id, Submission.status == "approved",
+                                         Submission.task_id != task.id):
+        return "newbie", "Только для новичков"
     if task.gender in ("male", "female") or task.city:
         u = await session.get(User, user_id)
         if not u or (task.gender in ("male", "female") and u.gender != task.gender):
@@ -594,7 +599,7 @@ def one_per_title(tasks: list[Task], user_city: str | None, rot: dict[int, tuple
 
 
 # недоступные по этим причинам в ленту не попадают: закончились или человек уже выполнил
-HIDDEN_LOCK = ("hidden", "inactive", "sold_out", "daily", "done", "same_link")
+HIDDEN_LOCK = ("hidden", "inactive", "sold_out", "daily", "done", "same_link", "newbie")
 
 
 async def nearby_tasks_for_user(session: AsyncSession, user_id: int) -> list[Task]:
@@ -2277,3 +2282,46 @@ async def unread_count(session: AsyncSession, user: User, admin_ids: set[int]) -
         q = q.join(Task, Task.id == Message.task_id).where(view_cond(review_scope(user, admin_ids)))
         as_staff = (await session.execute(q)).scalar_one()
     return as_worker + as_staff
+
+
+TRAINING_CATEGORY = "Обучение"
+TRAINING_STEPS = [
+    {"title": "Как устроены задания", "proof_type": "none", "instruction":
+        "Каждое задание — это несколько этапов. Следующий откроется, когда подтвердишь текущий: "
+        "скриншотом, текстом или просто кнопкой.\n\n"
+        "Читай инструкцию этапа до конца — в ней всё, что нужно для приёмки. Ссылки и текст для копирования "
+        "стоят в отдельных полях: нажми, чтобы открыть или скопировать.\n\n"
+        "Деньги приходят на баланс, когда менеджер проверит отчёт. Вопросы — кнопкой «Написать» в задании."},
+    {"title": "Сделай скриншот", "proof_type": "photo", "instruction":
+        "Сделай скриншот этого экрана и прикрепи его.\n\n"
+        "Android: одновременно зажми кнопку питания и «громкость вниз».\n"
+        "iPhone без кнопки «Домой»: боковая кнопка + «громкость вверх».\n"
+        "iPhone с кнопкой «Домой»: «Домой» + боковая кнопка.\n\n"
+        "Скрин должен быть целым, свежим и твоим — не обрезай его и не присылай старые."},
+    {"title": "Почему отклоняют отчёты", "proof_type": "text", "instruction":
+        "Чаще всего отклоняют, когда:\n"
+        "• на скрине не то, что просили, или он обрезан;\n"
+        "• скрин чужой, старый или один и тот же в разных этапах;\n"
+        "• сделана только часть задания;\n"
+        "• отзыв или подписку удалили после оплаты — за такое оплату списывают.\n\n"
+        "Если отчёт вернули на доработку — исправь только указанный этап, остальное сохранится.\n\n"
+        "Ответь своими словами: что сделаешь, если отчёт вернули на доработку?"},
+]
+
+
+async def ensure_training_task(session: AsyncSession) -> Task | None:
+    """Обучающее задание создаём один раз; дальше админ правит или снимает его как обычное."""
+    if await get_setting(session, "training_task_id"):
+        return None
+    reward = await get_num(session, "training_reward")
+    if reward <= 0:
+        return None
+    task = Task(title="Обучение: как выполнять задания", category=TRAINING_CATEGORY, price=reward, status="active",
+                description="Короткое обучение для новичков: 3 простых этапа, оплата сразу после выполнения.",
+                instruction="", proof_type="any", duration_min=3, min_seconds=20, per_user_limit=1,
+                newbie_only=True, auto_accept=True)
+    session.add(task)
+    await session.flush()
+    await set_steps(session, task, [dict(st) for st in TRAINING_STEPS])
+    await set_setting(session, "training_task_id", str(task.id))
+    return task
