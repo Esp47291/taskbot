@@ -139,6 +139,37 @@ async def part_paid(bot: Bot, session, sessionmaker, part, w: Withdrawal, done: 
         await parts_owed(bot, session, sessionmaker, w, only_part=part.id)
 
 
+async def hold_ask(bot: Bot, session, sessionmaker, sub: Submission) -> None:
+    """Срок удержания вышел — просим исполнителя свежий скрин, что отзыв на месте."""
+    task = await session.get(Task, sub.task_id)
+    text = T.HOLD_ASK.format(days=task.hold_days if task else "", title=h(task.title if task else ""), reward=S.fmt_money(sub.reward))
+    if sub.hold_auto == "gone":
+        text += T.HOLD_ASK_GONE
+    btn = webapp_button("📸 Прислать скрин", "holds")
+    await send_safe(bot, sub.user_id, text, reply_markup=_kb([btn]) if btn else None, sessionmaker=sessionmaker)
+
+
+async def hold_check(bot: Bot, session, sub: Submission) -> None:
+    """Менеджеру (или админу/служебному чату): реши, на месте ли отзыв."""
+    task = await session.get(Task, sub.task_id)
+    worker = await session.get(User, sub.user_id)
+    state = ("Исполнитель прислал свежий скрин." if sub.hold_photo_id else "Исполнитель не прислал скрин за 2 дня.")
+    if sub.hold_auto == "gone":
+        state += " ⚠️ Бот не нашёл отзыв по ссылке."
+    text = T.HOLD_CHECK.format(title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker), state=state)
+    btn = webapp_button("🔎 Проверить", "staff/holds")
+    markup = _kb([btn]) if btn else None
+    for chat in await report_recipients(session, task):
+        await send_safe(bot, chat, text, reply_markup=markup)
+
+
+async def hold_result(bot: Bot, session, sessionmaker, sub: Submission) -> None:
+    task = await session.get(Task, sub.task_id)
+    tpl = T.HOLD_OK if sub.hold_status == "ok" else T.HOLD_FAILED
+    await send_safe(bot, sub.user_id, tpl.format(title=h(task.title if task else ""), reward=S.fmt_money(sub.reward)),
+                    reply_markup=wallet_kb(), sessionmaker=sessionmaker)
+
+
 async def overdue_review(session, sub: Submission, days: float) -> tuple[str, InlineKeyboardMarkup]:
     """Админу: отчёт ждёт дольше срока — решить вручную."""
     task = await session.get(Task, sub.task_id)

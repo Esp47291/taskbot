@@ -1111,6 +1111,9 @@ async def approve_submission(session: AsyncSession, sub_id: int, reviewer_id: in
     reward = Decimal(sub.reward)
     payouts = [Payout(sub.user_id, reward, "task_reward")]
     await change_balance(session, sub.user_id, reward, "task_reward", f"Задание «{title}»", sub.id)
+    if task and task.hold_days:  # деньги на балансе, но вывести можно после проверки, что результат на месте
+        sub.hold_until = utcnow() + timedelta(days=task.hold_days)
+        sub.hold_status = "holding"
 
     worker = await session.get(User, sub.user_id)
     l1 = await session.get(User, worker.referrer_id) if worker and worker.referrer_id else None
@@ -1391,6 +1394,90 @@ async def stars_for(session: AsyncSession, rub: Decimal) -> int:
     return int(Decimal(rub) / rate) if rate > 0 else 0
 
 
+# ---------------------------------------------------------------- удержание: проверка, что отзыв на месте
+HOLD_OPEN = ("holding", "confirm", "check")
+HOLD_CONFIRM_HOURS = 48  # столько ждём свежий скрин от исполнителя, потом решает менеджер
+
+
+async def held_amount(session: AsyncSession, user_id: int) -> Decimal:
+    """Сколько на балансе ждёт проверки (вывести пока нельзя)."""
+    v = (await session.execute(select(func.coalesce(func.sum(Submission.reward), 0)).where(
+        Submission.user_id == user_id, Submission.status == "approved", Submission.hold_status.in_(HOLD_OPEN)))).scalar_one()
+    return Decimal(v)
+
+
+async def holds_of(session: AsyncSession, user_id: int) -> list[Submission]:
+    return list((await session.execute(select(Submission).where(
+        Submission.user_id == user_id, Submission.status == "approved", Submission.hold_status.in_(HOLD_OPEN))
+        .order_by(Submission.hold_until))).scalars())
+
+
+def links_in(text: str | None) -> list[str]:
+    return re.findall(r"https?://\S+", text or "")
+
+
+async def hold_review_link(session: AsyncSession, sub: Submission) -> str | None:
+    """Ссылка на отзыв из отчёта исполнителя (первая ссылка в ответах)."""
+    for st in await submission_steps(session, sub.id):
+        for url in links_in(st.proof_text):
+            return url.rstrip(").,")
+    return None
+
+
+async def check_review_link(url: str) -> str:
+    """Бот заходит по ссылке на отзыв: gone — страницы/отзыва точно нет; unknown — проверить сам не смог
+    (карты часто отдают страницу только браузеру) — тогда спрашиваем исполнителя свежий скрин."""
+    import aiohttp
+    try:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=12), headers={
+                "User-Agent": "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124 Mobile Safari/537.36",
+                "Accept-Language": "ru-RU,ru;q=0.9"}) as http:
+            async with http.get(url, allow_redirects=True) as r:
+                if r.status in (404, 410):
+                    return "gone"
+                if r.status == 200:
+                    body = (await r.content.read(400_000)).decode("utf-8", "ignore").lower()
+                    if any(x in body for x in ("отзыв удалён", "отзыв удален", "отзыв скрыт", "review has been removed")):
+                        return "gone"
+    except Exception:  # noqa: BLE001 — сеть, капча, таймаут
+        pass
+    return "unknown"
+
+
+async def due_holds(session: AsyncSession) -> tuple[list[Submission], list[Submission]]:
+    """(срок удержания вышел — проверить; исполнитель не прислал скрин за 48 ч — к менеджеру)."""
+    now = utcnow()
+    due = list((await session.execute(select(Submission).where(
+        Submission.status == "approved", Submission.hold_status == "holding", Submission.hold_until <= now))).scalars())
+    silent = list((await session.execute(select(Submission).where(
+        Submission.status == "approved", Submission.hold_status == "confirm",
+        Submission.hold_until <= now - timedelta(hours=HOLD_CONFIRM_HOURS)))).scalars())
+    return due, silent
+
+
+async def hold_confirm(session: AsyncSession, sub: Submission, photo_id: int | None, note: str = "") -> None:
+    """Исполнитель прислал свежий скрин — решает менеджер."""
+    sub.hold_photo_id = photo_id or sub.hold_photo_id
+    sub.hold_note = (note or "").strip()[:300] or sub.hold_note
+    sub.hold_status = "check"
+    await session.flush()
+
+
+async def hold_resolve(session: AsyncSession, sub_id: int, ok: bool, by_id: int) -> Submission | None:
+    """Менеджер: отзыв на месте — деньги свободны; удалён — оплату за задание списываем."""
+    sub = (await session.execute(select(Submission).where(Submission.id == sub_id).with_for_update())).scalar_one_or_none()
+    if not sub or sub.hold_status not in HOLD_OPEN:
+        return None
+    sub.hold_status = "ok" if ok else "failed"
+    if not ok:
+        task = await session.get(Task, sub.task_id)
+        await change_balance(session, sub.user_id, -Decimal(sub.reward), "hold_fail",
+                             f"Отзыв удалён: «{task.title if task else sub.task_id}»", sub.id)
+    await log_event(session, by_id, "hold_ok" if ok else "hold_fail", sub.task_id)
+    await session.flush()
+    return sub
+
+
 async def locked_bonus(session: AsyncSession, user_id: int) -> Decimal:
     """Приветственный бонус нельзя вывести, пока нет ни одного принятого задания."""
     if await get_num(session, "welcome_bonus_lock") <= 0:
@@ -1435,7 +1522,7 @@ async def create_withdrawal(
         return None, "too_small"
     if amount > Decimal(user.balance):
         return None, "too_big"
-    if amount > Decimal(user.balance) - await locked_bonus(session, user_id):
+    if amount > Decimal(user.balance) - await locked_bonus(session, user_id) - await held_amount(session, user_id):
         return None, "bonus_locked"
     w = Withdrawal(user_id=user_id, amount=amount, details=details, method=method,
                    payout_asset=asset, payout_amount=coins)
@@ -1461,7 +1548,8 @@ async def payout_shares(session: AsyncSession, user_id: int, amount: Decimal) ->
     mgr = _manager_ids()
     earned = dict((await session.execute(
         select(Task.created_by, func.sum(Submission.reward)).join(Task, Task.id == Submission.task_id)
-        .where(Submission.user_id == user_id, Submission.status == "approved", Task.created_by.in_(mgr))
+        .where(Submission.user_id == user_id, Submission.status == "approved", Task.created_by.in_(mgr),
+               or_(Submission.hold_status.is_(None), Submission.hold_status != "failed"))
         .group_by(Task.created_by))).all())
     taken = dict((await session.execute(
         select(PayoutPart.payer_id, func.sum(PayoutPart.amount)).join(Withdrawal, Withdrawal.id == PayoutPart.withdrawal_id)
@@ -1788,7 +1876,7 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "steps")
 
 BOT_USERNAME = ""  # заполняется при запуске (bot.get_me) — для ссылки на бота в шаблонах
 

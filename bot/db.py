@@ -81,6 +81,8 @@ class Task(Base):
     min_level: Mapped[int] = mapped_column(Integer, default=0)  # 0 — все, 1 — от «Профи», 2 — только «Мастер»
     # за сколько дней проверить отчёт (1–10); пусто — общая настройка review_days
     review_days: Mapped[int | None] = mapped_column(Integer)
+    # удержание: через сколько дней после принятия проверить, что результат (отзыв) на месте; 0 — сразу можно вывести
+    hold_days: Mapped[int] = mapped_column(Integer, default=0)
     # когда задание стало «опубликовано» (ставится само при переходе в active) — для оповещений о новых
     published_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
     # отлёжка: через сколько часов после выполнения человек снова может взять такое же задание (по названию,
@@ -125,6 +127,13 @@ class Submission(Base):
     # «На доработку»: какой этап вернули, с каким комментарием и когда (таймер идёт заново от revision_at)
     revision_step: Mapped[int | None] = mapped_column(Integer)
     revision_note: Mapped[str | None] = mapped_column(Text)
+    # удержание оплаты: holding — ждём срок; confirm — попросили исполнителя прислать свежий скрин;
+    # check — решает менеджер; ok — на месте, деньги свободны; failed — удалили, оплату списали
+    hold_until: Mapped[datetime | None] = mapped_column(DateTime)
+    hold_status: Mapped[str | None] = mapped_column(String(10), index=True)
+    hold_auto: Mapped[str | None] = mapped_column(String(10))  # что увидел бот по ссылке: gone / unknown
+    hold_photo_id: Mapped[int | None] = mapped_column(Integer)  # свежий скрин от исполнителя (Attachment)
+    hold_note: Mapped[str | None] = mapped_column(String(300))
     revision_at: Mapped[datetime | None] = mapped_column(DateTime)
     revisions: Mapped[int] = mapped_column(Integer, default=0)
     # Зависшая проверка: 0 — ничего, 1 — напомнили менеджеру, 2 — сообщили админу
@@ -430,6 +439,13 @@ MIGRATIONS_PG = [
     "ALTER TABLE messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",
     "ALTER TABLE task_steps ADD COLUMN IF NOT EXISTS link VARCHAR(500) NOT NULL DEFAULT ''",
     "ALTER TABLE attachments ADD COLUMN IF NOT EXISTS path VARCHAR(200)",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS hold_days INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_until TIMESTAMP",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_status VARCHAR(10)",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_auto VARCHAR(10)",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_photo_id INTEGER",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_note VARCHAR(300)",
+    "CREATE INDEX IF NOT EXISTS ix_submissions_hold_status ON submissions (hold_status)",
     "ALTER TABLE attachments ALTER COLUMN data DROP NOT NULL",
     "ALTER TABLE task_steps ADD COLUMN IF NOT EXISTS copy_text TEXT NOT NULL DEFAULT ''",
     # архив и черновик — одно и то же (исполнители не видят): оставили только черновик

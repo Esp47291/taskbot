@@ -127,6 +127,25 @@ async def check_payouts(bot: Bot, sessionmaker: async_sessionmaker) -> None:
 BACKUP_TG_LIMIT = 49 * 1024 * 1024  # бот может отправить файл до 50 МБ
 
 
+async def check_holds(bot: Bot, sessionmaker: async_sessionmaker) -> None:
+    """Удержание: срок вышел — бот проверяет ссылку на отзыв и просит исполнителя свежий скрин;
+    молчит 2 дня — решение за менеджером."""
+    async with sessionmaker() as session:
+        due, silent = await S.due_holds(session)
+        for sub in due:
+            url = await S.hold_review_link(session, sub)
+            sub.hold_auto = await S.check_review_link(url) if url else "unknown"
+            sub.hold_status = "confirm"
+        for sub in silent:
+            sub.hold_status = "check"
+            sub.hold_note = sub.hold_note or "Исполнитель не прислал скрин"
+        await session.commit()
+        for sub in due:
+            await notify.hold_ask(bot, session, sessionmaker, sub)
+        for sub in silent:
+            await notify.hold_check(bot, session, sub)
+
+
 async def send_backup(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     """Свежую ночную копию базы — в Telegram (раз в день), чтобы она была не только на сервере."""
     import glob
@@ -214,6 +233,7 @@ def setup_scheduler(bot: Bot, sessionmaker: async_sessionmaker) -> AsyncIOSchedu
     sched.add_job(check_reviews, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_payouts, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(send_backup, "interval", minutes=60, kwargs=kw, max_instances=1, coalesce=True)
+    sched.add_job(check_holds, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(cleanup_attachments, "interval", hours=12, kwargs=kw, max_instances=1, coalesce=True,
                   next_run_time=datetime.now(timezone.utc) + timedelta(minutes=3))
     sched.add_job(send_digest, "interval", minutes=10, kwargs=kw, max_instances=1, coalesce=True)

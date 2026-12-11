@@ -252,6 +252,8 @@ async def me(request: web.Request) -> web.Response:
         "cities": S.POPULAR_CITIES,
         "gender_hidden": await S.gender_hidden_count(session, user),
         "locked_bonus": money(await S.locked_bonus(session, user.id)),
+        "held": money(await S.held_amount(session, user.id)),
+        "holds_confirm": len([s for s in await S.holds_of(session, user.id) if s.hold_status == "confirm"]),
         "payout_methods": [{"id": k, "name": v, "live": k in live, "min": money(await S.min_withdraw_for(session, k))}
                            for k, v in S.PAYOUT_METHODS.items()],
         "stars_rate": float(await S.get_num(session, "stars_rub_rate")),
@@ -462,6 +464,11 @@ async def attach_get(request: web.Request) -> web.Response:
         for m in (await session.execute(select(S.Message).where(S.Message.photo_id == aid))).scalars():
             task = await session.get(Task, m.task_id)
             if m.worker_id == user.id or S.can_manage_task(user, task, settings.admin_ids):
+                ok = True
+                break
+    if not ok:
+        for s in (await session.execute(select(Submission).where(Submission.hold_photo_id == aid))).scalars():
+            if s.user_id == user.id or S.can_manage_task(user, await session.get(Task, s.task_id), settings.admin_ids):
                 ok = True
                 break
     if not ok:
@@ -730,7 +737,8 @@ async def threads_list(request: web.Request) -> web.Response:
 # ------------------------------------------------------------------ панель менеджера / админа
 
 TASK_INT_FIELDS = {"duration_min": (1, 600), "daily_limit": (0, 100000), "total_limit": (0, 1000000),
-                   "repeat_hours": (0, 24 * 365), "min_seconds": (0, 86400), "per_user_limit": (0, 1000)}
+                   "repeat_hours": (0, 24 * 365), "min_seconds": (0, 86400), "per_user_limit": (0, 1000),
+                   "hold_days": (0, 14)}
 
 
 def scope(request) -> int | None:
@@ -781,7 +789,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0, "icon_id": t.icon_id, "icon_url": icon_url(t.icon_id),
         "funnel": await S.step_funnel(session, t),
         "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
-        "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t),
+        "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t), "hold_days": t.hold_days or 0,
         "cd_hours": t.cd_hours, "cd_scope": t.cd_scope or "title",
         "owner": {"id": owner.id, "name": owner.full_name or "Менеджер", "is_manager": owner.role == "manager"} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
@@ -805,6 +813,8 @@ async def staff_summary(request: web.Request) -> web.Response:
         q = q.where(Task.created_by == owner)
     out = {
         "pending_reviews": await S.count_for_review(session, owner_id=view_of(request)),
+        "holds_check": (await session.execute(S._owned(select(func.count(Submission.id)).select_from(Submission).where(
+            Submission.status == "approved", Submission.hold_status == "check"), view_of(request)))).scalar_one(),
         "active_tasks": (await session.execute(q)).scalar_one(),
         "unread": await S.unread_count(session, user, settings.admin_ids),
         "me": await S.manager_stats(session, user.id),
@@ -1241,6 +1251,70 @@ async def staff_find_worker(request: web.Request) -> web.Response:
 def view_cond_for(request):
     """Задания, от имени которых сотрудник пишет: менеджер — свои, админ — свои (не менеджерские)."""
     return S.view_cond(S.review_scope(request["user"], settings.admin_ids))
+
+
+HOLD_NAMES = {"holding": "ждём срок", "confirm": "ждём свежий скрин", "check": "проверь", "ok": "на месте", "failed": "удалён"}
+
+
+async def hold_json(session, s: Submission, staff: bool) -> dict:
+    task = await session.get(Task, s.task_id)
+    out = {"id": s.id, "task": {"id": task.id, "title": task.title, "category": task.category} if task else None,
+           "reward": money(s.reward), "status": s.hold_status, "status_name": HOLD_NAMES.get(s.hold_status, s.hold_status),
+           "until": iso(s.hold_until) if s.hold_until else None, "photo": photo_url(s.hold_photo_id), "note": s.hold_note or ""}
+    if staff:
+        worker = await session.get(User, s.user_id)
+        steps = await S.submission_steps(session, s.id)
+        out.update({
+            "worker": {"id": worker.id, "name": worker.full_name or "Исполнитель", "username": worker.username} if worker else None,
+            "auto": s.hold_auto, "link": await S.hold_review_link(session, s), "reviewed_at": iso(s.reviewed_at),
+            "proof_photos": [st.id for st in steps if st.proof_file_id], "owner": await owner_json(session, task) if task else None})
+    return out
+
+
+async def my_holds(request: web.Request) -> web.Response:
+    """Исполнитель: деньги, которые ждут проверки, что отзыв на месте."""
+    session, user = request["session"], request["user"]
+    return web.json_response({"holds": [await hold_json(session, s, False) for s in await S.holds_of(session, user.id)],
+                              "held": money(await S.held_amount(session, user.id))})
+
+
+async def hold_confirm(request: web.Request) -> web.Response:
+    """Исполнитель прислал свежий скрин, что отзыв на месте."""
+    session, user = request["session"], request["user"]
+    sub = await session.get(Submission, int(request.match_info["sub_id"]))
+    if not sub or sub.user_id != user.id or sub.hold_status not in ("confirm", "holding"):
+        raise ApiError("not_found", 404)
+    data, raw = await read_post(request)
+    if not raw:
+        raise ApiError("photo_required", 400)
+    photo_id = await save_photo(session, raw, user.id)
+    await S.hold_confirm(session, sub, photo_id, str(data.get("text", "")))
+    await session.commit()
+    await notify.hold_check(request.app[BOT], session, sub)
+    return web.json_response({"ok": True})
+
+
+async def staff_holds(request: web.Request) -> web.Response:
+    """Удержания: «проверь» — исполнитель прислал скрин или промолчал; all — все открытые."""
+    session = request["session"]
+    st = ("check",) if request.query.get("status", "check") == "check" else S.HOLD_OPEN
+    q = S._owned(select(Submission).where(Submission.status == "approved", Submission.hold_status.in_(st)), view_of(request))
+    subs = (await session.execute(q.order_by(Submission.hold_until).limit(100))).scalars().all()
+    return web.json_response({"holds": [await hold_json(session, s, True) for s in subs]})
+
+
+async def staff_hold_action(request: web.Request) -> web.Response:
+    session, user = request["session"], request["user"]
+    sub = await session.get(Submission, int(request.match_info["sub_id"]))
+    if not sub or not S.can_manage_task(user, await session.get(Task, sub.task_id), settings.admin_ids):
+        raise ApiError("forbidden", 403)
+    ok = request.match_info["action"] == "ok"
+    sub = await S.hold_resolve(session, sub.id, ok, user.id)
+    if not sub:
+        raise ApiError("already_processed", 409)
+    await session.commit()
+    await notify.hold_result(request.app[BOT], session, request.app[SM], sub)
+    return web.json_response({"ok": True, "status": sub.hold_status})
 
 
 async def staff_set_role(request: web.Request) -> web.Response:
@@ -1839,7 +1913,8 @@ async def staff_payout_settle(request: web.Request) -> web.Response:
 
 TX_NAMES = {"task_reward": "Задание", "ref_l1": "Реферальные, 1 уровень", "ref_l2": "Реферальные, 2 уровень",
             "bonus": "Бонус за попытку", "welcome": "Приветственный бонус", "admin_adjust": "Корректировка админом",
-            "withdraw": "Вывод", "withdraw_refund": "Возврат вывода"}
+            "withdraw": "Вывод", "withdraw_refund": "Возврат вывода", "hold_fail": "Отзыв удалён — оплата списана",
+            "contest": "Приз конкурса рефералов"}
 
 
 async def staff_withdrawal_dossier(request: web.Request) -> web.Response:
@@ -2192,6 +2267,10 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post("/api/withdraw", withdraw)
     r.add_get("/api/friends", friends)
     r.add_get("/api/threads", threads_list)
+    r.add_get("/api/holds", my_holds)
+    r.add_post(r"/api/holds/{sub_id:\d+}/confirm", hold_confirm)
+    r.add_get("/api/staff/holds", staff_holds)
+    r.add_post(r"/api/staff/holds/{sub_id:\d+}/{action:ok|fail}", staff_hold_action)
     r.add_get(r"/api/attach/{att_id:\d+}", attach_get)
     r.add_get(r"/api/thread/{task_id:\d+}/{worker_id:\d+}", thread_get)
     r.add_post(r"/api/thread/{task_id:\d+}/{worker_id:\d+}", thread_post)

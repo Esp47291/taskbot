@@ -263,7 +263,7 @@ const ERR = { busy: 'У тебя уже есть задание в работе'
   announce_running: 'Рассылка уже идёт', announce_empty: 'Новых заданий для рассылки нет', no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
-  short_text: 'Опиши подробнее', part_paid: 'Менеджер уже перевёл свою часть — целиком отклонить нельзя', bad_username: 'Ник: латиница, цифры и _, от 4 символов', observing: 'Это чат менеджера — нажми «Вмешаться», чтобы написать', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
+  short_text: 'Опиши подробнее', photo_required: 'Прикрепи скриншот', part_paid: 'Менеджер уже перевёл свою часть — целиком отклонить нельзя', bad_username: 'Ник: латиница, цифры и _, от 4 символов', observing: 'Это чат менеджера — нажми «Вмешаться», чтобы написать', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
 // Мягкие градиенты одной тёплой гаммы и иконка по смыслу категории
 const GLYPH_BG = ['linear-gradient(135deg,#FCE4EA,#FBEDE4)', 'linear-gradient(135deg,#FBE6DA,#FCF0E4)', 'linear-gradient(135deg,#F7E2EE,#FBEAF0)', 'linear-gradient(135deg,#FFF0D9,#FCE8DC)', 'linear-gradient(135deg,#F2E5F5,#FBE8EE)'];
 // Иконки заданий: те же ключи, что в bot/icons.py (в чате — эмодзи)
@@ -436,8 +436,9 @@ function drawHome(me, data, keepScroll) {
   const hello = hour < 5 ? 'Доброй ночи' : hour < 12 ? 'Доброе утро' : hour < 18 ? 'Добрый день' : 'Добрый вечер';
   const first = (me.user.name || '').split(' ')[0];
   const cur = me.current;
-  const avail = Math.max(0, me.balance - (me.locked_bonus || 0)), goal = me.min_withdraw, pct = Math.min(100, Math.round((avail / goal) * 100));
+  const avail = Math.max(0, me.balance - (me.locked_bonus || 0) - (me.held || 0)), goal = me.min_withdraw, pct = Math.min(100, Math.round((avail / goal) * 100));
   render(`
+  ${me.holds_confirm ? `<a class="banner" href="#/holds" style="margin:12px 16px 0;text-decoration:none"><b>📸 Подтверди, что отзыв на месте</b><span class="small" style="color:var(--ink2)">Пришли свежий скрин — и деньги можно будет вывести</span></a>` : ''}
   <div class="hero"><div class="content">
     <div class="row between"><div class="col" style="gap:4px"><span class="small muted">${hello}</span><div class="row" style="gap:8px"><h1>${first ? esc(first) : 'Привет!'}</h1>${levelBadge(me)}</div></div>
       <div class="row"><a class="avatar" href="#/support" aria-label="Поддержка" style="background:rgba(255,255,255,.7);border:1px solid #fff;color:var(--ink)">${ICON.q}</a><a class="avatar" href="#/wallet" aria-label="Кошелёк и профиль">${esc((first || 'Я')[0])}</a></div></div>
@@ -688,6 +689,20 @@ function viewDone() {
 }
 
 // ---------------------------------------------------------------- кошелёк
+async function viewHolds() {
+  render(skeleton(), 'wallet');
+  const d = await api('/api/holds');
+  const card = (x) => `<div class="card col" style="gap:8px"><div class="row between" style="gap:8px"><b style="overflow-wrap:anywhere">${x.task ? esc(x.task.title) : ''}</b><span class="price" style="flex:0 0 auto">${rub(x.reward)}</span></div>
+    ${x.status === 'holding' ? `<span class="small muted">Проверим ${dueText(x.until)}. Отзыв не удаляй — иначе оплату спишут.</span>`
+      : x.status === 'confirm' ? `<span class="small" style="color:var(--ink2)">Пришли свежий скриншот своего отзыва — так мы увидим, что он на месте.</span>${attPrev('h' + x.id)}
+        <div class="row" style="gap:8px">${attachBtn('h' + x.id)}<input type="text" id="hn${x.id}" placeholder="Комментарий (необязательно)" aria-label="Комментарий"></div>
+        <button class="btn" data-action="hold-send" data-id="${x.id}">Отправить скрин</button>`
+      : `<span class="tag wait" style="align-self:flex-start">Скрин получили, менеджер проверяет</span>`}</div>`;
+  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px"><h1 style="font-size:24px">Ждут проверки отзыва</h1>
+    <div class="card col" style="gap:6px"><span class="small" style="color:var(--ink2);line-height:1.45">За некоторые задания (отзывы) деньги на балансе, но вывести их можно после проверки, что отзыв на месте. Через несколько дней бот попросит прислать свежий скрин.</span><b>${rub(d.held)} ждут проверки</b></div>
+    ${d.holds.length ? d.holds.map(card).join('') : '<div class="card empty">Всё проверено — можно выводить</div>'}
+    <a class="btn ghost" href="#/wallet">В кошелёк</a></div>`, 'wallet');
+}
 async function viewWallet() {
   render(skeleton(), 'wallet');
   const me = await loadMe();
@@ -697,8 +712,9 @@ async function viewWallet() {
     <div class="row between"><div class="col" style="gap:2px"><h1 style="font-size:26px">Кошелёк</h1><span class="small muted">ID ${me.user.id}</span></div><button class="qbtn" style="width:40px;height:40px;border-radius:20px" data-action="info" data-k="withdraw" aria-label="Как работает вывод">${ICON.q}</button></div>
     <div class="dark col" style="gap:18px">
       <div class="glow green" style="position:absolute;right:-6px;bottom:6px;text-align:right" aria-hidden="true">${ASCII_R}</div>
-      <div class="col" style="position:relative;gap:4px"><span class="small" style="color:var(--mute)">Доступно к выводу</span>
-        <div class="row between"><span class="big">${rub(me.balance)}</span><span class="coin coin-lg"></span></div></div>
+      <div class="col" style="position:relative;gap:4px"><span class="small" style="color:var(--mute)">${me.held || me.locked_bonus ? 'Баланс' : 'Доступно к выводу'}</span>
+        <div class="row between"><span class="big">${rub(me.balance)}</span><span class="coin coin-lg"></span></div>
+        ${me.held ? `<a href="#/holds" class="small" style="color:var(--ink2);text-decoration:none">из них ${rub(me.held)} ждут проверки отзыва · можно вывести ${rub(Math.max(0, me.balance - (me.locked_bonus || 0) - me.held))} →</a>` : ''}</div>
       <div class="row wrap small" style="position:relative;gap:16px;color:var(--mute)"><span>Заработано <b style="color:var(--ink)">${rub(s.earned)}</b></span><span>С друзей <b style="color:var(--ink)">${rub(s.earned_refs)}</b></span><span>Выведено <b style="color:var(--ink)">${rub(s.withdrawn)}</b></span></div>
     </div>
     ${me.pending_withdrawal ? `<div class="card row between"><span>Заявка на вывод в обработке</span><b>${rub(me.pending_withdrawal)}</b></div>` : withdrawForm(me)}
@@ -730,7 +746,7 @@ function payoutEstimate(me, rubles) {
 function withdrawForm(me) {
   const live = me.payout_methods.filter((x) => x.live).map((x) => x.id);
   if (!live.includes(state.method)) state.method = live[0] || 'card';
-  const m = state.method, avail = Math.max(0, me.balance - (me.locked_bonus || 0));
+  const m = state.method, avail = Math.max(0, me.balance - (me.locked_bonus || 0) - (me.held || 0));
   const minW = +((me.payout_methods.find((x) => x.id === m) || {}).min ?? me.min_withdraw);
   const liveMins = new Set(me.payout_methods.filter((x) => x.live).map((x) => +x.min)), minsDiffer = liveMins.size > 1;
   const methods = `<div class="col" style="gap:8px">${me.payout_methods.map((x) => `<button class="method ${x.live ? (m === x.id ? 'on' : '') : 'soon'}" data-action="${x.live ? 'method' : 'method-soon'}" data-m="${x.id}" ${x.live ? `aria-pressed="${m === x.id}"` : 'disabled'}>
@@ -752,6 +768,7 @@ function withdrawForm(me) {
     <span class="small muted" id="amountHint">Минимум ${rub(minW)}</span>
     <span class="small" id="amountEst" style="color:var(--ink2);font-weight:600"></span>
     ${me.locked_bonus ? `<span class="small" style="color:#7A4700">Приветственный бонус ${rub(me.locked_bonus)} откроется после первого принятого задания</span>` : ''}
+    ${me.held ? `<a class="small" href="#/holds" style="color:#7A4700;text-decoration:none">⏳ ${rub(me.held)} ждут проверки, что отзыв на месте — подробнее →</a>` : ''}
     ${target}
     <button class="btn wide" id="wbtn" data-action="withdraw" disabled>Вывести</button></div>`;
 }
@@ -1171,13 +1188,14 @@ async function staffSettings() {
     <button class="btn wide" data-action="save-settings">Сохранить настройки</button></div>`;
 }
 async function staffOverview(me) {
-  const s = await api('/api/staff/summary'); const m = s.me;
+  const s = await api('/api/staff/summary'); const m = s.me; state.holdsCheck = s.holds_check || 0;
   return `<div class="kpi">
     <a class="dark" style="border-radius:22px;padding:16px;text-decoration:none" href="#/staff" data-action="stab" data-tab="reviews"><span class="small" style="color:var(--mute)">${me.is_admin ? 'Мои на проверке' : 'Ждут проверки'}</span><b style="font-size:30px;display:block">${s.pending_reviews}</b>${me.is_admin && s.pending_reviews_managers ? `<span class="tiny" style="color:var(--mute)">ещё ${s.pending_reviews_managers} у менеджеров</span>` : ''}</a>
     <div class="card"><span class="small muted">Активных заданий</span><b>${s.active_tasks}</b></div>
     <a class="card" href="#/chats" style="text-decoration:none"><span class="small muted">Непрочитанных</span><b>${s.unread}</b></a>
     ${me.is_admin ? `<a class="card" href="#/staff" data-action="stab" data-tab="payouts" style="text-decoration:none"><span class="small muted">Заявок на вывод</span><b>${s.pending_withdrawals}</b></a>` : `<div class="card"><span class="small muted">Мой рейтинг</span><b class="stars">${m.rating ? '★ ' + m.rating.toFixed(1) : '—'}</b></div>`}
   </div>
+  ${s.holds_check ? `<a class="banner" href="#/staff/holds" style="text-decoration:none"><b>🔎 ${s.holds_check} ${plural(s.holds_check, 'отзыв ждёт', 'отзыва ждут', 'отзывов ждут')} проверки «на месте?»</b><span class="small" style="color:var(--ink2)">Исполнители прислали свежие скрины — реши, выплачивать ли</span></a>` : ''}
   ${me.is_admin && s.pending_ratings ? `<a class="banner" href="#/staff" data-action="stab" data-tab="ratings" style="text-decoration:none"><b>${s.pending_ratings} ${plural(s.pending_ratings, 'оценка ждёт', 'оценки ждут', 'оценок ждут')} проверки</b><span class="small" style="color:var(--ink2)">Исполнители оценили менеджеров — прими или отклони</span></a>` : ''}
   ${me.is_admin && s.open_tickets ? `<a class="banner" href="#/staff" data-action="stab" data-tab="support" style="text-decoration:none"><b>${s.open_tickets} ${plural(s.open_tickets, 'обращение ждёт', 'обращения ждут', 'обращений ждут')} ответа</b><span class="small" style="color:var(--ink2)">Баги, вопросы и жалобы</span></a>` : ''}
   <div class="card col" style="gap:8px"><h2>${me.is_admin ? 'Мои задания (как автора)' : 'Мои показатели'}</h2>
@@ -1363,14 +1381,34 @@ function rvList() {
   return [...groups.values()].map((g) => `<div class="col" style="gap:8px"><div class="row between" style="padding:4px 4px 0"><b>${esc(g.w.name || 'Исполнитель')}${g.w.username ? ' <span class="small muted" style="font-weight:500">@' + esc(g.w.username) + '</span>' : ''}</b><span class="small muted">${g.items.length} · ${rub(g.items.reduce((a, r) => a + r.reward, 0))}</span></div>${g.items.map((r) => rvCard(r, rv)).join('')}</div>`).join('');
 }
 function rvRedraw() { const el = document.getElementById('rvlist'); if (el) { el.innerHTML = rvList(); el.querySelectorAll('img[data-photo]').forEach(loadPhoto); } }
+// «Отзыв на месте?» — удержание: исполнитель прислал свежий скрин или промолчал, решает менеджер
+const rkindSeg = () => `<div class="seg three">${[['submitted', 'Ждут'], ['done', 'Проверено'], ['holds', 'На месте?']].map(([k, l]) => `<button class="${state.reviewsKind === k ? 'on' : ''}" data-action="rkind" data-k="${k}" aria-pressed="${state.reviewsKind === k}">${l}${k === 'holds' && state.holdsCheck ? ' · ' + state.holdsCheck : ''}</button>`).join('')}</div>`;
+async function staffHolds(vseg) {
+  const { holds } = await api('/api/staff/holds?status=check' + (state.me.is_admin ? '&view=' + (state.rview || 'mine') : ''));
+  const card = (x) => `<div class="card col" style="gap:10px">
+    <div class="row between" style="gap:8px"><b style="overflow-wrap:anywhere">${x.task ? esc(x.task.title) : '—'}</b><span class="price" style="flex:0 0 auto">${rub(x.reward)}</span></div>
+    <span class="small">${x.worker ? `<a href="#/staff/worker/${x.worker.id}" style="color:inherit;font-weight:600">${esc(x.worker.name)}</a>${x.worker.username ? ' @' + esc(x.worker.username) : ''}` : ''} · принято ${fmtDT(x.reviewed_at)}${x.owner ? ' · менеджер ' + esc(x.owner.name) : ''}</span>
+    ${x.auto === 'gone' ? '<div class="warnbox"><b>⚠ Бот не нашёл отзыв по ссылке</b><span>Страница отзыва не открылась или отзыв помечен удалённым</span></div>' : ''}
+    ${x.link ? `<a class="small mono" href="${esc(x.link)}" data-link="${esc(x.link)}" style="color:var(--accent);overflow-wrap:anywhere">${esc(x.link)}</a>` : '<span class="tiny muted">Ссылки на отзыв в отчёте нет</span>'}
+    <div class="row" style="gap:8px;align-items:flex-start">
+      <div class="col" style="gap:4px;flex:1;min-width:0"><span class="tiny muted">Тогда</span>${x.proof_photos.length ? x.proof_photos.map((id) => `<img data-photo="${id}" alt="Скрин из отчёта" data-action="zoom" style="width:100%;border-radius:12px;min-height:120px;background:var(--line)">`).join('') : '<span class="tiny muted">без фото</span>'}</div>
+      <div class="col" style="gap:4px;flex:1;min-width:0"><span class="tiny muted">Сейчас</span>${x.photo ? photoHtml(x.photo).replace('class="mphoto"', 'class="mphoto" style="width:100%"') : `<span class="small" style="color:var(--warn)">${esc(x.note || 'Скрин не прислал')}</span>`}</div></div>
+    ${x.photo && x.note && x.note !== 'Исполнитель не прислал скрин' ? `<span class="small">Комментарий: ${esc(x.note)}</span>` : ''}
+    <div class="row" style="gap:8px"><button class="btn danger" style="flex:1" data-action="hold-res" data-a="fail" data-id="${x.id}">Удалён — списать</button><button class="btn soft" style="flex:1" data-action="hold-res" data-a="ok" data-id="${x.id}">На месте</button></div></div>`;
+  return vseg + (holds.length ? holds.map(card).join('') : '<div class="card empty">Проверять нечего: исполнители ещё не прислали свежие скрины</div>');
+}
 async function staffReviews() {
   const rv = state.me.is_admin ? (state.rview || 'mine') : null;
+  if (state.reviewsKind === 'holds') {
+    const vs = (rv ? `<div class="seg"><button class="${rv === 'mine' ? 'on' : ''}" data-action="rview" data-v="mine">Мои</button><button class="${rv === 'managers' ? 'on' : ''}" data-action="rview" data-v="managers">Менеджеров</button></div>` : '') + rkindSeg();
+    return staffHolds(vs);
+  }
   const { reviews: all, workers } = await api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery());
   state.rlist = all; state.rOpen = state.rOpen || new Set();
   const owners = [...new Map(all.filter((r) => r.owner).map((r) => [r.owner.id, r.owner.name])).entries()];
   const vseg = rv ? `<div class="seg"><button class="${rv === 'mine' ? 'on' : ''}" data-action="rview" data-v="mine" aria-pressed="${rv === 'mine'}">Мои</button><button class="${rv === 'managers' ? 'on' : ''}" data-action="rview" data-v="managers" aria-pressed="${rv === 'managers'}">Менеджеров</button></div>
     ${rv === 'managers' && owners.length > 1 ? `<div class="chips wrap"><button class="chip sm ${!state.rmgr ? 'on' : ''}" data-action="rmgr" data-v="">Все</button>${owners.map(([id, name]) => `<button class="chip sm ${state.rmgr === String(id) ? 'on' : ''}" data-action="rmgr" data-v="${id}">${esc(name)}</button>`).join('')}</div>` : ''}` : '';
-  const seg = vseg + `<div class="seg"><button class="${state.reviewsKind === 'submitted' ? 'on' : ''}" data-action="rkind" data-k="submitted">Ждут проверки</button><button class="${state.reviewsKind !== 'submitted' ? 'on' : ''}" data-action="rkind" data-k="done">Проверенные</button></div>`;
+  const seg = vseg + rkindSeg();
   const sel = workers.find((w) => String(w.id) === String(state.rworker));
   const filters = `<div class="col" style="gap:8px">
     <input type="text" inputmode="search" enterkeyhint="search" id="rvq" placeholder="Поиск: имя, @ник, ID или задание" value="${esc(state.rq || '')}" aria-label="Поиск по отчётам" autocomplete="off">
@@ -1676,7 +1714,7 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
   const t = isNew ? { ...blank, ...(tplData || {}) } : (await api('/api/staff/tasks/' + id)).task;
   state.templates = tpls.templates;
   state.fee = list.fee;
-  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, rdays: t.review_days || null, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title', cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
+  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, rdays: t.review_days || null, hold: t.hold_days || 0, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title', cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
     step: isNew ? (startStep ?? 0) : 1, tpl: tplMode || null };
   const draft = isNew && startStep == null && !tplMode ? draftLoad() : null;
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
@@ -1776,6 +1814,8 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
           ${num('daily_limit', 'Выполнений в день', '0 — без лимита')}
           ${num('min_seconds', 'Не раньше чем через, сек', 'Отчёт, присланный быстрее, не примем. 30 подходит для простых заданий')}
           ${num('repeat_hours', 'Пауза между повторами, ч', 'Нужна, только если один человек выполняет задание несколько раз')}
+          <div class="f"><span>Удержание оплаты</span><div class="seg" id="holdSeg">${[[0, 'Нет'], [3, '3 дня'], [5, '5 дней'], [7, '7 дней']].map(([d, l]) => `<button class="${(t.hold_days || 0) === d ? 'on' : ''}" data-action="hold" data-d="${d}" aria-pressed="${(t.hold_days || 0) === d}">${l}</button>`).join('')}</div>
+            <span class="hint">Для отзывов: после принятия деньги ждут этот срок. Потом бот проверит ссылку на отзыв и попросит у исполнителя свежий скрин — ты решаешь, на месте ли отзыв. Удалён — оплату спишем</span></div>
       </div>
     </section>
 
@@ -1952,7 +1992,7 @@ function collectTask() {
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof, link: (s.link || '').trim(), copy_text: (s.copy_text || '').trim() })) };
+    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, hold_days: state.edit.hold || 0, icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof, link: (s.link || '').trim(), copy_text: (s.copy_text || '').trim() })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
@@ -2150,6 +2190,9 @@ document.addEventListener('click', async (e) => {
       else { if (r === -1) state.edit.prevRadius = state.edit.radius; state.edit.radius = r; } document.querySelectorAll('#radiusBox [data-action="eradius"]').forEach((b) => { b.classList.toggle('on', +b.dataset.r === state.edit.radius); b.setAttribute('aria-pressed', +b.dataset.r === state.edit.radius); });
       const hint = document.getElementById('radiusHint'); if (hint) hint.textContent = radiusHint(state.edit.radius); haptic(); draftSave(); }
     else if (act === 'elevel') { state.edit.minLevel = +el.dataset.l; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
+    else if (act === 'hold') { state.edit.hold = +el.dataset.d; document.querySelectorAll('#holdSeg button').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); haptic(); draftSave(); }
+    else if (act === 'hold-res') { if (el.dataset.a === 'fail' && !(await confirmTg('Отзыв удалён? Оплату за задание спишем с баланса исполнителя.'))) return; el.disabled = true; try { await api(`/api/staff/holds/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' }); haptic('ok'); toast(el.dataset.a === 'ok' ? 'Деньги исполнителя свободны' : 'Оплата списана'); clearTimers(); viewStaff(); } finally { el.disabled = false; } }
+    else if (act === 'hold-send') { const k = 'h' + el.dataset.id; if (!state.att[k]) { toast('Прикрепи скриншот отзыва'); return; } el.disabled = true; try { const t = document.getElementById('hn' + el.dataset.id); await api(`/api/holds/${el.dataset.id}/confirm`, { body: withPhoto(k, { text: t ? t.value.trim() : '' }) }); state.att[k] = null; haptic('ok'); toast('Спасибо! Менеджер проверит'); state.me = null; viewHolds(); } finally { el.disabled = false; } }
     else if (act === 'cdw-mode') { const e = state.edit, m = el.dataset.m; e.cd = m === 'general' ? null : m === 'off' ? 0 : (e.cd > 0 ? e.cd : 72); drawCdWiz(); haptic(); draftSave(); }
     else if (act === 'cdw-days') { state.edit.cd = +el.dataset.d * 24; drawCdWiz(); haptic(); draftSave(); }
     else if (act === 'cdw-scope') { state.edit.cdScope = el.dataset.s; drawCdWiz(); haptic(); draftSave(); }
@@ -2320,6 +2363,7 @@ async function route() {
     else if (p[0] === 'work') await viewWork();
     else if (p[0] === 'done') viewDone();
     else if (p[0] === 'wallet') await viewWallet();
+    else if (p[0] === 'holds') await viewHolds();
     else if (p[0] === 'friends') await viewFriends();
     else if (p[0] === 'chats') await viewChats();
     else if (p[0] === 'chat') await viewChat(p[1], p[2], p[3] === 'staff');
@@ -2329,6 +2373,7 @@ async function route() {
     else if (p[0] === 'staff' && p[1] === 'worker') await viewWorker(p[2]);
     else if (p[0] === 'staff' && p[1] === 'dossier') await viewDossier(p[2]);
     else if (p[0] === 'staff' && p[1] === 'review') { state.qr = null; await viewQuickReview(); }
+    else if (p[0] === 'staff' && p[1] === 'holds') { state.staffTab = 'reviews'; state.reviewsKind = 'holds'; await viewStaff(); }
     else if (p[0] === 'staff') { if (p[1]) state.staffTab = p[1]; await viewStaff(); }
     else await viewHome();
   } catch (e) {

@@ -156,3 +156,112 @@ async def test_manager_payouts():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_hold_review_flow(monkeypatch):
+    """Удержание для отзывов: деньги на балансе, но вывести нельзя; через N дней бот проверяет ссылку и просит скрин;
+    менеджер решает — на месте (деньги свободны) или удалён (оплату списываем)."""
+    from bot import services as S
+    from bot.db import Submission
+
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    tg = FakeSession()
+    bot = Bot(TOKEN, session=tg)
+    client = TestClient(TestServer(W.create_app(bot, sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    def png():
+        import io
+
+        from PIL import Image
+        b = io.BytesIO()
+        Image.new("RGB", (40, 40), (1, 2, 3)).save(b, "PNG")
+        return b.getvalue()
+
+    checked = []
+
+    async def fake_check(url):
+        checked.append(url)
+        return "gone" if "deleted" in url else "unknown"
+    monkeypatch.setattr(S, "check_review_link", fake_check)
+
+    try:
+        for u in (ADMIN, MAN1, WORKER):
+            await call(u, "GET", "/api/me")
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN1), "role": "manager"})
+        await call(ADMIN, "POST", "/api/staff/settings", json={"welcome_bonus": "0", "min_withdraw": "50"})
+        await call(WORKER, "POST", "/api/details", json={"details": "Т-Банк 2200 0000 0000 0000"})
+        st, r = await call(MAN1, "POST", "/api/staff/tasks", json={
+            "title": "Отзыв на Яндекс Картах", "category": "Отзывы", "price": "100", "status": "active", "min_seconds": 0,
+            "hold_days": 3, "per_user_limit": 2,
+            "steps": [{"title": "Ссылка на отзыв", "instruction": "Пришли ссылку", "proof": "text"}]})
+        assert st == 200 and r["task"]["hold_days"] == 3
+        tid = r["task"]["id"]
+        sids = []
+        for link in ("https://yandex.ru/maps/org/1/reviews?id=ok", "https://yandex.ru/maps/org/1/reviews?id=deleted"):
+            await call(WORKER, "POST", f"/api/tasks/{tid}/start", json={})
+            await call(WORKER, "POST", "/api/current/step", data=FormData({"text": f"Готово: {link}"}))
+            _, rv = await call(MAN1, "GET", "/api/staff/reviews?status=submitted")
+            sids.append(rv["reviews"][0]["id"])
+            await call(MAN1, "POST", f"/api/staff/reviews/{sids[-1]}/approve")
+
+        _, me = await call(WORKER, "GET", "/api/me")
+        assert me["balance"] == 200 and me["held"] == 200
+        st, r = await call(WORKER, "POST", "/api/withdraw", json={"amount": "100", "method": "card"})
+        assert st == 400  # деньги ждут проверки отзыва
+        _, r = await call(WORKER, "GET", "/api/holds")
+        assert [h["status"] for h in r["holds"]] == ["holding", "holding"]
+
+        # срок вышел → бот проверяет ссылки и просит свежий скрин
+        async with sm() as s:
+            for sid in sids:
+                (await s.get(Submission, sid)).hold_until = utcnow() - timedelta(minutes=1)
+            await s.commit()
+        await SCH.check_holds(bot, sm)
+        assert len(checked) == 2
+        asks = [t for t in tg.texts_to(WORKER) if "Подтверди, что отзыв на месте" in t]
+        assert len(asks) == 2 and sum("Бот не нашёл отзыв" in t for t in asks) == 1
+        _, me = await call(WORKER, "GET", "/api/me")
+        assert me["holds_confirm"] == 2
+
+        # исполнитель прислал свежий скрин по первому → менеджеру «Отзыв на месте?»
+        fd = FormData()
+        fd.add_field("text", "Всё висит")
+        fd.add_field("photo", png(), filename="s.png", content_type="image/png")
+        st, _ = await call(WORKER, "POST", f"/api/holds/{sids[0]}/confirm", data=fd)
+        assert st == 200
+        assert any("Отзыв на месте?" in t for t in tg.texts_to(MAN1))
+        _, r = await call(MAN1, "GET", "/api/staff/holds")
+        assert [h["id"] for h in r["holds"]] == [sids[0]] and r["holds"][0]["photo"] and r["holds"][0]["link"].endswith("id=ok")
+        _, s_ = await call(MAN1, "GET", "/api/staff/summary")
+        assert s_["holds_check"] == 1
+        st, r = await call(MAN1, "POST", f"/api/staff/holds/{sids[0]}/ok")
+        assert st == 200 and r["status"] == "ok"
+        assert any("на месте" in t and "можно вывести" in t for t in tg.texts_to(WORKER))
+
+        # по второму промолчал 2 дня → к менеджеру; удалён → оплату списываем
+        async with sm() as s:
+            (await s.get(Submission, sids[1])).hold_until = utcnow() - timedelta(hours=49)
+            await s.commit()
+        await SCH.check_holds(bot, sm)
+        _, r = await call(MAN1, "GET", "/api/staff/holds")
+        assert [h["id"] for h in r["holds"]] == [sids[1]] and r["holds"][0]["auto"] == "gone" and not r["holds"][0]["photo"]
+        st, _ = await call(MAN1, "POST", f"/api/staff/holds/{sids[1]}/fail")
+        assert st == 200
+        assert (await call(MAN1, "POST", f"/api/staff/holds/{sids[1]}/ok"))[0] == 409
+        _, me = await call(WORKER, "GET", "/api/me")
+        assert me["balance"] == 100 and me["held"] == 0
+        # вывод: часть менеджера — только за отзыв, который остался
+        st, r = await call(WORKER, "POST", "/api/withdraw", json={"amount": "100", "method": "card"})
+        assert st == 200
+        _, r = await call(ADMIN, "GET", "/api/staff/withdrawals?status=pending")
+        assert [(p["payer"]["id"] if p["payer"] else None, p["amount"]) for p in r["withdrawals"][0]["parts"]] == [(MAN1, 100)]
+    finally:
+        await client.close()
+        await engine.dispose()
