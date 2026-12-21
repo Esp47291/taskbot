@@ -213,7 +213,11 @@ details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.
 .bars i,.bars b{position:absolute;left:0;right:0;bottom:0;border-radius:3px 3px 0 0}
 .bars i{background:#F2CBD5}.bars b{background:var(--grad)}
 .lg{width:10px;height:10px;border-radius:3px;display:inline-block}
-.gatebox{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:14px;cursor:pointer}
+.gatebox{display:flex;gap:12px;align-items:center;width:100%;padding:10px 12px;border:1px solid var(--line2);border-radius:14px;cursor:pointer;background:#fff;font:inherit;color:inherit}
+.sw{flex:0 0 auto;width:44px;height:26px;border-radius:13px;background:rgba(122,96,102,.25);position:relative;transition:background .15s ease-out}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:transform .15s ease-out}
+.gatebox.on .sw{background:var(--accent)}.gatebox.on .sw::after{transform:translateX(18px)}
+@media (prefers-reduced-motion:reduce){.sw,.sw::after{transition:none}}
 .gatebox.on{border-color:rgba(196,74,110,.45);background:rgba(196,74,110,.05)}
 .gatebox input{width:20px;height:20px;margin:1px 0 0;flex:0 0 auto;accent-color:var(--accent)}
 .idchip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 9px;border:1px dashed rgba(196,74,110,.35);border-radius:8px;background:transparent;color:var(--ink2);font:500 12.5px/1 'JetBrains Mono',ui-monospace,monospace;cursor:pointer}
@@ -1989,7 +1993,7 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
     </section>
 
     <section data-ws="2" class="col" style="gap:12px" hidden>
-      <div class="tip">Исполнитель проходит этапы по очереди: следующий откроется, когда он пришлёт подтверждение по текущему. Для простого задания хватит одного этапа.<br><b>🔒 Этапы видит только тот, кто взял задание</b> — до этого в карточке только название, описание и какие отчёты нужны.</div>
+      <div class="tip">Исполнитель проходит этапы по очереди: следующий откроется, когда он пришлёт подтверждение по текущему. Для простого задания хватит одного этапа.<br><b>✋ Approve этапа</b> — включи у этапа, после которого нужен твой «ок» (например, скрин личного кабинета перед следующим шагом). Выключен — скрин просто сохранится, исполнитель идёт дальше.<br><b>🔒 Этапы видит только тот, кто взял задание</b> — до этого в карточке только название, описание и какие отчёты нужны.</div>
       <div class="col" id="steps" style="gap:10px"></div>
       <button class="btn ghost" data-action="add-step">+ Добавить этап</button>
       ${isNew && !tplMode ? `<details class="card col" id="bulkBox" style="gap:10px"><summary style="cursor:pointer;list-style:none" class="col"><b>Много ссылок — много заданий</b><span class="small muted">Например, 20 карточек на картах: вставь ссылки, создадим 20 одинаковых заданий, в каждом — своя ссылка</span></summary>
@@ -2054,7 +2058,7 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
         <div class="col" style="gap:10px" id="acTexts"></div>
         <span class="err" data-err="ac_texts"></span>
         <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost" style="flex:1" data-action="tx-add">+ Ещё текст</button><button class="btn ghost" style="flex:1" data-action="ac-from-steps">Взять из этапов</button></div>
-        <span class="hint">В этап, где исполнитель пишет отзыв, вставь в «Текст для копирования» любой текст из этого списка — каждый увидит там свой. Сравниваем по сходству: опечатки не помешают. При создании по списку ссылок ссылка на заведение возьмётся из списка.</span></div></details>
+        <span class="hint">В этапы вставлять тексты не нужно: исполнитель сам увидит в задании блок «Твой текст отзыва» с кнопкой «Скопировать». Отклонили отчёт — его текст больше никому не выдаём. Сравниваем по сходству: опечатки не помешают. При создании по списку ссылок ссылка на заведение возьмётся из списка.</span></div></details>
     </section>
     <section data-ws="5" class="col" style="gap:12px" hidden>
       <span class="small muted" style="padding:0 2px">Так задание увидят исполнители</span>
@@ -2344,15 +2348,20 @@ function collectTask() {
 function drawSteps() {
   const s = state.edit.steps;
   document.getElementById('steps').innerHTML = s.map((st, i) => `<div class="stepedit">
-    <div class="row between"><span class="mono small" style="color:var(--accent)">Этап ${String(i + 1).padStart(2, '0')}${s.length > 1 ? ` из ${String(s.length).padStart(2, '0')}` : ''}</span>
+    <div class="row between"><span class="mono small" style="color:var(--accent)">Этап ${String(i + 1).padStart(2, '0')}${s.length > 1 ? ` из ${String(s.length).padStart(2, '0')}` : ''}${st.gate && i < s.length - 1 ? ' <span class="tag" style="vertical-align:1px;font-family:inherit">approve</span>' : ''}</span>
       <div class="row" style="gap:4px">${s.length > 1 ? `<button class="icon-btn" data-action="step-up" data-i="${i}" aria-label="Поднять этап ${i + 1}" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button><button class="icon-btn" data-action="step-down" data-i="${i}" aria-label="Опустить этап ${i + 1}" ${i === s.length - 1 ? 'disabled' : ''}>${ICON.down}</button><button class="icon-btn" data-action="step-del" data-i="${i}" aria-label="Удалить этап ${i + 1}">${ICON.x}</button>` : ''}</div></div>
     <label class="f">Название этапа<input type="text" data-step="${i}" data-k="title" value="${esc(st.title)}" maxlength="128" placeholder="Например: пройти опрос"><span class="err" data-err="step${i}"></span></label>
     <label class="f">Что сделать<textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Открой ссылку https://… и ответь на все вопросы">${esc(st.instruction)}</textarea><span class="hint">Пиши по шагам. Ссылки станут кликабельными. Текст в [[двойных скобках]] исполнитель скопирует одним нажатием</span></label>
     <div class="f"><span>Что пришлёт исполнитель</span><div class="proofs">${PROOF_OPTS.map(([k, l, h]) => `<button class="${st.proof === k ? 'on' : ''}" data-action="proof" data-i="${i}" data-p="${k}" aria-pressed="${st.proof === k}"><b>${l}</b><span>${h}</span></button>`).join('')}</div></div>
-    <details class="ri"${st.link || st.copy_text || st.gate ? ' open' : ''}><summary><span>Ещё для этапа: ссылка, текст для копирования${i < s.length - 1 ? ', проверка этапа' : ''}${[st.link, st.copy_text, st.gate].filter(Boolean).length ? ` · ${[st.link, st.copy_text, st.gate].filter(Boolean).length} включено` : ''}</span><span class="chev">${ICON.down}</span></summary><div class="ri-body" style="gap:12px">
+    ${i < s.length - 1 ? `<button type="button" class="gatebox${st.gate ? ' on' : ''}" data-action="gate-sw" data-i="${i}" role="switch" aria-checked="${!!st.gate}">
+      <span class="col" style="gap:2px;flex:1;min-width:0;text-align:left"><b class="small">Approve этапа</b><span class="tiny muted" style="line-height:1.4">${st.gate
+        ? 'Включён: исполнитель пришлёт этап и будет ждать. Тебе придёт скрин с кнопками «Принять этап» / «Переделать» — следующий этап откроется после твоего «ок». Таймер пока стоит.'
+        : 'Выключен: отчёт по этапу просто сохранится (например, для аналитики), исполнитель сразу идёт дальше.'}</span></span><span class="sw" aria-hidden="true"></span></button>`
+      : s.length > 1 ? '<span class="tiny muted" style="line-height:1.4">Последний этап: его проверяешь вместе со всем отчётом — отдельный approve не нужен.</span>' : ''}
+    <details class="ri"${st.link || st.copy_text ? ' open' : ''}><summary><span>Ещё для этапа: ссылка, текст для копирования${[st.link, st.copy_text].filter(Boolean).length ? ` · ${[st.link, st.copy_text].filter(Boolean).length} заполнено` : ''}</span><span class="chev">${ICON.down}</span></summary><div class="ri-body" style="gap:12px">
     <label class="f">Ссылка (необязательно)<input type="text" inputmode="url" autocomplete="off" data-step="${i}" data-k="link" value="${esc(st.link || '')}" maxlength="500" placeholder="https://yandex.ru/maps/org/…"><span class="hint">Исполнитель увидит кнопку «Открыть». По ссылке же бот не даст повторно взять то же место в сферах «одна ссылка — один раз»</span><span class="err" data-err="link${i}"></span></label>
-    <label class="f">Текст для копирования (необязательно)<textarea rows="2" data-step="${i}" data-k="copy_text" maxlength="2000" placeholder="Например, готовый текст отзыва или промокод">${esc(st.copy_text || '')}</textarea><span class="hint">Покажем отдельным блоком с кнопкой «Скопировать»</span></label>
-    ${i < s.length - 1 ? `<label class="gatebox${st.gate ? ' on' : ''}"><input type="checkbox" data-gate="${i}" ${st.gate ? 'checked' : ''}><span class="col" style="gap:2px"><b class="small">Проверить этот этап, прежде чем открыть следующий</b><span class="tiny muted" style="line-height:1.4">Исполнитель пришлёт этап и будет ждать. Тебе придёт скрин с кнопками «Принять этап» / «Переделать» / «Отклонить задание». Пока ждёт — таймер стоит.</span></span></label>` : ''}</div></details></div>`).join('');
+    <label class="f">Текст для копирования (необязательно)<textarea rows="2" data-step="${i}" data-k="copy_text" maxlength="2000" placeholder="Например, готовый текст отзыва или промокод">${esc(st.copy_text || '')}</textarea><span class="hint">Покажем отдельным блоком с кнопкой «Скопировать». Для отзывов с несколькими текстами оставь пустым: каждый исполнитель получит свой текст сам (шаг «Детали» → «Отзывы на картах»)</span></label>
+</div></details></div>`).join('');
 }
 function drawTexts() {
   const box = document.getElementById('acTexts'); if (!box) return;
@@ -2547,6 +2556,7 @@ document.addEventListener('click', async (e) => {
       catch (e2) { el.disabled = false; if (e2.data && e2.data.field) { const k = { steps: 'instruction', step_link: 'link', total_limit: 'total' }[e2.data.field] || e2.data.field; const x = document.querySelector(`[data-qerr="${k}"]`); if (x) x.textContent = 'Проверь это поле'; } } }
     else if (act === 'wtotal') { document.getElementById('f_total_limit').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
     else if (act === 'wdur') { document.getElementById('f_duration_min').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
+    else if (act === 'gate-sw') { syncSteps(); const st = state.edit.steps[+el.dataset.i]; st.gate = !st.gate; drawSteps(); haptic(); draftSave(); toast(st.gate ? 'Approve включён: следующий этап — после твоего «ок»' : 'Approve выключен'); }
     else if (act === 'proof') { const st = state.edit.steps[+el.dataset.i]; st.proof = el.dataset.p; el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); }); haptic(); draftSave(); }
     else if (act === 'save-tpl') { const r = await templateSheet(state.me && state.me.is_admin); if (!r) return; await api('/api/staff/templates', { body: { name: r.name, data: collectTask(), shared: r.shared } }); haptic('ok'); toast(r.shared ? 'Шаблон доступен всем менеджерам' : 'Шаблон сохранён'); }
     else if (act === 'tpl-use') { const x = state.tplList[+el.dataset.i]; haptic(); history.pushState(null, '', '#/staff/task/new'); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo', link: st.link || '', copy_text: st.copy_text || '', gate: !!st.gate })) }, 1); }
