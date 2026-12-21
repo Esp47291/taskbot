@@ -213,6 +213,9 @@ details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.
 .bars i,.bars b{position:absolute;left:0;right:0;bottom:0;border-radius:3px 3px 0 0}
 .bars i{background:#F2CBD5}.bars b{background:var(--grad)}
 .lg{width:10px;height:10px;border-radius:3px;display:inline-block}
+.gatebox{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:14px;cursor:pointer}
+.gatebox.on{border-color:rgba(196,74,110,.45);background:rgba(196,74,110,.05)}
+.gatebox input{width:20px;height:20px;margin:1px 0 0;flex:0 0 auto;accent-color:var(--accent)}
 .idchip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 9px;border:1px dashed rgba(196,74,110,.35);border-radius:8px;background:transparent;color:var(--ink2);font:500 12.5px/1 'JetBrains Mono',ui-monospace,monospace;cursor:pointer}
 .idchip::after{content:'';width:11px;height:11px;background:currentColor;opacity:.55;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15V5a2 2 0 0 1 2-2h10'/%3E%3C/svg%3E") center/contain no-repeat}
 .meter{height:8px;border-radius:4px;background:rgba(196,74,110,.10);overflow:hidden}.meter i{display:block;height:100%;background:var(--grad);border-radius:4px}
@@ -263,7 +266,7 @@ function toast(msg) { const el = document.getElementById('toast'); el.textConten
 const GENDER = { any: 'Все', female: 'Девушки', male: 'Мужчины' };
 const PROOF = { photo: 'скриншот', text: 'текст', any: 'скриншот или текст', none: 'без отчёта' };
 const STATUS = { in_progress: ['в работе', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['отменён', ''], expired: ['просрочен', ''] };
-const ERR = { busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
+const ERR = { step_check: 'Этап на проверке — следующий откроется после решения менеджера', busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
   announce_running: 'Рассылка уже идёт', announce_empty: 'Новых заданий для рассылки нет', no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
@@ -609,6 +612,7 @@ async function viewWork() {
   const cur = me.current;
   if (!cur) { location.hash = '#/'; return; }
   const t = cur.task, idx = Math.min(cur.step_index, t.steps.length - 1), st = t.steps[idx];
+  if (cur.gate) { workWaiting(me, cur); return; }
   // фото, выбранное до обрыва связи, не теряем: повтор отправит его же
   if (!state.cur || state.cur.id !== cur.id || state.cur.step_index !== cur.step_index) state.photo = null;
   state.cur = cur;
@@ -622,6 +626,7 @@ async function viewWork() {
         <span class="small" style="color:var(--mute)">этап ${idx + 1} из ${t.steps.length}</span></div>
       <div class="progress" style="position:relative">${t.steps.map((_, i) => `<i class="${i < idx ? 'done' : i === idx ? 'cur' : ''}"></i>`).join('')}</div>
     </div>
+    ${cur.gate_note ? `<div class="banner"><b>Этап ${idx + 1} нужно переделать</b><span class="small" style="color:var(--ink2);line-height:1.45">Комментарий менеджера: ${esc(cur.gate_note)}</span></div>` : ''}
     ${cur.revision ? `<div class="banner"><b>Этап ${cur.revision.step + 1} вернули на доработку</b><span class="small" style="color:var(--ink2);line-height:1.45">Комментарий менеджера: ${esc(cur.revision.note)}</span><span class="tiny muted">Переделай только этот этап, остальные сохранены. После него отчёт сразу уйдёт на проверку.</span></div>` : ''}
     <div class="card col" style="gap:10px"><span class="tag" style="align-self:flex-start">Этап ${idx + 1}</span><h2>${esc(st.title)}</h2>
       ${st.instruction ? `<div class="pre" style="color:var(--ink2)">${richText(st.instruction)}</div>` : ''}${stepExtras(st)}
@@ -630,7 +635,8 @@ async function viewWork() {
       <input type="file" accept="image/*" id="file" hidden></label>` : ''}
     ${needText ? `<label class="f">${st.proof === 'text' ? 'Ответ' : 'Комментарий'}<textarea id="text" rows="4" placeholder="Напиши здесь"></textarea></label>` : ''}
     ${st.proof === 'none' ? `<div class="card small muted">На этом этапе отчёт не нужен. Выполни инструкцию и нажми «Готово».</div>` : ''}
-    <button class="btn wide" id="send" data-action="send-step">${idx === t.steps.length - 1 || cur.revision ? 'Отправить на проверку' : st.proof === 'none' ? 'Готово, дальше' : 'Подтвердить этап'}</button>
+    <button class="btn wide" id="send" data-action="send-step">${idx === t.steps.length - 1 || cur.revision ? 'Отправить на проверку' : st.gate ? 'Отправить этап на проверку' : st.proof === 'none' ? 'Готово, дальше' : 'Подтвердить этап'}</button>
+    ${st.gate && !cur.revision && idx < t.steps.length - 1 ? '<span class="small muted" style="text-align:center;line-height:1.45;margin-top:-6px">Этот этап менеджер проверит сразу — следующий откроется после его «ок». Таймер на время проверки стоит.</span>' : ''}
     ${rulesCard(t, false)}
     <div class="row" style="justify-content:center"><a class="btn link" href="#/chat/${t.id}/${me.user.id}">Написать менеджеру</a><button class="btn link" data-action="giveup">Отказаться</button></div>
   </div>`, null, true);
@@ -656,6 +662,28 @@ async function viewWork() {
     state.photo = small;
     showPhoto(small, small.size < f.size ? `${kb(f.size)} → ${kb(small.size)}` : kb(small.size));
   });
+}
+// этап отправлен на проверку: следующий откроется после решения менеджера; экран сам обновится
+function workWaiting(me, cur) {
+  const t = cur.task, n = cur.gate.step;
+  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:14px">
+    <div class="dark col" style="gap:12px">
+      <div class="row between" style="position:relative"><span class="small" style="color:var(--mute)">${esc(t.title)}</span><span class="price">+${rub(cur.reward)}</span></div>
+      <div class="col" style="gap:2px;position:relative"><span class="small" style="color:var(--mute)">Этап ${n + 1} из ${t.steps.length} на проверке</span>
+        <span style="font-size:22px;font-weight:600">Ждём менеджера</span></div>
+      <div class="progress" style="position:relative">${t.steps.map((_, i) => `<i class="${i <= n ? 'done' : ''}"></i>`).join('')}</div>
+    </div>
+    <div class="card col" style="gap:8px"><h2>Следующий этап откроется после проверки</h2>
+      <span class="small" style="color:var(--ink2);line-height:1.5">Менеджер посмотрит этап «${esc(t.steps[n].title)}» и пустит тебя дальше. Пришлём сообщение в бот, а этот экран обновится сам.</span>
+      <span class="small" style="color:var(--ink2);line-height:1.5">Таймер на задание пока стоит — ничего не сгорит.</span>
+      <span class="tiny muted">Отправлено ${when(cur.gate.since)}</span></div>
+    <div class="row" style="justify-content:center"><a class="btn link" href="#/chat/${t.id}/${me.user.id}">Написать менеджеру</a><button class="btn link" data-action="giveup">Отказаться без штрафа</button></div>
+  </div>`, null, true);
+  const id = cur.id;
+  state.timers.push(setInterval(async () => {
+    if (location.hash !== '#/work' || document.hidden) return;
+    try { const m = await loadMe(); if (!m.current || m.current.id !== id || !m.current.gate) { haptic('ok'); clearTimers(); if (m.current) viewWork(); else location.hash = '#/'; } } catch (e) {}
+  }, 8000));
 }
 const kb = (n) => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' МБ' : Math.max(1, Math.round(n / 1024)) + ' КБ';
 // Скриншот с телефона весит 1–5 МБ: уменьшаем до 1800 px по длинной стороне и JPEG ~85% — текст читается, весит в разы меньше
@@ -694,7 +722,7 @@ async function sendStep(btn) {
   try {
     const r = await uploadStep(fd, (p) => { btn.textContent = p < 1 ? `Отправка ${Math.round(p * 100)}%` : 'Проверяю…'; });
     haptic('ok'); state.photo = null;
-    if (r.finished) { state.done = r; location.hash = '#/done'; } else { toast(r.duplicate ? 'Этап уже был засчитан' : 'Этап засчитан'); viewWork(); }
+    if (r.finished) { state.done = r; location.hash = '#/done'; } else { toast(r.duplicate ? 'Этап уже был засчитан' : r.current && r.current.gate ? 'Этап отправлен на проверку' : 'Этап засчитан'); viewWork(); }
   } catch (e) {
     btn.disabled = false; haptic('err');
     if (e.network) { netBar(true); btn.textContent = 'Нет связи — отправить ещё раз'; toast('Не отправилось: нет связи. Фото и текст сохранены, нажми ещё раз'); }
@@ -1134,7 +1162,7 @@ async function viewTplEditor(key) {
     o = x ? { key, data: x.data, meta: { id: x.id, name: x.name, shared: x.shared } } : { key: 'new', data: {}, meta: { id: null, name: '', shared: false } };
   }
   const d = o.data || {};
-  await viewTaskEditor('new', { ...d, steps: (d.steps && d.steps.length ? d.steps : [{ title: 'Выполнить задание', instruction: '', proof: 'photo' }]).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo', link: st.link || '', copy_text: st.copy_text || '' })) }, 1, o.meta);
+  await viewTaskEditor('new', { ...d, steps: (d.steps && d.steps.length ? d.steps : [{ title: 'Выполнить задание', instruction: '', proof: 'photo' }]).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo', link: st.link || '', copy_text: st.copy_text || '', gate: !!st.gate })) }, 1, o.meta);
 }
 async function staffRatings() {
   const k = state.ratingKind || 'pending', st = state.ratingStars || '';
@@ -1264,6 +1292,7 @@ async function staffOverview(me) {
     <a class="card" href="#/chats" style="text-decoration:none"><span class="small muted">Непрочитанных</span><b>${s.unread}</b></a>
     ${me.is_admin ? `<a class="card" href="#/staff" data-action="stab" data-tab="payouts" style="text-decoration:none"><span class="small muted">Заявок на вывод</span><b>${s.pending_withdrawals}</b></a>` : `<div class="card"><span class="small muted">Мой рейтинг</span><b class="stars">${m.rating ? '★ ' + m.rating.toFixed(1) : '—'}</b></div>`}
   </div>
+  ${s.gates ? `<a class="banner" href="#/staff/gates" style="text-decoration:none"><b>🧩 ${s.gates} ${plural(s.gates, 'этап ждёт', 'этапа ждут', 'этапов ждут')} проверки</b><span class="small" style="color:var(--ink2)">Исполнители стоят, пока ты не пустишь их к следующему этапу</span></a>` : ''}
   ${s.holds_check ? `<a class="banner" href="#/staff/holds" style="text-decoration:none"><b>🔎 ${s.holds_check} ${plural(s.holds_check, 'отзыв ждёт', 'отзыва ждут', 'отзывов ждут')} проверки «на месте?»</b><span class="small" style="color:var(--ink2)">Исполнители прислали свежие скрины — реши, выплачивать ли</span></a>` : ''}
   ${me.is_admin && s.pending_ratings ? `<a class="banner" href="#/staff" data-action="stab" data-tab="ratings" style="text-decoration:none"><b>${s.pending_ratings} ${plural(s.pending_ratings, 'оценка ждёт', 'оценки ждут', 'оценок ждут')} проверки</b><span class="small" style="color:var(--ink2)">Исполнители оценили менеджеров — прими или отклони</span></a>` : ''}
   ${me.is_admin && s.open_tickets ? `<a class="banner" href="#/staff" data-action="stab" data-tab="support" style="text-decoration:none"><b>${s.open_tickets} ${plural(s.open_tickets, 'обращение ждёт', 'обращения ждут', 'обращений ждут')} ответа</b><span class="small" style="color:var(--ink2)">Баги, вопросы и жалобы</span></a>` : ''}
@@ -1507,7 +1536,9 @@ async function staffReviews() {
     const vs = (rv ? `<div class="seg"><button class="${rv === 'mine' ? 'on' : ''}" data-action="rview" data-v="mine">Мои</button><button class="${rv === 'managers' ? 'on' : ''}" data-action="rview" data-v="managers">Менеджеров</button></div>` : '') + rkindSeg();
     return staffHolds(vs);
   }
-  const { reviews: all, workers } = await api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery());
+  const [{ reviews: all, workers }, gd] = await Promise.all([api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery()),
+    state.reviewsKind === 'submitted' ? api('/api/staff/gates') : Promise.resolve({ gates: [] })]);
+  state.gates = gd.gates;
   state.rlist = all; state.rOpen = state.rOpen || new Set();
   const owners = [...new Map(all.filter((r) => r.owner).map((r) => [r.owner.id, r.owner.name])).entries()];
   const vseg = rv ? `<div class="seg"><button class="${rv === 'mine' ? 'on' : ''}" data-action="rview" data-v="mine" aria-pressed="${rv === 'mine'}">Мои</button><button class="${rv === 'managers' ? 'on' : ''}" data-action="rview" data-v="managers" aria-pressed="${rv === 'managers'}">Менеджеров</button></div>
@@ -1520,7 +1551,24 @@ async function staffReviews() {
     ${sel ? `<div class="card row between small" style="padding:10px 14px"><span>${esc(sel.name)}${sel.username ? ' @' + esc(sel.username) : ''} · ${sel.count} ${plural(sel.count, 'отчёт', 'отчёта', 'отчётов')}</span><b class="mono">${rub(sel.sum)}</b></div>` : ''}
     <div class="row between"><button class="btn link" style="height:32px;padding:0" data-action="rgroup">${state.rgroup ? 'Списком' : 'По исполнителям'}</button>${all.length ? `<button class="btn link" style="height:32px;padding:0" data-action="rexp-all">${state.rOpen.size ? 'Свернуть все' : 'Раскрыть все'}</button>` : ''}</div></div>`;
   const quick = state.reviewsKind === 'submitted' && all.length ? `<a class="btn wide" href="#/staff/review">Проверять по одному · ${all.length}</a>` : '';
-  return seg + quick + filters + `<div id="rvlist" class="col" style="gap:12px">${rvList()}</div>`;
+  return seg + gatesHtml(state.gates) + quick + filters + `<div id="rvlist" class="col" style="gap:12px">${rvList()}</div>`;
+}
+// Этапы, которые ждут проверки: исполнитель стоит, пока не решат — поэтому наверху, отдельно от отчётов
+function gatesHtml(gs) {
+  if (!gs || !gs.length) return '';
+  return `<div class="card col" id="gates" style="gap:12px;border-color:rgba(196,74,110,.35)"><div class="col" style="gap:2px"><h2>🧩 Этапы на проверке · ${gs.length}</h2>
+    <span class="small muted" style="line-height:1.45">Исполнители ждут: следующий этап откроется, когда ты решишь. Таймер у них стоит.</span></div>
+    ${gs.map((g) => { const last = g.steps.filter((x) => x.position === g.step);
+      return `<div class="col" style="gap:8px;border-top:1px solid var(--line);padding-top:12px">
+      <div class="row between" style="align-items:flex-start;gap:10px"><div class="col" style="gap:3px;min-width:0"><b style="overflow-wrap:anywhere">${esc(g.task.title)}</b>
+        <span class="small" style="color:var(--accent);font-weight:600">Этап ${g.step + 1} из ${g.total}: ${esc(g.step_title)}</span></div><span class="tiny muted" style="flex:0 0 auto">${when(g.since)}</span></div>
+      ${g.worker ? `<div class="col" style="gap:4px"><span class="small"><b>${esc(g.worker.name)}</b> · принято ${g.worker.approved}, отклонено ${g.worker.rejected}</span>${whoLine(g.worker)}</div>` : ''}
+      ${g.owner && state.me.is_admin ? `<span class="tiny muted">Задание менеджера: ${esc(g.owner.name || '')}</span>` : ''}
+      ${g.instruction ? `<details class="ri"><summary><span>Что нужно было сделать</span><span class="chev">${ICON.down}</span></summary><div class="ri-body"><div class="pre small">${richText(g.instruction)}</div></div></details>` : ''}
+      ${last.map((x) => `${x.has_photo ? `<img data-photo="${x.id}" alt="Скриншот этапа ${g.step + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:200px;background:rgba(196,74,110,.06);object-fit:contain">` : ''}
+        ${x.text ? `<div class="pre small" style="background:rgba(196,74,110,.05);border-radius:12px;padding:10px">${linkify(x.text)}</div>` : ''}${!x.has_photo && !x.text ? '<span class="tiny muted">без отчёта — исполнитель просто отметил этап</span>' : ''}`).join('')}
+      <div class="kpi"><button class="btn" data-action="gate-do" data-id="${g.id}" data-k="ok">Принять этап</button><button class="btn ghost" data-action="gate-do" data-id="${g.id}" data-k="redo">Переделать</button></div>
+      <div class="row" style="justify-content:space-between"><a class="btn link" style="height:30px;padding:0" href="#/chat/${g.task.id}/${g.worker ? g.worker.id : ''}/staff">Написать исполнителю</a><button class="btn link" style="height:30px;padding:0;color:var(--warn)" data-action="gate-do" data-id="${g.id}" data-k="reject">Отклонить задание</button></div></div>`; }).join('')}</div>`;
 }
 // Решение по отчёту: причина отказа или что переделать. Возвращает {step?, note} или null
 function templateSheet(isAdmin) {
@@ -1553,7 +1601,8 @@ function decisionSheet(kind, r) {
     const el = document.createElement('div'); el.className = 'isheet';
     el.innerHTML = `<div role="dialog" aria-modal="true" aria-label="${revise ? 'Вернуть на доработку' : 'Отклонить отчёт'}"><span class="grip" aria-hidden="true"></span>
       <h2 style="font-size:20px">${revise ? 'Что переделать?' : 'Почему отклоняешь?'}</h2>
-      ${revise ? `<span class="small muted" style="line-height:1.45">Исполнитель переделает только выбранный этап, остальные сохранятся. ${r.revisions ? `Уже возвращали ${r.revisions} из ${r.revision_limit}.` : ''}</span>
+      ${r.gate ? `<span class="small muted" style="line-height:1.45">${revise ? 'Исполнитель переделает этот этап и снова пришлёт его тебе на проверку.' : 'Задание закроется отказом, как отклонённый отчёт. Исполнитель увидит причину.'}</span>` : ''}
+      ${revise && !r.gate ? `<span class="small muted" style="line-height:1.45">Исполнитель переделает только выбранный этап, остальные сохранятся. ${r.revisions ? `Уже возвращали ${r.revisions} из ${r.revision_limit}.` : ''}</span>
         <div class="col" style="gap:6px" id="dsSteps">${r.steps.map((x) => `<button class="method${x.position === step ? ' on' : ''}" data-step="${x.position}" style="padding:10px 12px"><span class="mono small" style="color:var(--accent)">${String(x.position + 1).padStart(2, '0')}</span><b class="small" style="flex:1">${esc(x.title)}</b></button>`).join('')}</div>` : ''}
       <div class="chips wrap">${reasons.map((x) => `<button class="chip sm" data-reason="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <textarea id="dsNote" rows="3" maxlength="1000" placeholder="${revise ? 'Что поправить — можно без комментария' : 'Причина увидит исполнитель'}" aria-label="Комментарий"></textarea>
@@ -2060,6 +2109,8 @@ function drawWiz() {
   window.scrollTo(0, 0);
 }
 document.addEventListener('change', (ev) => { if (ev.target && ev.target.id === 'icoFile') icoUpload(ev.target.files && ev.target.files[0]); });
+document.addEventListener('change', (ev) => { const el = ev.target; if (!el || el.dataset.gate == null || !state.edit) return;
+  state.edit.steps[+el.dataset.gate].gate = el.checked; el.closest('.gatebox').classList.toggle('on', el.checked); haptic(); draftSave(); });
 function wizCheck(n) {
   const v = (k) => document.getElementById('f_' + k).value.trim();
   const errs = [];
@@ -2189,7 +2240,7 @@ function collectTask() {
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, hold_days: state.edit.hold || 0, min_quality: state.edit.minQ || 0, ac_url: (document.getElementById('f_ac_url') || {}).value?.trim() || '', ac_texts: (syncTexts(), state.edit.texts.map((x) => x.trim()).filter(Boolean)), icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof, link: (s.link || '').trim(), copy_text: (s.copy_text || '').trim() })) };
+    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, hold_days: state.edit.hold || 0, min_quality: state.edit.minQ || 0, ac_url: (document.getElementById('f_ac_url') || {}).value?.trim() || '', ac_texts: (syncTexts(), state.edit.texts.map((x) => x.trim()).filter(Boolean)), icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof, link: (s.link || '').trim(), copy_text: (s.copy_text || '').trim(), gate: !!s.gate })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
@@ -2200,7 +2251,8 @@ function drawSteps() {
     <label class="f">Что сделать<textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Открой ссылку https://… и ответь на все вопросы">${esc(st.instruction)}</textarea><span class="hint">Пиши по шагам. Ссылки станут кликабельными. Текст в [[двойных скобках]] исполнитель скопирует одним нажатием</span></label>
     <label class="f">Ссылка (необязательно)<input type="text" inputmode="url" autocomplete="off" data-step="${i}" data-k="link" value="${esc(st.link || '')}" maxlength="500" placeholder="https://yandex.ru/maps/org/…"><span class="hint">Исполнитель увидит кнопку «Открыть». По ссылке же бот не даст повторно взять то же место в сферах «одна ссылка — один раз»</span><span class="err" data-err="link${i}"></span></label>
     <label class="f">Текст для копирования (необязательно)<textarea rows="2" data-step="${i}" data-k="copy_text" maxlength="2000" placeholder="Например, готовый текст отзыва или промокод">${esc(st.copy_text || '')}</textarea><span class="hint">Покажем отдельным блоком с кнопкой «Скопировать»</span></label>
-    <div class="f"><span>Что пришлёт исполнитель</span><div class="proofs">${PROOF_OPTS.map(([k, l, h]) => `<button class="${st.proof === k ? 'on' : ''}" data-action="proof" data-i="${i}" data-p="${k}" aria-pressed="${st.proof === k}"><b>${l}</b><span>${h}</span></button>`).join('')}</div></div></div>`).join('');
+    <div class="f"><span>Что пришлёт исполнитель</span><div class="proofs">${PROOF_OPTS.map(([k, l, h]) => `<button class="${st.proof === k ? 'on' : ''}" data-action="proof" data-i="${i}" data-p="${k}" aria-pressed="${st.proof === k}"><b>${l}</b><span>${h}</span></button>`).join('')}</div></div>
+    ${i < s.length - 1 ? `<label class="gatebox${st.gate ? ' on' : ''}"><input type="checkbox" data-gate="${i}" ${st.gate ? 'checked' : ''}><span class="col" style="gap:2px"><b class="small">Проверить этот этап, прежде чем открыть следующий</b><span class="tiny muted" style="line-height:1.4">Исполнитель пришлёт этап и будет ждать. Тебе придёт скрин с кнопками «Принять этап» / «Переделать» / «Отклонить задание». Пока ждёт — таймер стоит.</span></span></label>` : ''}</div>`).join('');
 }
 function drawTexts() {
   const box = document.getElementById('acTexts'); if (!box) return;
@@ -2261,10 +2313,18 @@ document.addEventListener('click', async (e) => {
       ta.dispatchEvent(new Event('input', { bubbles: true })); haptic(); }
     else if (act === 'hide') { await api(`/api/tasks/${el.dataset.id}/hide`, { method: 'POST' }); toast('Задание скрыто'); location.hash = '#/'; }
     else if (act === 'send-step') await sendStep(el);
+    else if (act === 'gate-do') { const g = (state.gates || []).find((x) => x.id === +el.dataset.id); if (!g) return; const k = el.dataset.k;
+      let note = '';
+      if (k !== 'ok') { const v = await decisionSheet(k === 'redo' ? 'revise' : 'reject', { steps: [], gate: true, revisions: 0 }); if (!v) return; note = v.note; }
+      el.disabled = true;
+      try { await api(`/api/staff/gates/${g.id}`, { body: { action: k, note } }); haptic('ok'); toast(k === 'ok' ? 'Этап принят — исполнитель уже видит следующий этап' : k === 'redo' ? 'Вернули переделать этап' : 'Задание отклонено'); viewStaff(); }
+      catch (e2) { el.disabled = false; viewStaff(); } }
     else if (act === 'giveup') {
       let me = state.me; try { me = await loadMe(); } catch (e2) {}
       const r = me && me.refuse, h = r && r.block_hours;
-      const msg = !r || r.free_left == null ? 'Отказаться от задания? Прогресс по этапам пропадёт.'
+      const waiting = me && me.current && me.current.gate;
+      const msg = waiting ? 'Отказаться, пока этап на проверке? Это без штрафа — не считается отказом. Прогресс по этапам пропадёт.'
+        : !r || r.free_left == null ? 'Отказаться от задания? Прогресс по этапам пропадёт.'
         : r.free_left > 0 ? `Отказаться от задания? Прогресс по этапам пропадёт.\n\nСегодня это без последствий. Следующий отказ в течение суток закроет взятие заданий на ${h} ч.`
         : `Это уже лишний отказ за сутки: после него брать новые задания будет нельзя ${h} ч.\n\nТочно отказаться?`;
       if (await confirmTg(msg)) {
@@ -2335,7 +2395,7 @@ document.addEventListener('click', async (e) => {
       try { await api('/api/support', { body: withPhoto('tnew', { category: state.support.cat, text, task_id: sel ? sel.value : '', target_user_id: state.support.target }) }); state.att.tnew = null; haptic('ok'); toast('Отправлено, ответим в течение 24 часов'); viewSupport(); } finally { el.disabled = false; }
     }
     else if (act === 'ticket-more') { const i = document.getElementById('tr' + el.dataset.id), k = 'tr' + el.dataset.id; if (!i.value.trim() && !state.att[k]) return; el.disabled = true; try { await api('/api/support/' + el.dataset.id, { body: withPhoto(k, { text: i.value.trim() }) }); state.att[k] = null; toast('Отправлено'); viewSupport(); } finally { el.disabled = false; } }
-    else if (act === 'use-tpl') { const x = state.templates[+el.dataset.i]; haptic(); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo', link: st.link || '', copy_text: st.copy_text || '' })) }, 1); }
+    else if (act === 'use-tpl') { const x = state.templates[+el.dataset.i]; haptic(); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo', link: st.link || '', copy_text: st.copy_text || '', gate: !!st.gate })) }, 1); }
     else if (act === 'info') infoSheet(el.dataset.k);
     else if (act === 'parser') { el.disabled = true; try { const { url } = await api('/api/parser-link', { method: 'POST' }); haptic('ok'); if (tg && tg.openLink) tg.openLink(url); else window.open(url, '_blank', 'noopener'); } finally { el.disabled = false; } }
     else if (act === 'wcrypto') { el.disabled = true; try { const r = await api(`/api/staff/withdrawals/${el.dataset.id}/cryptopay`, { method: 'POST' }); haptic('ok'); toast(`Отправлено: ${fmtCoins(r.coins, r.asset)}`); viewStaff(); } catch (err) { el.disabled = false; } }
@@ -2378,7 +2438,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'wdur') { document.getElementById('f_duration_min').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
     else if (act === 'proof') { const st = state.edit.steps[+el.dataset.i]; st.proof = el.dataset.p; el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); }); haptic(); draftSave(); }
     else if (act === 'save-tpl') { const r = await templateSheet(state.me && state.me.is_admin); if (!r) return; await api('/api/staff/templates', { body: { name: r.name, data: collectTask(), shared: r.shared } }); haptic('ok'); toast(r.shared ? 'Шаблон доступен всем менеджерам' : 'Шаблон сохранён'); }
-    else if (act === 'tpl-use') { const x = state.tplList[+el.dataset.i]; haptic(); history.pushState(null, '', '#/staff/task/new'); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo', link: st.link || '', copy_text: st.copy_text || '' })) }, 1); }
+    else if (act === 'tpl-use') { const x = state.tplList[+el.dataset.i]; haptic(); history.pushState(null, '', '#/staff/task/new'); viewTaskEditor('new', { ...x.data, steps: (x.data.steps || []).map((st) => ({ title: st.title, instruction: st.instruction || '', proof: st.proof || st.proof_type || 'photo', link: st.link || '', copy_text: st.copy_text || '', gate: !!st.gate })) }, 1); }
     else if (act === 'tpl-edit') { const x = state.tplList[+el.dataset.i]; state.tplOpen = { key: x.id, data: x.data, meta: { id: x.id, name: x.name, shared: x.shared } }; location.hash = '#/staff/tpl/' + x.id; }
     else if (act === 'tpl-copy') { const x = state.tplList[+el.dataset.i]; state.tplOpen = { key: 'copy', data: x.data, meta: { id: null, name: x.name + ' (копия)', shared: false } }; location.hash = '#/staff/tpl/copy'; }
     else if (act === 'tpl-new') { state.tplOpen = { key: 'new', data: {}, meta: { id: null, name: '', shared: false } }; location.hash = '#/staff/tpl/new'; }
@@ -2607,6 +2667,7 @@ async function route() {
     else if (p[0] === 'staff' && p[1] === 'worker') await viewWorker(p[2]);
     else if (p[0] === 'staff' && p[1] === 'dossier') await viewDossier(p[2]);
     else if (p[0] === 'staff' && p[1] === 'review') { state.qr = null; await viewQuickReview(); }
+    else if (p[0] === 'staff' && p[1] === 'gates') { state.staffTab = 'reviews'; state.reviewsKind = 'submitted'; await viewStaff(); const g = document.getElementById('gates'); if (g) g.scrollIntoView({ block: 'start' }); }
     else if (p[0] === 'staff' && p[1] === 'holds') { state.staffTab = 'reviews'; state.reviewsKind = 'holds'; await viewStaff(); }
     else if (p[0] === 'staff') { if (p[1]) state.staffTab = p[1]; await viewStaff(); }
     else await viewHome();

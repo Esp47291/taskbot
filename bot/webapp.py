@@ -136,7 +136,8 @@ async def body(request: web.Request) -> dict:
 
 async def steps_json(session, task: Task) -> list[dict]:
     return [
-        {"title": s.title, "instruction": s.instruction, "proof": s.proof_type, "link": s.link, "copy_text": s.copy_text}
+        {"title": s.title, "instruction": s.instruction, "proof": s.proof_type, "link": s.link, "copy_text": s.copy_text,
+         "gate": s.gate}
         for s in await S.get_steps(session, task)
     ]
 
@@ -186,7 +187,7 @@ async def current_json(session, user_id: int) -> dict | None:
     task = await session.get(Task, sub.task_id)
     timeout = int(await S.get_num(session, "task_timeout_min")) or 60
     elapsed = (S.utcnow() - sub.started_at).total_seconds()
-    since = (S.utcnow() - max(sub.started_at, sub.revision_at or sub.started_at)).total_seconds()
+    since = (S.utcnow() - S.started_clock(sub)).total_seconds()
     tj = await task_json(session, task, full=True, reveal=True)
     pool, mine, shown = S.text_pool(task), sub.review_text, False
     if pool and mine:  # в этапах вместо общего текста — тот, что выдан этому исполнителю
@@ -202,6 +203,9 @@ async def current_json(session, user_id: int) -> dict | None:
         "seconds_left": max(0, int(timeout * 60 - since)),
         "min_seconds_left": 0 if sub.revision_step is not None else max(0, int(task.min_seconds - elapsed)),
         "revision": {"step": sub.revision_step, "note": sub.revision_note} if sub.revision_step is not None else None,
+        # этап на проверке: следующий закрыт, таймер стоит; gate_note — почему вернули переделать
+        "gate": {"step": sub.gate_step, "since": iso(sub.gate_at)} if sub.gate_step is not None else None,
+        "gate_note": sub.gate_note if sub.gate_step is None and sub.gate_note else None,
     }
 
 
@@ -735,6 +739,8 @@ async def current_step(request: web.Request) -> web.Response:
     await session.commit()
     if finished:
         await notify.new_report(bot, session, sub, task, user)
+    elif sub.gate_step is not None:
+        await notify.step_check(bot, session, sub, task, user, request.app[SM])
     return web.json_response({
         "ok": True,
         "finished": finished,
@@ -1028,6 +1034,7 @@ async def staff_summary(request: web.Request) -> web.Response:
             Submission.status == "approved", Submission.hold_status == "check"), view_of(request)))).scalar_one(),
         "active_tasks": (await session.execute(q)).scalar_one(),
         "unread": await S.unread_count(session, user, settings.admin_ids),
+        "gates": len(await S.gates_waiting(session, owner)),
         "me": await S.manager_stats(session, user.id),
     }
     _money_stats(out["me"])
@@ -1191,6 +1198,7 @@ def _validate_task(data: dict, partial: bool) -> dict:
                 "proof_type": st.get("proof") if st.get("proof") in PROOF_TYPES else "photo",
                 "link": link[:500],
                 "copy_text": str(st.get("copy_text") or "").strip()[:2000],
+                "gate": bool(st.get("gate")),
             })
         out["steps"] = clean
     return out
@@ -1400,6 +1408,41 @@ async def staff_review_revise(request: web.Request) -> web.Response:
         raise ApiError(err, 409 if err == "already_reviewed" else 400)
     await session.commit()
     await notify.revision(bot, session, request.app[SM], sub)
+    return web.json_response({"ok": True})
+
+
+async def staff_gates(request: web.Request) -> web.Response:
+    """Этапы, которые ждут проверки, — исполнитель стоит, пока не решат. Менеджер видит свои, админ — все."""
+    session = request["session"]
+    out = []
+    for sub in await S.gates_waiting(session, scope(request)):
+        task = await session.get(Task, sub.task_id)
+        worker = await session.get(User, sub.user_id)
+        tsteps = await S.get_steps(session, task)
+        done = [x for x in await S.submission_steps(session, sub.id) if x.position <= sub.gate_step]
+        cur = tsteps[sub.gate_step] if sub.gate_step < len(tsteps) else None
+        out.append({
+            "id": sub.id, "since": iso(sub.gate_at), "reward": money(sub.reward), "step": sub.gate_step,
+            "total": len(tsteps), "step_title": cur.title if cur else "", "instruction": cur.instruction if cur else "",
+            "task": {"id": task.id, "title": task.title}, "owner": await owner_json(session, task),
+            "worker": await worker_brief(session, worker) if worker else None,
+            "steps": [{"id": x.id, "position": x.position, "title": x.title, "text": x.proof_text or "",
+                       "has_photo": bool(x.proof_file_id)} for x in done],
+        })
+    return web.json_response({"gates": out})
+
+
+async def staff_gate_decide(request: web.Request) -> web.Response:
+    from . import gates as G
+    session, user = request["session"], request["user"]
+    data = await body(request)
+    action = str(data.get("action") or "")
+    note = str(data.get("note") or "").strip()[:1000]
+    if action not in ("ok", "redo", "reject"):
+        raise ApiError("bad_field", 400, field="action")
+    err = await G.decide(request.app[BOT], session, request.app[SM], user, int(request.match_info["sub_id"]), action, note)
+    if err:
+        raise ApiError(err, 403 if err == "forbidden" else 409)
     return web.json_response({"ok": True})
 
 
@@ -2592,6 +2635,8 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post(r"/api/staff/tasks/{task_id:\d+}", staff_task_update)
     r.add_post(r"/api/staff/tasks/{task_id:\d+}/delete", staff_task_delete)
     r.add_get("/api/staff/reviews", staff_reviews)
+    r.add_get("/api/staff/gates", staff_gates)
+    r.add_post(r"/api/staff/gates/{sub_id:\d+}", staff_gate_decide)
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/{action:approve|reject}", staff_review_action)
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/revise", staff_review_revise)
     r.add_get(r"/api/staff/photo/{step_id:\d+}", staff_step_photo)

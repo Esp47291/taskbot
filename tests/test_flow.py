@@ -368,3 +368,50 @@ async def test_overdue_review_buttons(env):
     async with sm() as s:
         assert (await s.get(Submission, 2)).status == "approved"
         assert (await s.get(User, WORKER)).balance == Decimal("90.00")
+
+
+async def test_gate_in_bot_chat(env):
+    """Проверка этапа целиком в боте: исполнитель шлёт этап → ждёт; менеджер «Переделать» со своим комментарием,
+    потом «Пустить дальше» — исполнитель сразу получает следующий этап."""
+    from bot import services as S
+
+    feed, tg, sm = env
+    await feed(msg(ADMIN, "/start"))
+    await feed(msg(WORKER, "/start"))
+    async with sm() as s:
+        t = Task(title="Регистрация в сервисе", category="Регистрации", description="", price=Decimal(90), status="active",
+                 created_by=ADMIN, min_seconds=0, instruction="", proof_type="any")
+        s.add(t)
+        await s.flush()
+        await S.set_steps(s, t, [{"title": "Создать аккаунт", "proof_type": "text", "gate": True},
+                                 {"title": "Заполнить профиль", "proof_type": "text"}])
+        sub = Submission(task_id=t.id, user_id=WORKER, reward=Decimal(90), status="in_progress")
+        s.add(sub)
+        await s.commit()
+        sid = sub.id
+    await feed(cb(WORKER, f"proof:{sid}"))
+    await feed(msg(WORKER, "Почта test@example.com"))
+    assert any("отправлен на проверку" in x for x in tg.texts_to(WORKER))
+    assert any("Проверь этап 1 из 2" in x for x in tg.texts_to(ADMIN))
+    assert f"g:ok:{sid}" in tg.last_markup_data()
+    await feed(msg(WORKER, "Профиль заполнил"))  # раньше времени — снова экран ожидания, этап не засчитан
+    async with sm() as s:
+        assert (await s.get(Submission, sid)).step_index == 1
+
+    await feed(cb(ADMIN, f"g:re:{sid}"))
+    assert f"g:rew:{sid}" in tg.last_markup_data()
+    await feed(cb(ADMIN, f"g:rew:{sid}"))
+    await feed(msg(ADMIN, "Нужен скрин письма"))
+    async with sm() as s:
+        sub = await s.get(Submission, sid)
+        assert sub.gate_step is None and sub.step_index == 0 and sub.gate_note == "Нужен скрин письма"
+    assert any("нужно переделать" in x and "Нужен скрин письма" in x for x in tg.texts_to(WORKER))
+    await feed(cb(WORKER, f"proof:{sid}"))
+    await feed(msg(WORKER, "Почта и письмо подтверждены"))
+    await feed(cb(ADMIN, f"g:ok:{sid}"))
+    last = tg.texts_to(WORKER)[-1]
+    assert "проверен — открыт следующий" in last and "Заполнить профиль" in last
+    await feed(cb(WORKER, f"proof:{sid}"))
+    await feed(msg(WORKER, "Профиль заполнил"))
+    async with sm() as s:
+        assert (await s.get(Submission, sid)).status == "submitted"

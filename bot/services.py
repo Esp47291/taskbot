@@ -1037,6 +1037,11 @@ async def refuse_submission(session: AsyncSession, sub: Submission) -> datetime 
     """Исполнитель сам отказался от задания. Возвращает время, до которого брать задания нельзя, если отказ лишний."""
     if sub.status != "in_progress":
         return None
+    if sub.gate_step is not None:  # устал ждать проверку этапа — это не отказ, без последствий
+        sub.status, sub.gate_step = "cancelled", None
+        await log_event(session, sub.user_id, "gate_cancel", sub.task_id)
+        await session.flush()
+        return None
     info = await refuse_info(session, sub.user_id)
     sub.status = "cancelled"
     await log_event(session, sub.user_id, "refuse", sub.task_id)
@@ -1056,6 +1061,7 @@ class StepView:
     proof_type: str  # photo / text / any / none
     link: str = ""
     copy_text: str = ""
+    gate: bool = False  # проверить этап, прежде чем открыть следующий
 
 
 async def get_steps(session: AsyncSession, task: Task) -> list[StepView]:
@@ -1064,7 +1070,9 @@ async def get_steps(session: AsyncSession, task: Task) -> list[StepView]:
         await session.execute(select(TaskStep).where(TaskStep.task_id == task.id).order_by(TaskStep.position))
     ).scalars().all()
     if rows:
-        return [StepView(i, r.title, r.instruction, r.proof_type, r.link or "", r.copy_text or "") for i, r in enumerate(rows)]
+        last = len(rows) - 1  # последний этап и так уходит на проверку целым отчётом
+        return [StepView(i, r.title, r.instruction, r.proof_type, r.link or "", r.copy_text or "", bool(r.gate) and i < last)
+                for i, r in enumerate(rows)]
     return [StepView(0, "Выполнить задание", task.instruction, task.proof_type)]
 
 
@@ -1082,6 +1090,7 @@ async def set_steps(session: AsyncSession, task: Task, steps: list[dict]) -> Non
             proof_type=st.get("proof_type") if st.get("proof_type") in ("photo", "text", "any", "none") else "photo",
             link=str(st.get("link") or "").strip()[:500],
             copy_text=str(st.get("copy_text") or "").strip()[:2000],
+            gate=bool(st.get("gate")) and i < len(steps) - 1,
         ))
     if steps:  # для бота и старых экранов: первая инструкция и тип отчёта последнего этапа
         task.instruction = str(steps[0].get("instruction") or "")[:3000]
@@ -1105,6 +1114,8 @@ async def precheck_step(session: AsyncSession, sub: Submission, task: Task, has_
     """Проверка подтверждения текущего этапа до сохранения: not_active / wrong_type / too_fast:<сек>"""
     if sub.status != "in_progress":
         return "not_active"
+    if sub.gate_step is not None:  # этап на проверке — следующий откроется после решения менеджера
+        return "step_check"
     steps = await get_steps(session, task)
     idx = min(sub.step_index, len(steps) - 1)
     err = check_step_proof(steps[idx].proof_type, has_file, has_text)
@@ -1131,9 +1142,13 @@ async def submit_step(
         proof_file_id=file_id, proof_text=(text or "")[:3500] or None, phash=phash,
     ))
     sub.step_index = idx + 1
-    if sub.revision_step is not None:  # переделан возвращённый этап — остальные уже есть
+    revision = sub.revision_step is not None
+    if revision:  # переделан возвращённый этап — остальные уже есть
         sub.step_index = len(steps)
         sub.revision_step = None
+    if steps[idx].gate and not revision and sub.step_index < len(steps):
+        # этап с проверкой: ждём решения менеджера, таймер на это время стоит
+        sub.gate_step, sub.gate_at, sub.gate_reminded, sub.gate_note = idx, utcnow(), False, None
     if file_id:
         sub.proof_file_id = sub.proof_file_id or file_id
     if text:
@@ -1280,6 +1295,54 @@ async def return_for_revision(session: AsyncSession, sub_id: int, reviewer_id: i
     return sub, None
 
 
+# ---------------------------------------------------------------- проверка этапа до следующего
+
+
+async def gate_approve(session: AsyncSession, sub_id: int, reviewer_id: int) -> tuple[Submission | None, str | None]:
+    """Этап хороший — открываем исполнителю следующий, таймер начинается заново."""
+    sub = await _lock_submission(session, sub_id)
+    if not sub or sub.status != "in_progress" or sub.gate_step is None:
+        return sub, "already_reviewed"
+    sub.gate_step, sub.gate_note, sub.gate_ok_at, sub.reminded = None, None, utcnow(), False
+    sub.reviewer_id = reviewer_id
+    await log_event(session, sub.user_id, "gate_ok", sub.task_id)
+    await session.flush()
+    return sub, None
+
+
+async def gate_redo(session: AsyncSession, sub_id: int, reviewer_id: int, note: str) -> tuple[Submission | None, str | None]:
+    """Этап не тот — исполнитель переделывает его же (с комментарием), дальше пока не пускаем."""
+    sub = await _lock_submission(session, sub_id)
+    if not sub or sub.status != "in_progress" or sub.gate_step is None:
+        return sub, "already_reviewed"
+    step = sub.gate_step
+    for old in (await session.execute(select(SubmissionStep).where(
+            SubmissionStep.submission_id == sub.id, SubmissionStep.position == step))).scalars():
+        await session.delete(old)
+    sub.step_index, sub.gate_step = step, None
+    sub.gate_note = (note or "").strip()[:1000] or REVISION_DEFAULT_NOTE
+    sub.gate_ok_at, sub.reminded, sub.reviewer_id = utcnow(), False, reviewer_id
+    await log_event(session, sub.user_id, "gate_redo", sub.task_id)
+    await session.flush()
+    return sub, None
+
+
+async def gate_reject(session: AsyncSession, sub_id: int, reviewer_id: int, reason: str) -> ReviewResult:
+    """Этап провален совсем — задание закрывается отказом, как обычный отклонённый отчёт."""
+    sub = await _lock_submission(session, sub_id)
+    if not sub or sub.status != "in_progress" or sub.gate_step is None:
+        return ReviewResult(ok=False, submission=sub)
+    sub.status, sub.submitted_at, sub.gate_step = "submitted", utcnow(), None
+    await session.flush()
+    return await reject_submission(session, sub_id, reviewer_id, reason)
+
+
+async def gates_waiting(session: AsyncSession, owner_id=None) -> list[Submission]:
+    """Этапы, которые ждут проверки. owner_id — как у отчётов: id менеджера, mine / managers / all или None (все)."""
+    q = select(Submission).where(Submission.status == "in_progress", Submission.gate_step.is_not(None))
+    return list((await session.execute(_owned(q, owner_id).order_by(Submission.gate_at))).scalars())
+
+
 REVIEW_DAYS_MAX = 10
 
 
@@ -1419,6 +1482,11 @@ def can_manage_task(user: User, task: Task | None, admin_ids: set[int]) -> bool:
     return is_admin(user, admin_ids) or (user.role == "manager" and task.created_by == user.id)
 
 
+def started_clock(sub: Submission) -> datetime:
+    """С какого момента идёт таймер на задание: старт, возврат на доработку или решение по этапу."""
+    return max(sub.started_at, sub.revision_at or sub.started_at, sub.gate_ok_at or sub.started_at)
+
+
 async def expire_overdue(session: AsyncSession) -> tuple[list[Submission], list[Submission]]:
     """Возвращает (кому напомнить, что просрочено). Вызывается планировщиком раз в минуту."""
     timeout = int(await get_num(session, "task_timeout_min")) or 60
@@ -1426,7 +1494,9 @@ async def expire_overdue(session: AsyncSession) -> tuple[list[Submission], list[
     res = await session.execute(select(Submission).where(Submission.status == "in_progress"))
     remind, expired = [], []
     for sub in res.scalars():
-        age = now - max(sub.started_at, sub.revision_at or sub.started_at)
+        if sub.gate_step is not None:  # ждёт проверки этапа — не его вина, таймер стоит
+            continue
+        age = now - started_clock(sub)
         if age >= timedelta(minutes=timeout):
             sub.status = "expired"
             expired.append(sub)

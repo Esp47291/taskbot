@@ -128,10 +128,14 @@ async def cb_hide(call: CallbackQuery, session, user):
 
 async def step_message(session, sub: Submission, task: Task) -> tuple[str, object]:
     steps = await S.get_steps(session, task)
+    if sub.gate_step is not None:  # этап на проверке — следующий пока закрыт
+        return (T.GATE_WAIT.format(n=sub.gate_step + 1, title=h(task.title)),
+                kb.ikb([kb.ib("✉️ Написать менеджеру", f"msg:r:{task.id}:{sub.user_id}")],
+                       [kb.ib("❌ Отказаться без штрафа", f"giveup:{sub.id}")]))
     idx = min(sub.step_index, len(steps) - 1)
     st = steps[idx]
     timeout = int(await S.get_num(session, "task_timeout_min")) or 60
-    since = max(sub.started_at, sub.revision_at or sub.started_at)
+    since = S.started_clock(sub)
     left = max(1, timeout - int((S.utcnow() - since).total_seconds() // 60))
     extra = ""
     pool, mine = S.text_pool(task), sub.review_text
@@ -148,8 +152,12 @@ async def step_message(session, sub: Submission, task: Task) -> tuple[str, objec
         title=h(task.title), n=idx + 1, total=len(steps), step=h(st.title),
         instruction=(T.rich(st.instruction) or ("—" if not extra else "")) + extra, proof=T.PROOF_ASK[st.proof_type], left=left,
     )
+    if st.gate and sub.revision_step is None:
+        text += "\n\n🧩 Этот этап менеджер проверит сразу — следующий откроется после его «ок». Таймер на время проверки стоит."
     if sub.revision_step is not None:
         text = T.REVISION_NOTE.format(note=h(sub.revision_note or "")) + "\n\n" + text
+    elif sub.gate_note and idx == sub.step_index:
+        text = T.GATE_NOTE.format(note=h(sub.gate_note)) + "\n\n" + text
     return text, kb.in_progress(sub.id, task.id, user_id=sub.user_id, confirm_only=st.proof_type == "none")
 
 
@@ -198,7 +206,9 @@ async def cb_giveup(call: CallbackQuery, session, user):
         await call.answer(T.NO_ACTIVE_TASK, show_alert=True)
         return
     info = await S.refuse_info(session, user.id)
-    if info["free_left"] is None:
+    if sub.gate_step is not None:
+        text = "Отказаться от задания, пока этап на проверке? Это без штрафа — не считается отказом."
+    elif info["free_left"] is None:
         text = T.REFUSE_PLAIN
     elif info["free_left"] > 0:
         text = T.REFUSE_FREE.format(hours=info["block_hours"])
@@ -269,6 +279,10 @@ async def handle_proof(message: Message, bot: Bot, session, user, state: FSMCont
     if err and err.startswith("too_fast"):
         await message.answer(T.PROOF_TOO_FAST.format(sec=err.split(":")[1]))
         return
+    if err == "step_check":
+        await state.clear()
+        await show_step(message, session, sub, task)
+        return
     if err:
         await state.clear()
         await message.answer(T.NO_ACTIVE_TASK)
@@ -276,6 +290,10 @@ async def handle_proof(message: Message, bot: Bot, session, user, state: FSMCont
     await state.clear()
     await session.commit()
     if not finished:
+        if sub.gate_step is not None:  # этап с проверкой: ждём менеджера
+            await show_step(message, session, sub, task)
+            await notify.step_check(bot, session, sub, task, user)
+            return
         await message.answer(T.STEP_DONE)
         await show_step(message, session, sub, task)
         return

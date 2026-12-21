@@ -23,6 +23,7 @@ class TaskForm(StatesGroup):
 
 class AdminForm(StatesGroup):
     reject_reason = State()
+    gate_note = State()
     revise_note = State()
     user_search = State()
     balance_amount = State()

@@ -32,10 +32,27 @@ async def check_submissions(bot: Bot, sessionmaker: async_sessionmaker) -> None:
                 titles[sub.task_id] = task.title if task else ""
         await session.commit()
     for sub in remind:
-        left = max(1, timeout - int((utcnow() - sub.started_at).total_seconds() // 60))
+        left = max(1, timeout - int((utcnow() - S.started_clock(sub)).total_seconds() // 60))
         await send_safe(bot, sub.user_id, T.REMIND_TASK.format(title=h(titles[sub.task_id]), left=left), sessionmaker=sessionmaker)
     for sub in expired:
         await send_safe(bot, sub.user_id, T.TASK_EXPIRED.format(title=h(titles[sub.task_id])), sessionmaker=sessionmaker)
+
+
+GATE_REMIND_MIN = 30
+
+
+async def check_gates(bot: Bot, sessionmaker: async_sessionmaker) -> None:
+    """Этап ждёт проверки дольше получаса — один раз напоминаем менеджеру: исполнитель стоит."""
+    async with sessionmaker() as session:
+        due = [s for s in await S.gates_waiting(session)
+               if not s.gate_reminded and s.gate_at and utcnow() - s.gate_at >= timedelta(minutes=GATE_REMIND_MIN)]
+        for sub in due:
+            sub.gate_reminded = True
+        await session.commit()
+        for sub in due:
+            task, user = await session.get(Task, sub.task_id), await session.get(User, sub.user_id)
+            if task and user:
+                await notify.step_check(bot, session, sub, task, user, sessionmaker, remind=True)
 
 
 async def run_reminders(bot: Bot, sessionmaker: async_sessionmaker) -> None:
@@ -287,6 +304,7 @@ def setup_scheduler(bot: Bot, sessionmaker: async_sessionmaker) -> AsyncIOSchedu
     kw = {"bot": bot, "sessionmaker": sessionmaker}
     sched.add_job(check_submissions, "interval", minutes=1, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(run_reminders, "interval", minutes=1, kwargs=kw, max_instances=1, coalesce=True)
+    sched.add_job(check_gates, "interval", minutes=5, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_reviews, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_payouts, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(send_backup, "interval", minutes=60, kwargs=kw, max_instances=1, coalesce=True)

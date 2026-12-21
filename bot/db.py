@@ -154,6 +154,14 @@ class Submission(Base):
     # Зависшая проверка: 0 — ничего, 1 — напомнили менеджеру, 2 — сообщили админу
     review_stage: Mapped[int] = mapped_column(Integer, default=0)  # 1 — напомнили менеджеру, 3 — спросили админа
     review_snooze_until: Mapped[datetime | None] = mapped_column(DateTime)  # админ сказал «подождать» — до когда
+    # Проверка этапа: исполнитель сдал этап с пометкой «проверить» и ждёт решения — следующий этап закрыт.
+    # gate_step — какой этап ждёт (None — ничего не ждёт), gate_note — почему вернули переделать,
+    # gate_ok_at — когда решили (таймер на задание идёт заново), gate_reminded — напомнили менеджеру
+    gate_step: Mapped[int | None] = mapped_column(Integer, index=True)
+    gate_at: Mapped[datetime | None] = mapped_column(DateTime)
+    gate_ok_at: Mapped[datetime | None] = mapped_column(DateTime)
+    gate_note: Mapped[str | None] = mapped_column(Text)
+    gate_reminded: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class CooldownRule(Base):
@@ -375,6 +383,7 @@ class TaskStep(Base):
     proof_type: Mapped[str] = mapped_column(String(8), default="photo")  # photo / text / any / none
     link: Mapped[str] = mapped_column(String(500), default="")  # ссылка этапа — отдельной кнопкой
     copy_text: Mapped[str] = mapped_column(Text, default="")  # текст, который исполнитель копирует одним нажатием
+    gate: Mapped[bool] = mapped_column(Boolean, default=False)  # проверить этап, прежде чем открыть следующий
 
 
 class SubmissionStep(Base):
@@ -530,6 +539,13 @@ MIGRATIONS_PG = [
     "CREATE INDEX IF NOT EXISTS ix_submissions_hold_status ON submissions (hold_status)",
     "ALTER TABLE attachments ALTER COLUMN data DROP NOT NULL",
     "ALTER TABLE task_steps ADD COLUMN IF NOT EXISTS copy_text TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE task_steps ADD COLUMN IF NOT EXISTS gate BOOLEAN NOT NULL DEFAULT FALSE",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS gate_step INTEGER",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS gate_at TIMESTAMP",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS gate_ok_at TIMESTAMP",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS gate_note TEXT",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS gate_reminded BOOLEAN NOT NULL DEFAULT FALSE",
+    "CREATE INDEX IF NOT EXISTS ix_submissions_gate_step ON submissions (gate_step)",
     # архив и черновик — одно и то же (исполнители не видят): оставили только черновик
     "UPDATE tasks SET status = 'draft' WHERE status = 'archived'",
     "ALTER TABLE ticket_messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",

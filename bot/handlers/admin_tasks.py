@@ -13,6 +13,7 @@ from .. import texts as T
 from ..db import Submission, Task, User, Withdrawal
 from ..filters import StaffFilter, free_text
 from ..states import AdminForm, TaskForm
+from .. import gates as G
 from .. import notify
 from ..config import settings
 from ..utils import h, user_label
@@ -641,3 +642,65 @@ async def cb_recent(call: CallbackQuery, session, user):
         "📜 <b>Последние проверенные отчёты</b>\n\n" + ("\n\n".join(lines) or "Пока пусто."),
         reply_markup=kb.to_panel(),
     )
+
+
+# ------------------------------------------------------------------ проверка этапа до следующего
+
+GATE_ERR = {"forbidden": "Это задание другого менеджера", "already_reviewed": "Этот этап уже проверен или задание закрыто"}
+GATE_DONE = {"ok": "✅ Этап принят", "redo": "↩️ Вернул переделать", "reject": "❌ Задание отклонено"}
+
+
+async def gate_do(call: CallbackQuery, bot: Bot, session, sessionmaker, user, sub_id: int, action: str, note: str) -> None:
+    err = await G.decide(bot, session, sessionmaker, user, sub_id, action, note)
+    if err:
+        await call.answer(GATE_ERR.get(err, "Не получилось"), show_alert=True)
+        await mark_message(call, "\n\n(уже проверен)")
+        return
+    await call.answer(GATE_DONE[action])
+    await mark_message(call, f"\n\n{GATE_DONE[action]}: {h(user.full_name)}" + (f" · {h(note)}" if note else ""))
+
+
+def gate_reasons_kb(sub_id: int, kind: str):
+    """kind: re — переделать (подсказки как у доработки), no — отклонить задание."""
+    reasons = REVISE_REASONS if kind == "re" else QUICK_REASONS
+    rows = [[kb.ib(r, f"g:{kind}q:{sub_id}:{i}")] for i, r in enumerate(reasons)]
+    rows.append([kb.ib("✍️ Свой комментарий", f"g:{kind}w:{sub_id}"), kb.ib("Без комментария", f"g:{kind}q:{sub_id}:-1")])
+    rows.append([kb.ib("⬅️ Назад", f"g:back:{sub_id}")])
+    return kb.ikb(*rows)
+
+
+@router.callback_query(F.data.startswith("g:"))
+async def cb_gate(call: CallbackQuery, bot: Bot, session, sessionmaker, user, state: FSMContext):
+    parts = call.data.split(":")
+    kind, sub_id = parts[1], int(parts[2])
+    if kind == "ok":
+        await gate_do(call, bot, session, sessionmaker, user, sub_id, "ok", "")
+    elif kind in ("re", "no"):
+        await call.answer("Что не так с этапом?" if kind == "re" else "Почему отклоняешь задание?")
+        await call.message.edit_reply_markup(reply_markup=gate_reasons_kb(sub_id, kind))
+    elif kind == "back":
+        sub = await session.get(Submission, sub_id)
+        await call.answer()
+        if sub:
+            await call.message.edit_reply_markup(reply_markup=notify.gate_kb(sub, await session.get(Task, sub.task_id)))
+    elif kind in ("req", "noq"):
+        i = int(parts[3])
+        reasons = REVISE_REASONS if kind == "req" else QUICK_REASONS
+        note = reasons[i] if 0 <= i < len(reasons) else ""
+        await gate_do(call, bot, session, sessionmaker, user, sub_id, "redo" if kind == "req" else "reject", note)
+    elif kind in ("rew", "now"):
+        await state.set_state(AdminForm.gate_note)
+        await state.update_data(sub_id=sub_id, action="redo" if kind == "rew" else "reject")
+        await call.answer()
+        await call.message.edit_reply_markup(reply_markup=None)
+        await call.message.answer("Напиши комментарий исполнителю (в группе: ответом на это сообщение):")
+    else:
+        await call.answer()
+
+
+@router.message(AdminForm.gate_note, free_text)
+async def gate_note(message: Message, bot: Bot, session, sessionmaker, user, state: FSMContext):
+    data = await state.get_data()
+    await state.clear()
+    err = await G.decide(bot, session, sessionmaker, user, data["sub_id"], data["action"], message.text.strip())
+    await message.answer(GATE_ERR.get(err, "Не получилось") if err else GATE_DONE[data["action"]] + ", исполнитель уведомлён.")

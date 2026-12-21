@@ -306,6 +306,54 @@ async def revision(bot: Bot, session, sessionmaker: async_sessionmaker, sub: Sub
     await send_safe(bot, sub.user_id, text, reply_markup=_kb([btn]) if btn else None, sessionmaker=sessionmaker)
 
 
+def gate_kb(sub: Submission, task: Task) -> InlineKeyboardMarkup:
+    return _kb([kb.ib("✅ Принять этап", f"g:ok:{sub.id}"), kb.ib("↩️ Переделать", f"g:re:{sub.id}")],
+               [kb.ib("❌ Отклонить задание", f"g:no:{sub.id}"), kb.ib("✉️ Исполнителю", f"msg:r:{task.id}:{sub.user_id}")],
+               [webapp_button("📱 Все этапы на проверке", "staff/gates")])
+
+
+async def step_check(bot: Bot, session, sub: Submission, task: Task, user: User, sessionmaker=None, remind: bool = False) -> None:
+    """Менеджеру: исполнитель сдал этап с проверкой — скрин и кнопки «Принять этап / Переделать / Отклонить»."""
+    if sub.gate_step is None:
+        return
+    steps = await S.get_steps(session, task)
+    st = steps[sub.gate_step] if sub.gate_step < len(steps) else None
+    done = next((x for x in await S.submission_steps(session, sub.id) if x.position == sub.gate_step), None)
+    if remind:
+        minutes = int((S.utcnow() - sub.gate_at).total_seconds() // 60) if sub.gate_at else 0
+        text = T.GATE_REMIND.format(minutes=minutes, title=h(task.title), n=sub.gate_step + 1,
+                                    step=h(st.title if st else ""), worker=user_label(user))
+    else:
+        answer = f"\n{h(done.proof_text[:700])}\n" if done and done.proof_text else ""
+        text = T.GATE_CHECK.format(n=sub.gate_step + 1, total=len(steps), step=h(st.title if st else ""), title=h(task.title),
+                                   reward=S.fmt_money(sub.reward), worker=user_label(user), text=answer)
+    markup = gate_kb(sub, task)
+    for chat_id in await report_recipients(session, task):
+        try:
+            if done and done.proof_file_id and not remind:
+                await bot.send_photo(chat_id, done.proof_file_id, caption=text[:1024], reply_markup=markup)
+            else:
+                await send_safe(bot, chat_id, text[:4000], reply_markup=markup, sessionmaker=sessionmaker)
+        except Exception as e:  # noqa: BLE001
+            log.warning("gate notify to %s failed: %s", chat_id, e)
+
+
+async def gate_result(bot: Bot, session, sessionmaker, sub: Submission, ok: bool) -> None:
+    """Исполнителю: этап проверен (следующий открыт) или вернули переделать. Сразу показываем, что делать дальше."""
+    from .handlers.tasks import step_message
+    task = await session.get(Task, sub.task_id)
+    steps = await S.get_steps(session, task)
+    pos = sub.step_index - 1 if ok else sub.step_index
+    st = steps[pos] if 0 <= pos < len(steps) else None
+    minutes = int(await S.get_num(session, "task_timeout_min")) or 60
+    head = (T.GATE_OK.format(n=pos + 1, step=h(st.title if st else ""), minutes=minutes) if ok else
+            T.GATE_REDO.format(n=pos + 1, step=h(st.title if st else ""), note=h(sub.gate_note or ""), minutes=minutes))
+    text, markup = await step_message(session, sub, task)
+    if not ok:  # комментарий уже в шапке — в карточке этапа не повторяем
+        text = text.replace(T.GATE_NOTE.format(note=h(sub.gate_note or "")) + "\n\n", "")
+    await send_safe(bot, sub.user_id, head + "\n\n" + text, reply_markup=markup, sessionmaker=sessionmaker)
+
+
 async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg: Message, task: Task, sender: User) -> None:
     """Дублирует сообщение из переписки в Telegram получателю, с кнопкой «Ответить»."""
     from_worker = not msg.from_staff
