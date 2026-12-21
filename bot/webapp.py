@@ -134,9 +134,11 @@ async def body(request: web.Request) -> dict:
 # ------------------------------------------------------------------ сериализация
 
 
-async def steps_json(session, task: Task) -> list[dict]:
+async def steps_json(session, task: Task, worker: bool = False) -> list[dict]:
+    """worker — для исполнителя: у этапа без своей ссылки показываем ссылку задания."""
+    link = (task.ac_url or "").strip() if worker else ""
     return [
-        {"title": s.title, "instruction": s.instruction, "proof": s.proof_type, "link": s.link, "copy_text": s.copy_text,
+        {"title": s.title, "instruction": s.instruction, "proof": s.proof_type, "link": s.link or link, "copy_text": s.copy_text,
          "gate": s.gate}
         for s in await S.get_steps(session, task)
     ]
@@ -150,7 +152,7 @@ async def task_json(session, t: Task, full: bool = False, owner_cache: dict | No
     key = t.created_by or 0
     if key not in owner_cache:
         owner_cache[key] = await S.owner_public(session, t, settings.admin_ids)
-    steps = await steps_json(session, t)
+    steps = await steps_json(session, t, worker=True)
     out = {
         "id": t.id,
         "title": t.title,
@@ -1091,10 +1093,9 @@ def _validate_task(data: dict, partial: bool) -> dict:
             if RC.norm_text(t) not in seen:
                 seen.add(RC.norm_text(t))
                 texts.append(t)
-        if url and not RC.valid_org_link(url):
+        # ссылка задания — любая (сайт, приложение, карточка); автопроверка включится сама, если это заведение в картах
+        if url and not re.match(r"^(https?://|t\.me/|tg://)\S+$", url, re.I):
             raise ApiError("bad_field", 400, field="ac_url")
-        if url and not texts:
-            raise ApiError("bad_field", 400, field="ac_texts")
         out["ac_url"], out["ac_text"] = url, (texts[0] if texts else "")
         out["ac_texts"] = json.dumps(texts, ensure_ascii=False) if texts else ""
     for key, limit in (("title", 128), ("category", 64), ("description", 1500)):
@@ -1208,33 +1209,20 @@ async def staff_task_create(request: web.Request) -> web.Response:
     session, user = request["session"], request["user"]
     raw = await body(request)
     links = _bulk_links(raw.get("bulk_links"))
-    ya = [x for x in links if RC.valid_org_link(x)]
-    has_text = str(raw.get("ac_text") or "").strip() or any(str(x or "").strip() for x in (raw.get("ac_texts") or []))
-    if links and has_text and not str(raw.get("ac_url") or "").strip() and ya:
-        raw["ac_url"] = ya[0]  # массово + автопроверка: ссылка на заведение берётся из списка
     data = _validate_task(raw, partial=False)
     steps = data.pop("steps")
     status = data.pop("status", "draft")
-    # массово: одна ссылка — одно задание, ссылка встаёт в выбранный этап
+    # массово: одна ссылка — одно задание, ссылка становится «Ссылкой» задания (и для автопроверки)
     if not links:
         links = [None]
-    try:
-        at = int(raw.get("bulk_step") or 1) - 1
-    except (TypeError, ValueError):
-        at = 0
-    if links[0] is not None and not 0 <= at < len(steps):
-        raise ApiError("bad_field", 400, field="bulk_step")
     first = None
     for link in links:
         task = Task(created_by=user.id, status=status, instruction="", proof_type="any", **data)
         session.add(task)
         await session.flush()
-        own = [dict(st) for st in steps]
         if link:
-            own[at]["link"] = link
-            if task.ac_text and RC.valid_org_link(link):
-                task.ac_url = link
-        await S.set_steps(session, task, own)
+            task.ac_url = link
+        await S.set_steps(session, task, [dict(st) for st in steps])
         first = first or task
     return web.json_response({"task": await staff_task_json(session, first), "created": len(links)})
 

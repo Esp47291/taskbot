@@ -118,7 +118,7 @@ def target_of(task: Task | None, sub: Submission | None = None) -> dict | None:
     if not task or not (task.ac_url or "").strip() or len(norm_text(text or "")) < TEXT_MIN:
         return None
     platform = platform_of(task.ac_url.strip())
-    if not platform:
+    if not platform or not valid_org_link(task.ac_url.strip()):  # просто ссылка (сайт, приложение) — проверять нечего
         return None
     return {"url": org_url(task.ac_url.strip()), "text": text.strip()[:2000], "platform": platform}
 

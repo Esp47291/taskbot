@@ -1938,7 +1938,7 @@ function draftWrite() {
   if (!d.title.trim() && !d.description.trim() && !d.steps.some((s) => String(s.instruction).trim())) return;
   try { localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...d, _at: Date.now() })); } catch (e) {}
 }
-function draftSave() { if (document.querySelector('[data-sum]')) drawSums(); if (state.edit && state.edit.tpl) return; clearTimeout(draftTimer); draftTimer = setTimeout(draftWrite, 400); }
+function draftSave() { if (document.querySelector('[data-sum]')) drawSums(); if (document.getElementById('acHint')) drawAcHint(); if (state.edit && state.edit.tpl) return; clearTimeout(draftTimer); draftTimer = setTimeout(draftWrite, 400); }
 const draftFlush = () => { if (draftTimer) draftWrite(); };
 window.addEventListener('pagehide', draftFlush);
 document.addEventListener('visibilitychange', () => { if (document.hidden) draftFlush(); });
@@ -2005,17 +2005,25 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
           <span class="hint">Своя картинка, лучше квадратная и без мелкого текста. Без неё покажем значок категории</span>
           <div class="icolib" id="icoLib"></div><input type="file" id="icoFile" accept="image/png,image/jpeg,image/webp" hidden></div>
         <label class="f"><span>Описание <span class="muted" style="font-weight:400">· можно пропустить</span></span><textarea id="f_description" rows="3" maxlength="1500" placeholder="Зачем это нужно и что получится в итоге">${esc(t.description)}</textarea>
-          <span class="hint">Его видят все, ещё до взятия. Ссылки и закрытые детали пиши в этапах: их покажем только тому, кто взял задание</span></label>
+          <span class="hint">Его видят все, ещё до взятия. Ссылку, тексты и закрытые детали добавишь на следующем шаге — их покажем только тому, кто взял задание</span></label>
       </div>
     </section>
 
     <section data-ws="2" class="col" style="gap:12px" hidden>
       <div class="tip">Исполнитель проходит этапы по очереди: следующий откроется, когда он пришлёт подтверждение по текущему. Для простого задания хватит одного этапа.<br><b>✋ Approve этапа</b> — включи у этапа, после которого нужен твой «ок» (например, скрин личного кабинета перед следующим шагом). Выключен — скрин просто сохранится, исполнитель идёт дальше.<br><b>🔒 Этапы видит только тот, кто взял задание</b> — до этого в карточке только название, описание и какие отчёты нужны.</div>
+      <div class="card col" style="gap:12px" id="linkCard"><div class="col" style="gap:2px"><h2>🔗 Ссылка и тексты</h2><span class="small muted" style="line-height:1.45">Одно место для всего задания. Исполнитель увидит ссылку кнопкой в каждом этапе, а текст — блоком «Твой текст отзыва» с кнопкой «Скопировать». Видно только тому, кто взял задание.</span></div>
+        <label class="f"><span>Ссылка</span><input type="text" inputmode="url" id="f_ac_url" value="${esc(t.ac_url || '')}" placeholder="https://yandex.ru/maps/org/… или любая другая" autocomplete="off" spellcheck="false"><span class="err" data-err="ac_url"></span><span class="hint" id="acHint"></span></label>
+        <div class="col" style="gap:6px"><span class="small" style="font-weight:600">Готовые тексты отзывов <span class="muted" style="font-weight:400">— каждому исполнителю свой</span></span>
+        ${t.texts ? `<span class="small" style="color:${t.texts.free ? 'var(--ink2)' : 'var(--warn)'}">Свободно текстов: ${t.texts.free} из ${t.texts.total}${t.texts.free ? '' : ' — задание никто не видит, добавь новые'}</span>` : ''}</div>
+        <div class="col" style="gap:10px" id="acTexts"></div>
+        <span class="err" data-err="ac_texts"></span>
+        <button class="btn ghost" data-action="tx-add">+ Ещё текст</button>
+        <span class="hint">Не нужны тексты — оставь поле пустым. Отклонили отчёт — его текст больше никому не выдаём. При проверке сравниваем по сходству: опечатки не помешают.</span></div>
       <div class="col" id="steps" style="gap:10px"></div>
       <button class="btn ghost" data-action="add-step">+ Добавить этап</button>
       ${isNew && !tplMode ? `<details class="card col" id="bulkBox" style="gap:10px"><summary style="cursor:pointer;list-style:none" class="col"><b>Много ссылок — много заданий</b><span class="small muted">Например, 20 карточек на картах: вставь ссылки, создадим 20 одинаковых заданий, в каждом — своя ссылка</span></summary>
         <label class="f" style="margin-top:10px"><span>Ссылки, по одной в строке</span><textarea id="f_bulk" rows="5" placeholder="https://yandex.ru/maps/org/…" autocomplete="off" spellcheck="false"></textarea><span class="err" data-err="bulk"></span><span class="hint" id="bulkHint">Повторы уберём сами. До 100 ссылок за раз</span></label>
-        <label class="f"><span>В какой этап ставить ссылку</span><input type="text" inputmode="numeric" id="f_bulkstep" value="1" style="max-width:120px"><span class="err" data-err="bulkstep"></span><span class="hint">Номер этапа: ссылка встанет в его поле «Ссылка». Если там уже есть ссылка — заменится</span></label>
+        <span class="hint">Каждая ссылка встанет в «Ссылку» своего задания (поле выше можно не заполнять). Тексты и остальное — одинаковые у всех.</span>
       </details>` : ''}
     </section>
 
@@ -2068,14 +2076,6 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
       <details class="grp" data-grp="hold"><summary><span class="col" style="gap:2px;min-width:0"><b>💰 Удержание оплаты</b><span class="tiny" data-sum="hold" style="color:var(--ink2)"></span></span><span class="chev">${ICON.down}</span></summary>
         <div class="col" style="gap:12px;padding-top:12px"><span class="small muted" style="line-height:1.45">Для отзывов: после принятия деньги ждут несколько дней. Потом попросим свежий скрин — ты решаешь, на месте ли отзыв. Удалён — оплату спишем.</span>
         <div class="seg" id="holdSeg">${[[0, 'Нет'], [3, '3 дня'], [5, '5 дней'], [7, '7 дней']].map(([d, l]) => `<button class="${(t.hold_days || 0) === d ? 'on' : ''}" data-action="hold" data-d="${d}" aria-pressed="${(t.hold_days || 0) === d}">${l}</button>`).join('')}</div></div></details>
-      <details class="grp" data-grp="ac"><summary><span class="col" style="gap:2px;min-width:0"><b>🔎 Отзывы на картах: тексты и автопроверка</b><span class="tiny" data-sum="ac" style="color:var(--ink2)"></span></span><span class="chev">${ICON.down}</span></summary>
-        <div class="col" style="gap:12px;padding-top:12px"><span class="small muted" style="line-height:1.45">Каждый исполнитель получит свой готовый текст отзыва. Со ссылкой на заведение бот через 72 ч сам найдёт отзыв на Яндекс Картах, в 2ГИС или Google и пришлёт тебе скрин.</span>
-                <label class="f"><span>Ссылка на заведение: Яндекс Карты, 2ГИС или Google Карты</span><input type="text" inputmode="url" id="f_ac_url" value="${esc(t.ac_url || '')}" placeholder="yandex.ru/maps/org/… · 2gis.ru/…/firm/… · maps.app.goo.gl/…" autocomplete="off" spellcheck="false"><span class="err" data-err="ac_url"></span><span class="hint">Нужна для автопроверки — ссылка именно на карточку заведения. Без неё тексты всё равно раздаются по одному на исполнителя.</span></label>
-        ${t.texts ? `<span class="small" style="color:${t.texts.free ? 'var(--ink2)' : 'var(--warn)'}">Свободно текстов: ${t.texts.free} из ${t.texts.total}${t.texts.free ? '' : ' — задание никто не видит, добавь новые'}</span>` : ''}
-        <div class="col" style="gap:10px" id="acTexts"></div>
-        <span class="err" data-err="ac_texts"></span>
-        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost" style="flex:1" data-action="tx-add">+ Ещё текст</button><button class="btn ghost" style="flex:1" data-action="ac-from-steps">Взять из этапов</button></div>
-        <span class="hint">В этапы вставлять тексты не нужно: исполнитель сам увидит в задании блок «Твой текст отзыва» с кнопкой «Скопировать». Отклонили отчёт — его текст больше никому не выдаём. Сравниваем по сходству: опечатки не помешают. При создании по списку ссылок ссылка на заведение возьмётся из списка.</span></div></details>
     </section>
     <section data-ws="5" class="col" style="gap:12px" hidden>
       <span class="small muted" style="padding:0 2px">Так задание увидят исполнители</span>
@@ -2091,7 +2091,7 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
     </section>
   </div>
   <div class="wizbar" id="wizBar"></div>`, null, true);
-  drawSteps(); drawTexts(); drawPer(); drawFee(); drawCdWiz(); drawWiz();
+  drawSteps(); drawTexts(); drawAcHint(); drawPer(); drawFee(); drawCdWiz(); drawWiz();
 }
 // ---- отлёжка в мастере: общая / своя / нет
 const CD_DAYS = [1, 2, 3, 5, 7, 14];
@@ -2113,7 +2113,8 @@ async function viewQuickTask(pre) {
       <input type="text" id="q_category" maxlength="64" value="${esc(q.category || '')}" placeholder="Сфера — выбери выше или впиши свою" aria-label="Сфера задания"><span class="err" data-qerr="category"></span></div>
     <div class="card col" style="gap:12px">${n('02', 'Инструкция', 'Напиши по шагам, как другу. Ссылки станут кнопками, а текст в [[двойных скобках]] исполнитель скопирует одним нажатием')}
       <textarea id="q_instruction" rows="5" maxlength="3000" placeholder="1. Открой ссылку ниже&#10;2. Найди кофейню и поставь 5 звёзд&#10;3. Напиши отзыв своими словами и пришли скрин" aria-label="Инструкция">${esc(q.instruction || '')}</textarea><span class="err" data-qerr="instruction"></span>
-      <label class="f"><span class="small">Ссылка — если нужна</span><input type="text" inputmode="url" id="q_link" value="${esc(q.link || '')}" placeholder="https://…" autocomplete="off" spellcheck="false"><span class="err" data-qerr="link"></span></label></div>
+      <label class="f"><span class="small">Ссылка — если нужна</span><input type="text" inputmode="url" id="q_link" value="${esc(q.link || '')}" placeholder="https://…" autocomplete="off" spellcheck="false"><span class="err" data-qerr="link"></span><span class="hint">Ссылка на заведение в Яндекс Картах, 2ГИС или Google + тексты ниже — и бот сам проверит отзывы</span></label>
+      <label class="f"><span class="small">Готовые тексты отзывов — если нужны</span><textarea id="q_texts" rows="4" maxlength="20000" placeholder="Каждый текст — с новой строки. Каждый исполнитель получит свой" aria-label="Готовые тексты отзывов">${esc(q.texts || '')}</textarea><span class="err" data-qerr="texts"></span></label></div>
     <div class="card col" style="gap:12px">${n('03', 'Что пришлёт в отчёте?', '')}
       <div class="seg three" id="qProof">${[['photo', 'Скриншот'], ['text', 'Текст'], ['any', 'Любое']].map(([k, l]) => `<button class="${q.proof === k ? 'on' : ''}" data-action="qproof" data-p="${k}" aria-pressed="${q.proof === k}">${l}</button>`).join('')}</div></div>
     <div class="card col" style="gap:12px">${n('04', 'Сколько платишь исполнителю?', '')}
@@ -2143,8 +2144,10 @@ function quickFee() {
 function quickCollect() {
   const v = (k) => (document.getElementById('q_' + k) || {}).value?.trim() || '';
   const proof = state.quick.proof, link = v('link');
+  const texts = [...new Set(v('texts').split(/\n+/).map((x) => x.trim()).filter(Boolean))];
   return { title: v('title'), category: v('category'), description: '', price: v('price'), total_limit: +v('total') || 0, city: v('city'), city_radius: v('city') ? 200 : 0,
-    gender: 'any', ...QUICK_DEFAULTS, steps: [{ title: proof === 'text' ? 'Выполнить и написать ответ' : 'Выполнить и прислать скрин', instruction: v('instruction'), proof, link, copy_text: '', gate: false }] };
+    gender: 'any', ...QUICK_DEFAULTS, ac_url: link, ac_texts: texts,
+    steps: [{ title: proof === 'text' ? 'Выполнить и написать ответ' : 'Выполнить и прислать скрин', instruction: v('instruction'), proof, link: '', copy_text: '', gate: false }] };
 }
 function quickCheck(d) {
   document.querySelectorAll('[data-qerr]').forEach((x) => { x.textContent = ''; });
@@ -2152,7 +2155,8 @@ function quickCheck(d) {
   if (!d.title) errs.push(['title', 'Напиши, что нужно сделать']);
   if (!d.category) errs.push(['category', 'Выбери сферу или впиши свою']);
   if (!d.steps[0].instruction) errs.push(['instruction', 'Без инструкции исполнитель не поймёт, что делать']);
-  if (d.steps[0].link && !/^(https?:\/\/|t\.me\/|tg:\/\/)\S+$/i.test(d.steps[0].link)) errs.push(['link', 'Ссылка должна начинаться с https://']);
+  if (d.ac_url && !/^(https?:\/\/|t\.me\/|tg:\/\/)\S+$/i.test(d.ac_url)) errs.push(['link', 'Ссылка должна начинаться с https://']);
+  const sh = d.ac_texts.find((x) => x.replace(/[^\p{L}\p{N}]+/gu, '').length < 20); if (sh) errs.push(['texts', `Слишком короткий текст: «${sh.slice(0, 30)}» — нужно хотя бы одно-два предложения`]);
   if (!(parseFloat(String(d.price).replace(',', '.')) > 0)) errs.push(['price', 'Укажи сумму для исполнителя']);
   errs.forEach(([k, m]) => { const el = document.querySelector(`[data-qerr="${k}"]`); if (el) el.textContent = m; });
   if (errs.length) { const inp = document.getElementById('q_' + errs[0][0]); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus({ preventScroll: true }); } haptic('err'); }
@@ -2211,16 +2215,16 @@ function wizCheck(n) {
     const bl = bulkLinks();
     if (bl) { document.getElementById('bulkBox').open = true; const bad = bl.find((l) => !/^(https?:\/\/|t\.me\/|tg:\/\/)\S+$/i.test(l)); const at = +v('bulkstep');
       if (bad) errs.push(['bulk', 'Это не ссылка: ' + bad.slice(0, 40)]); else if (bl.length > 100) errs.push(['bulk', 'Не больше 100 ссылок за раз']);
-      if (!(at >= 1 && at <= state.edit.steps.length)) errs.push(['bulkstep', `Номер этапа — от 1 до ${state.edit.steps.length}`]); }
+    }
   } else if (n === 3) {
     if (!(parseFloat(v('price').replace(',', '.')) > 0)) errs.push(['price', 'Укажи сумму для исполнителя']);
-  } else if (n === 4) {
+  }
+  if (n === 2) {
     syncTexts();
     const au = v('ac_url').trim(), tx = state.edit.texts.map((x) => x.trim()).filter(Boolean);
-    if (au && !acLinkOk(au)) errs.push(['ac_url', 'Нужна ссылка на карточку заведения: yandex.ru/maps/org/…, 2gis.ru/город/firm/… или ссылка «Поделиться» из Google Карт']);
+    if (au && !/^(https?:\/\/|t\.me\/|tg:\/\/)\S+$/i.test(au)) errs.push(['ac_url', 'Ссылка должна начинаться с https://']);
     const short = tx.findIndex((x) => x.replace(/[^\p{L}\p{N}]+/gu, '').length < 20);
     if (short >= 0) errs.push(['ac_texts', `Текст ${state.edit.texts.findIndex((x) => x.trim() === tx[short]) + 1} слишком короткий — нужно хотя бы одно-два предложения`]);
-    else if (au && !tx.length) errs.push(['ac_texts', 'Добавь хотя бы один текст отзыва — по нему бот найдёт отзыв']);
   }
   errs.forEach(([k, m]) => setErr(k, m));
   return errs.length ? errs[0][0] : null;
@@ -2263,7 +2267,7 @@ function drawSums() {
 }
 // ошибка в свёрнутом пункте — раскрыть его, чтобы было видно, что поправить
 function openGrp(k) {
-  const map = { ac_url: 'ac', ac_texts: 'ac', ac_text: 'ac', daily_limit: 'guard', min_seconds: 'guard', repeat_hours: 'repeat', per_user_limit: 'repeat', hold_days: 'hold', min_quality: 'level' };
+  const map = { daily_limit: 'guard', min_seconds: 'guard', repeat_hours: 'repeat', per_user_limit: 'repeat', hold_days: 'hold', min_quality: 'level' };
   const g = document.querySelector(`[data-grp="${map[k] || k}"]`); if (g) g.open = true;
 }
 function drawTotal() {
@@ -2370,17 +2374,26 @@ function drawSteps() {
     <div class="row between"><span class="mono small" style="color:var(--accent)">Этап ${String(i + 1).padStart(2, '0')}${s.length > 1 ? ` из ${String(s.length).padStart(2, '0')}` : ''}${st.gate && i < s.length - 1 ? ' <span class="tag" style="vertical-align:1px;font-family:inherit">approve</span>' : ''}</span>
       <div class="row" style="gap:4px">${s.length > 1 ? `<button class="icon-btn" data-action="step-up" data-i="${i}" aria-label="Поднять этап ${i + 1}" ${i === 0 ? 'disabled' : ''}>${ICON.up}</button><button class="icon-btn" data-action="step-down" data-i="${i}" aria-label="Опустить этап ${i + 1}" ${i === s.length - 1 ? 'disabled' : ''}>${ICON.down}</button><button class="icon-btn" data-action="step-del" data-i="${i}" aria-label="Удалить этап ${i + 1}">${ICON.x}</button>` : ''}</div></div>
     <label class="f">Название этапа<input type="text" data-step="${i}" data-k="title" value="${esc(st.title)}" maxlength="128" placeholder="Например: пройти опрос"><span class="err" data-err="step${i}"></span></label>
-    <label class="f">Что сделать<textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Открой ссылку https://… и ответь на все вопросы">${esc(st.instruction)}</textarea><span class="hint">Пиши по шагам. Ссылки станут кликабельными. Текст в [[двойных скобках]] исполнитель скопирует одним нажатием</span></label>
+    <label class="f">Что сделать<textarea rows="3" data-step="${i}" data-k="instruction" maxlength="3000" placeholder="Например: открой ссылку, поставь 5 звёзд и вставь свой текст отзыва">${esc(st.instruction)}</textarea><span class="hint">Пиши по шагам. Ссылки станут кликабельными. Текст в [[двойных скобках]] исполнитель скопирует одним нажатием</span></label>
     <div class="f"><span>Что пришлёт исполнитель</span><div class="proofs">${PROOF_OPTS.map(([k, l, h]) => `<button class="${st.proof === k ? 'on' : ''}" data-action="proof" data-i="${i}" data-p="${k}" aria-pressed="${st.proof === k}"><b>${l}</b><span>${h}</span></button>`).join('')}</div></div>
     ${i < s.length - 1 ? `<button type="button" class="gatebox${st.gate ? ' on' : ''}" data-action="gate-sw" data-i="${i}" role="switch" aria-checked="${!!st.gate}">
       <span class="col" style="gap:2px;flex:1;min-width:0;text-align:left"><b class="small">Approve этапа</b><span class="tiny muted" style="line-height:1.4">${st.gate
         ? 'Включён: исполнитель пришлёт этап и будет ждать. Тебе придёт скрин с кнопками «Принять этап» / «Переделать» — следующий этап откроется после твоего «ок». Таймер пока стоит.'
         : 'Выключен: отчёт по этапу просто сохранится (например, для аналитики), исполнитель сразу идёт дальше.'}</span></span><span class="sw" aria-hidden="true"></span></button>`
       : s.length > 1 ? '<span class="tiny muted" style="line-height:1.4">Последний этап: его проверяешь вместе со всем отчётом — отдельный approve не нужен.</span>' : ''}
-    <details class="ri"${st.link || st.copy_text ? ' open' : ''}><summary><span>Ещё для этапа: ссылка, текст для копирования${[st.link, st.copy_text].filter(Boolean).length ? ` · ${[st.link, st.copy_text].filter(Boolean).length} заполнено` : ''}</span><span class="chev">${ICON.down}</span></summary><div class="ri-body" style="gap:12px">
+    ${st.link || st.copy_text ? `<div class="col" style="gap:12px;border-top:1px solid var(--line);padding-top:12px"><span class="tiny muted" style="line-height:1.4">Своя ссылка и текст этого этапа — остались от старой версии. Лучше перенести в «Ссылка и тексты» вверху и очистить здесь.</span>
+
     <label class="f">Ссылка (необязательно)<input type="text" inputmode="url" autocomplete="off" data-step="${i}" data-k="link" value="${esc(st.link || '')}" maxlength="500" placeholder="https://yandex.ru/maps/org/…"><span class="hint">Исполнитель увидит кнопку «Открыть». По ссылке же бот не даст повторно взять то же место в сферах «одна ссылка — один раз»</span><span class="err" data-err="link${i}"></span></label>
-    <label class="f">Текст для копирования (необязательно)<textarea rows="2" data-step="${i}" data-k="copy_text" maxlength="2000" placeholder="Например, готовый текст отзыва или промокод">${esc(st.copy_text || '')}</textarea><span class="hint">Покажем отдельным блоком с кнопкой «Скопировать». Для отзывов с несколькими текстами оставь пустым: каждый исполнитель получит свой текст сам (шаг «Детали» → «Отзывы на картах»)</span></label>
-</div></details></div>`).join('');
+    <label class="f">Текст для копирования (необязательно)<textarea rows="2" data-step="${i}" data-k="copy_text" maxlength="2000" placeholder="Например, готовый текст отзыва или промокод">${esc(st.copy_text || '')}</textarea><span class="hint">Покажем отдельным блоком с кнопкой «Скопировать»</span></label>
+</div>` : ''}</div>`).join('');
+}
+// под ссылкой: будет ли автопроверка (только карточка заведения в Яндекс Картах, 2ГИС, Google Картах + тексты)
+function drawAcHint() {
+  const el = document.getElementById('acHint'), u = (document.getElementById('f_ac_url') || {}).value?.trim() || ''; if (!el) return;
+  const tx = (state.edit.texts || []).some((x) => x.trim()), where = /2gis|go\.2gis/i.test(u) ? '2ГИС' : /goo\.gl|google\./i.test(u) ? 'Google Картах' : 'Яндекс Картах';
+  el.innerHTML = !u ? 'Карточка заведения, сайт, приложение — что угодно. Для автопроверки — ссылка на заведение в Яндекс Картах, 2ГИС или Google Картах'
+    : acLinkOk(u) ? (tx ? `<b style="color:#1F5A1C">✓ Автопроверка включена</b> — через 72 ч бот сам найдёт отзыв в ${where} и пришлёт тебе скрин` : `Добавь тексты ниже — и бот сам проверит отзывы в ${where}`)
+    : 'Автопроверки не будет: это не ссылка на карточку заведения в картах. Для обычных заданий так и нужно';
 }
 function drawTexts() {
   const box = document.getElementById('acTexts'); if (!box) return;
@@ -2395,7 +2408,7 @@ async function saveTask(btn) {
   if (btn.dataset.st) e.status = btn.dataset.st;
   for (const s of [1, 2, 3, 4]) { const bad = wizCheck(s); if (bad) { e.step = s; drawWiz(); if (s === 4) openGrp(bad); focusErr(bad); haptic('err'); return; } }
   const payload = collectTask(), bl = e.isNew && bulkLinks();
-  if (bl) { payload.bulk_links = bl; payload.bulk_step = +document.getElementById('f_bulkstep').value;
+  if (bl) { payload.bulk_links = bl;
     if (bl.length > 1 && !(await confirmTg(`Создать ${bl.length} ${plural(bl.length, 'задание', 'задания', 'заданий')} — по одному на каждую ссылку?`))) return; }
   btn.disabled = true;
   try {
@@ -2403,7 +2416,7 @@ async function saveTask(btn) {
     if (e.isNew) draftDrop();
     haptic('ok'); toast(r.created > 1 ? `Создано ${r.created} ${plural(r.created, 'задание', 'задания', 'заданий')}` : e.isNew ? (e.status === 'active' ? 'Опубликовано. Задание уже в ленте' : 'Сохранено в черновики') : 'Сохранено');
     state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff';
-  } catch (err) { btn.disabled = false; if (err.data && err.data.field) { const k = err.data.field, s = ['price', 'total_limit', 'duration_min'].includes(k) ? 3 : ['title', 'category'].includes(k) ? 1 : ['steps', 'step_link', 'bulk_links', 'bulk_step'].includes(k) ? 2 : ['ac_url', 'ac_text', 'ac_texts', 'daily_limit', 'min_seconds', 'repeat_hours', 'per_user_limit', 'hold_days', 'min_quality'].includes(k) ? 4 : e.step; e.step = s; drawWiz(); if (s === 4) openGrp(k); } }
+  } catch (err) { btn.disabled = false; if (err.data && err.data.field) { const k = err.data.field, s = ['price', 'total_limit', 'duration_min'].includes(k) ? 3 : ['title', 'category'].includes(k) ? 1 : ['steps', 'step_link', 'bulk_links', 'bulk_step', 'ac_url', 'ac_text', 'ac_texts'].includes(k) ? 2 : ['daily_limit', 'min_seconds', 'repeat_hours', 'per_user_limit', 'hold_days', 'min_quality'].includes(k) ? 4 : e.step; e.step = s; drawWiz(); if (s === 4) openGrp(k); } }
 }
 
 // ---------------------------------------------------------------- события
@@ -2572,7 +2585,7 @@ document.addEventListener('click', async (e) => {
       el.disabled = true;
       try { await api('/api/staff/tasks', { method: 'POST', body: d }); haptic('ok'); toast(d.status === 'active' ? 'Опубликовано. Задание уже в ленте' : 'Сохранено в черновики');
         document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff'; }
-      catch (e2) { el.disabled = false; if (e2.data && e2.data.field) { const k = { steps: 'instruction', step_link: 'link', total_limit: 'total' }[e2.data.field] || e2.data.field; const x = document.querySelector(`[data-qerr="${k}"]`); if (x) x.textContent = 'Проверь это поле'; } } }
+      catch (e2) { el.disabled = false; if (e2.data && e2.data.field) { const k = { steps: 'instruction', step_link: 'link', ac_url: 'link', ac_texts: 'texts', total_limit: 'total' }[e2.data.field] || e2.data.field; const x = document.querySelector(`[data-qerr="${k}"]`); if (x) x.textContent = 'Проверь это поле'; } } }
     else if (act === 'wtotal') { document.getElementById('f_total_limit').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
     else if (act === 'wdur') { document.getElementById('f_duration_min').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
     else if (act === 'gate-sw') { syncSteps(); const st = state.edit.steps[+el.dataset.i]; st.gate = !st.gate; drawSteps(); haptic(); draftSave(); toast(st.gate ? 'Approve включён: следующий этап — после твоего «ок»' : 'Approve выключен'); }
@@ -2610,8 +2623,8 @@ document.addEventListener('click', async (e) => {
       if (link) U.value = link;
       if (txt && !state.edit.texts.some((x) => x.trim() === txt.trim())) { const e = state.edit.texts.findIndex((x) => !x.trim()); if (e >= 0) state.edit.texts[e] = txt; else state.edit.texts.push(txt); drawTexts(); }
       toast(link || txt ? 'Взял из этапов — проверь' : 'В этапах нет ссылки на заведение в картах и текста для копирования'); draftSave(); }
-    else if (act === 'tx-add') { syncTexts(); state.edit.texts.push(''); drawTexts(); const n = document.querySelector(`[data-tx="${state.edit.texts.length - 1}"]`); if (n) n.focus(); }
-    else if (act === 'tx-del') { syncTexts(); state.edit.texts.splice(+el.dataset.i, 1); drawTexts(); draftSave(); }
+    else if (act === 'tx-add') { syncTexts(); state.edit.texts.push(''); drawTexts(); drawAcHint(); const n = document.querySelector(`[data-tx="${state.edit.texts.length - 1}"]`); if (n) n.focus(); }
+    else if (act === 'tx-del') { syncTexts(); state.edit.texts.splice(+el.dataset.i, 1); drawTexts(); draftSave(); drawAcHint(); }
     else if (['ac-set', 'ac-wait', 'ac-limit', 'ac-sim'].includes(act)) { const key = { 'ac-set': 'mode', 'ac-wait': 'wait', 'ac-limit': 'limit', 'ac-sim': 'similarity' }[act];
       await api('/api/staff/autocheck/agent', { body: { [key]: el.dataset.v } }); state.acOpen = true; haptic('ok'); viewStaff(); }
     else if (act === 'ac-renew') { if (!(await confirmTg('Сделать новый токен? Старый перестанет работать — на компьютере нужно будет заново выполнить setup.'))) return; await api('/api/staff/autocheck/agent', { body: { renew: true } }); toast('Новый токен готов'); state.acOpen = true; viewStaff(); }

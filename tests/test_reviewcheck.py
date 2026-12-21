@@ -93,9 +93,12 @@ async def test_flow_72h_notifies_never_accepts():
         await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN), "role": "manager"})
         base = {"title": "Отзыв о кофейне", "category": "Отзывы", "price": "100", "status": "active", "min_seconds": 0,
                 "per_user_limit": 3, "steps": [{"title": "Скрин отзыва", "instruction": "", "proof": "text"}]}
-        # поля проверяются: не карточка заведения / без текста — ошибка
-        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": "https://2gis.ru/moscow", "ac_text": TEXT})
+        # ссылка задания — любая; не ссылка — ошибка; короткий текст — ошибка
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": "просто текст", "ac_text": TEXT})
         assert st == 400 and r["field"] == "ac_url"
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "title": "Сайт", "ac_url": "https://example.com/app"})
+        assert st == 200 and r["task"]["ac_url"] == "https://example.com/app"
+        site_task = r["task"]["id"]
         st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_text": "коротко"})
         assert st == 400 and r["field"] == "ac_texts"
         st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_texts": [TEXT, TEXT2]})
@@ -109,14 +112,17 @@ async def test_flow_72h_notifies_never_accepts():
             token = await RC.agent_token(s)
             await s.commit()
         sids = []
-        for t in (tid, tid, plain):
+        for t in (tid, tid, plain, site_task):
             await call(WORKER, "POST", f"/api/tasks/{t}/start", json={})
+            if t == site_task:  # ссылка задания видна исполнителю кнопкой в этапе
+                _, me = await call(WORKER, "GET", "/api/me")
+                assert me["current"]["task"]["steps"][0]["link"] == "https://example.com/app"
             await call(WORKER, "POST", "/api/current/step", data=FormData({"text": "Готово, отзыв опубликовал"}))
             async with sm() as s:
                 sids.append((await s.execute(select(Submission.id).order_by(Submission.id.desc()))).scalars().first())
         async with sm() as s:
             rows = (await s.execute(select(ReviewCheck))).scalars().all()
-            assert sorted(r.submission_id for r in rows) == sids[:2]  # третье — без полей
+            assert sorted(r.submission_id for r in rows) == sids[:2]  # третье — без полей, четвёртое — ссылка не на карты
             assert sorted(r.text for r in rows) == sorted([TEXT, TEXT2])  # у каждого — свой текст из пула
             assert all(r.label == "72h" and r.mode == "text" and
                        r.url.endswith("/167852790123/reviews/") for r in rows)

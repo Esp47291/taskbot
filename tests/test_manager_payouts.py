@@ -289,12 +289,10 @@ async def test_bulk_create_by_links():
         got = []
         for t in lst["tasks"]:
             _, full = await call(ADMIN, "GET", f"/api/staff/tasks/{t['id']}")
-            got.append(full["task"]["steps"][0]["link"])
+            got.append(full["task"]["ac_url"])  # ссылка из списка — «Ссылка» задания
         assert sorted(got) == ["https://yandex.ru/maps/org/1", "https://yandex.ru/maps/org/2"]
         st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={**base, "bulk_links": ["не ссылка"]})
         assert st == 400 and r.get("field") == "bulk_links"
-        st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={**base, "bulk_links": ["https://a.ru"], "bulk_step": 5})
-        assert st == 400
         st, r = await call(ADMIN, "POST", "/api/staff/tasks", json=base)
         assert st == 200 and r["created"] == 1
     finally:

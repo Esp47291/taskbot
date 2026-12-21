@@ -142,8 +142,9 @@ async def step_message(session, sub: Submission, task: Task) -> tuple[str, objec
     copy_text = st.copy_text
     if pool and mine and copy_text and S.in_pool(copy_text, pool):  # общий текст → тот, что выдан этому исполнителю
         copy_text = mine
-    if st.link:
-        extra += f"\n\n🔗 <a href=\"{h(st.link)}\">Открыть ссылку</a>\n<code>{h(st.link)}</code>"
+    link = st.link or (task.ac_url or "").strip()  # ссылка задания — в каждом этапе без своей
+    if link:
+        extra += f"\n\n🔗 <a href=\"{h(link)}\">Открыть ссылку</a>\n<code>{h(link)}</code>"
     if copy_text:
         extra += f"\n\n📋 Скопируй (нажми на текст):\n<code>{h(copy_text)}</code>"
     elif pool and mine and not any(x.copy_text and S.in_pool(x.copy_text, pool) for x in steps):
