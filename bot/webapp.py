@@ -1067,7 +1067,7 @@ async def cd_general_json(session) -> dict:
 def _validate_task(data: dict, partial: bool) -> dict:
     out = {}
     if "ac_url" in data or "ac_text" in data or "ac_texts" in data:
-        # отзыв на Яндекс Картах: ссылка на заведение (для автопроверки) и пул текстов — каждому исполнителю свой
+        # отзыв на картах (Яндекс / 2ГИС / Google): ссылка на заведение (для автопроверки) и пул текстов — каждому исполнителю свой
         url = str(data.get("ac_url") or "").strip()[:500]
         raw = data.get("ac_texts")
         if raw is None:

@@ -31,8 +31,44 @@ def test_links_and_text():
     assert RC.org_url("https://yandex.ru/maps/org/167852790123/reviews?reviews%5BpublicId%5D=x") == \
         "https://yandex.ru/maps/org/167852790123/reviews/"
     assert RC.valid_org_link(ORG) and RC.valid_org_link("https://yandex.ru/maps/-/CDqZaB1x")
-    assert not RC.valid_org_link("https://2gis.ru/moscow/firm/1") and not RC.valid_org_link("https://yandex.ru/search/?text=x")
+    assert RC.valid_org_link("https://2gis.ru/moscow/firm/1") and not RC.valid_org_link("https://yandex.ru/search/?text=x")
+    assert not RC.valid_org_link("https://2gis.ru/moscow") and not RC.valid_org_link("https://example.com/maps/place/x")
     assert RC.norm_text("Ёлки, ПАЛКИ!!") == "елки палки"
+
+
+async def test_2gis_and_google_checks_carry_platform():
+    from bot import services as S
+    from bot.db import Task, User
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    async with sm() as s:
+        await S.set_setting(s, "review_autocheck", "1")
+        s.add(User(id=WORKER, full_name="Исп"))
+        await s.flush()
+        for url, plat, page in (("https://2gis.ru/kazan/firm/70000001012345678/49.1,55.7", "2gis",
+                                 "https://2gis.ru/kazan/firm/70000001012345678/tab/reviews"),
+                                ("https://maps.app.goo.gl/AbCdEf123", "google", "https://maps.app.goo.gl/AbCdEf123")):
+            t = Task(title="Отзыв", category="Отзывы", price=Decimal(10), status="active", instruction="", proof_type="any",
+                     ac_url=url, ac_text=TEXT)
+            s.add(t)
+            await s.flush()
+            sub = Submission(task_id=t.id, user_id=WORKER, reward=Decimal(10), status="submitted", submitted_at=S.utcnow())
+            s.add(sub)
+            await s.flush()
+            assert await RC.schedule_submit(s, sub)
+            chk = (await s.execute(select(ReviewCheck).where(ReviewCheck.submission_id == sub.id))).scalar_one()
+            assert chk.platform == plat and chk.url == page
+            chk.due_at = S.utcnow() - timedelta(minutes=1)
+        await s.flush()
+        got = await RC.claim(s, "home")
+        assert sorted(c["platform"] for c in got) == ["2gis", "google"]
+        # капча у 2ГИС — повтор через час той же площадкой
+        c2 = next(c for c in got if c["platform"] == "2gis")
+        await RC.submit(s, c2["id"], "home", {"result": "captcha"}, None)
+        again = (await s.execute(select(ReviewCheck).where(ReviewCheck.result.is_(None), ReviewCheck.platform == "2gis"))).scalars().all()
+        assert len(again) == 1
+        assert RC.where("2gis") == "в 2ГИС" and RC.where("google") == "на Google Картах"
+    await engine.dispose()
 
 
 async def test_flow_72h_notifies_never_accepts():
@@ -57,8 +93,8 @@ async def test_flow_72h_notifies_never_accepts():
         await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN), "role": "manager"})
         base = {"title": "Отзыв о кофейне", "category": "Отзывы", "price": "100", "status": "active", "min_seconds": 0,
                 "per_user_limit": 3, "steps": [{"title": "Скрин отзыва", "instruction": "", "proof": "text"}]}
-        # поля проверяются: не Яндекс / без текста — ошибка
-        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": "https://2gis.ru/moscow/firm/1", "ac_text": TEXT})
+        # поля проверяются: не карточка заведения / без текста — ошибка
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": "https://2gis.ru/moscow", "ac_text": TEXT})
         assert st == 400 and r["field"] == "ac_url"
         st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_text": "коротко"})
         assert st == 400 and r["field"] == "ac_texts"

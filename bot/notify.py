@@ -402,6 +402,7 @@ async def rules_first_time(bot: Bot, session, user_id: int, task: Task | None) -
 
 async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> None:
     """Итог автопроверки отзыва — менеджеру задания (или админам). Бот ничего не принимает сам."""
+    from . import reviewcheck as RC
     sub = await session.get(Submission, chk.submission_id)
     task = await session.get(Task, sub.task_id) if sub else None
     if not sub or not task:
@@ -414,7 +415,8 @@ async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> N
         "hold_found": T.AC_HOLD_FOUND, "hold_missing": T.AC_HOLD_MISSING,
     }[kind]
     text = head.format(title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker),
-                       hours=hours, score=score, note=h(chk.note or ""))
+                       hours=hours, score=score, note=h(chk.note or ""),
+                       where=RC.where(chk.platform))
     rows = []
     if sub.status == "submitted":
         rows.append([kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")])

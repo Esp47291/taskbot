@@ -1,6 +1,6 @@
-"""Автопроверка отзывов на Яндекс Картах.
+"""Автопроверка отзывов на картах: Яндекс Карты, 2ГИС, Google Карты.
 
-Менеджер при публикации задания заполняет два поля: ссылку на заведение в Яндекс Картах и текст отзыва.
+Менеджер при публикации задания заполняет два поля: ссылку на заведение и тексты отзывов.
 Через 72 часа после того, как исполнитель сдал отчёт (отзыв на картах к этому времени уже «отлежался»),
 агент — программа с обычным браузером на компьютере админа — открывает отзывы заведения, ставит
 «По новизне», листает последние 50–200 и ищет текст по сходству (опечатки и мелкие правки не мешают).
@@ -28,20 +28,70 @@ SOON = timedelta(hours=1)  # капча / ошибка — повторить ч
 MAX_SOON = 3
 
 
+PLATFORMS = {"yandex": "Яндекс Картах", "2gis": "2ГИС", "google": "Google Картах"}
+
+
 def is_yandex(url: str) -> bool:
     u = urlparse(url or "")
     host, path = (u.hostname or "").lower(), u.path.lower()
-    return ("yandex." in host and "/maps" in path) or host.startswith("maps.yandex")
+    return ("yandex." in host and "/maps" in path) or host.startswith("maps.yandex") or (host in ("ya.ru", "www.ya.ru") and "/maps" in path)
+
+
+def is_2gis(url: str) -> bool:
+    host = (urlparse(url or "").hostname or "").lower()
+    return host == "go.2gis.com" or bool(re.match(r"^(www\.)?2gis\.[a-z]{2,3}$", host))
+
+
+def is_google(url: str) -> bool:
+    u = urlparse(url or "")
+    host, path = (u.hostname or "").lower(), u.path.lower()
+    if host == "maps.app.goo.gl" or (host == "goo.gl" and path.startswith("/maps")):
+        return True
+    return bool(re.match(r"^(www\.|maps\.)?google\.[a-z.]{2,6}$", host)) and (path.startswith("/maps") or host.startswith("maps."))
+
+
+def platform_of(url: str) -> str | None:
+    if is_yandex(url):
+        return "yandex"
+    if is_2gis(url):
+        return "2gis"
+    if is_google(url):
+        return "google"
+    return None
+
+
+def where(platform: str | None) -> str:
+    """«на Яндекс Картах» / «в 2ГИС» / «на Google Картах» — для текстов менеджеру."""
+    return {"2gis": "в 2ГИС"}.get(platform or "", "на " + PLATFORMS.get(platform or "", "картах"))
 
 
 def org_url(url: str) -> str:
-    """Страница отзывов заведения из любой ссылки на него в Яндекс Картах."""
-    m = re.search(r"(/maps/org/(?:[^/]+/)?\d+)", urlparse(url).path)
-    return f"https://yandex.ru{m.group(1)}/reviews/" if m else url  # короткую /maps/-/… агент раскроет сам
+    """Страница отзывов заведения из любой ссылки на него. Короткие ссылки агент раскроет сам."""
+    u = urlparse(url)
+    p = platform_of(url)
+    if p == "yandex":
+        m = re.search(r"(/maps/org/(?:[^/]+/)?\d+)", u.path)
+        return f"https://yandex.ru{m.group(1)}/reviews/" if m else url
+    if p == "2gis":
+        m = re.search(r"^(/[^/]+)?/firm/(\d+)", u.path)
+        if m:
+            return f"https://{u.hostname}{m.group(1) or ''}/firm/{m.group(2)}/tab/reviews"
+        return url
+    return url  # Google: открываем карточку как есть, агент сам нажмёт «Отзывы»
 
 
 def valid_org_link(url: str) -> bool:
-    return is_yandex(url) and (bool(re.search(r"/maps/org/(?:[^/]+/)?\d+", urlparse(url).path)) or "/maps/-/" in url)
+    """Ссылка именно на заведение, а не на карту вообще."""
+    u = urlparse(url or "")
+    p = platform_of(url)
+    if p == "yandex":
+        return bool(re.search(r"/maps/org/(?:[^/]+/)?\d+", u.path)) or "/maps/-/" in url
+    if p == "2gis":
+        return u.hostname == "go.2gis.com" and len(u.path) > 2 or bool(re.search(r"/firm/\d+", u.path))
+    if p == "google":
+        host = (u.hostname or "").lower()
+        return host in ("maps.app.goo.gl", "goo.gl") and len(u.path) > 6 or "/maps/place/" in u.path or "cid=" in (u.query or "")
+    return False
 
 
 def norm_text(t: str) -> str:
@@ -67,9 +117,10 @@ def target_of(task: Task | None, sub: Submission | None = None) -> dict | None:
     text = (sub.review_text if sub is not None and sub.review_text else None) or (task.ac_text if task else "")
     if not task or not (task.ac_url or "").strip() or len(norm_text(text or "")) < TEXT_MIN:
         return None
-    if not is_yandex(task.ac_url):
+    platform = platform_of(task.ac_url.strip())
+    if not platform:
         return None
-    return {"url": org_url(task.ac_url.strip()), "text": text.strip()[:2000]}
+    return {"url": org_url(task.ac_url.strip()), "text": text.strip()[:2000], "platform": platform}
 
 
 async def review_link(session: AsyncSession, sub: Submission) -> str | None:
@@ -92,7 +143,7 @@ async def schedule_submit(session: AsyncSession, sub: Submission) -> bool:
         ReviewCheck.submission_id == sub.id, ReviewCheck.result.is_(None)))).scalars().all()
     for o in old:
         await session.delete(o)
-    session.add(ReviewCheck(submission_id=sub.id, url=t["url"][:600], platform="yandex", mode="text",
+    session.add(ReviewCheck(submission_id=sub.id, url=t["url"][:600], platform=t["platform"], mode="text",
                             text=t["text"], due_at=S.utcnow() + wait, label="72h"))
     await session.flush()
     return True
@@ -105,7 +156,7 @@ async def hold_check_now(session: AsyncSession, sub: Submission) -> bool:
     t = target_of(await session.get(Task, sub.task_id), sub)
     if not t:
         return False
-    session.add(ReviewCheck(submission_id=sub.id, url=t["url"][:600], platform="yandex", mode="text",
+    session.add(ReviewCheck(submission_id=sub.id, url=t["url"][:600], platform=t["platform"], mode="text",
                             text=t["text"], due_at=S.utcnow(), label="hold"))
     return True
 
@@ -127,7 +178,7 @@ async def claim(session: AsyncSession, agent: str, limit: int = 5) -> list[dict]
         r.claimed_at = now
     scan = min(200, max(20, int(await S.get_num(session, "review_scan_limit") or 100)))
     sim = min(95, max(50, int(await S.get_num(session, "review_similarity") or 80)))
-    return [{"id": r.id, "url": r.url, "platform": "yandex", "label": r.label, "mode": "text", "text": r.text,
+    return [{"id": r.id, "url": r.url, "platform": r.platform or platform_of(r.url) or "yandex", "label": r.label, "mode": "text", "text": r.text,
              "limit": scan, "similarity": sim} for r in rows]
 
 
@@ -160,7 +211,7 @@ async def submit(session: AsyncSession, chk_id: int, agent: str, data: dict, pho
         tries = (await session.execute(select(func.count(ReviewCheck.id)).where(
             ReviewCheck.submission_id == sub.id, ReviewCheck.label == chk.label))).scalar_one()
         if tries <= MAX_SOON:
-            session.add(ReviewCheck(submission_id=sub.id, url=chk.url, platform="yandex", mode="text", text=chk.text,
+            session.add(ReviewCheck(submission_id=sub.id, url=chk.url, platform=chk.platform, mode="text", text=chk.text,
                                     due_at=S.utcnow() + SOON, label=chk.label))
         return chk, None
     if chk.label == "hold":
@@ -168,7 +219,7 @@ async def submit(session: AsyncSession, chk_id: int, agent: str, data: dict, pho
     if chk.result == "found":
         return chk, "found" if sub.status == "submitted" else None  # уже принят и на месте — писать незачем
     if chk.label == "72h":  # не нашёл — модерация бывает долгой: ещё раз через сутки
-        session.add(ReviewCheck(submission_id=sub.id, url=chk.url, platform="yandex", mode="text", text=chk.text,
+        session.add(ReviewCheck(submission_id=sub.id, url=chk.url, platform=chk.platform, mode="text", text=chk.text,
                                 due_at=S.utcnow() + RETRY_AFTER, label="retry"))
         return chk, None
     if sub.status == "approved" and not sub.autocheck_gone_at:

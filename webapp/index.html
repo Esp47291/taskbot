@@ -904,6 +904,8 @@ const nick = (p) => esc(p.name || '') + (p.username ? ' · @' + esc(p.username) 
 const idBtn = (id) => `<button type="button" class="idchip" data-action="copy" data-v="${id}" aria-label="Скопировать ID ${id}">ID ${id}</button>`;
 const unTxt = (u) => u ? `<a href="https://t.me/${esc(u)}" data-link="https://t.me/${esc(u)}" style="color:var(--accent);font-weight:600">@${esc(u)}</a>` : '<span class="muted">без юзернейма</span>';
 const whoLine = (p) => `<span class="row wrap small" style="gap:4px 8px;align-items:center">${unTxt(p.username)}${p.id ? idBtn(p.id) : ''}</span>`;
+// ссылка на карточку заведения, которую умеет проверять агент (как valid_org_link на сервере)
+const acLinkOk = (u) => /^https?:\/\/(www\.)?((yandex\.[a-z]{2,3}|ya\.ru)\/maps\/(org\/[^\s]*\d|-\/)|2gis\.[a-z]{2,3}\/([^\s\/]+\/)?firm\/\d|go\.2gis\.com\/\w|maps\.app\.goo\.gl\/\w|goo\.gl\/maps\/\w|(maps\.)?google\.[a-z.]{2,6}\/maps\/place\/)/i.test(u || '') || /^https?:\/\/(www\.|maps\.)?google\.[a-z.]{2,6}\/(maps)?.*[?&]cid=\d/i.test(u || '');
 const nickId = (p) => nick(p) + (p && p.id ? ` · <span class="mono">ID ${p.id}</span>` : '');
 // шапка чата: по какому заданию пишет исполнитель и что с ним сейчас
 const SUB_STATE = { in_progress: ['выполняет', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принято', 'ok'], rejected: ['отклонено', 'bad'], cancelled: ['отказался', ''], expired: ['время вышло', ''] };
@@ -1468,7 +1470,7 @@ async function autocheckCard() {
   const row = (label, ctl) => `<div class="col" style="gap:6px"><span class="small" style="font-weight:600">${label}</span>${ctl}</div>`;
   const c = d.counts, pct = (n) => d.total ? Math.round(n / d.total * 100) + '%' : '—';
   const last = d.last.slice(0, 10).map((x) => `<div class="row between tiny" style="gap:8px;align-items:center">${x.photo ? `<img data-att="${esc(x.photo)}" data-action="zoom" alt="Скрин" style="width:44px;height:32px;object-fit:cover;border-radius:6px;background:var(--line);flex:0 0 auto">` : ''}<a href="${esc(x.url)}" data-link="${esc(x.url)}" style="color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1">${esc(x.task)}</a><span style="flex:0 0 auto">${AC_LABEL[x.label] || ''} · ${AC_NAMES[x.result] || x.result}${x.score ? ' ' + x.score + '%' : ''}</span></div>`).join('');
-  return `<details class="card col grp" ${state.acOpen ? 'open' : ''} id="acBox" style="gap:10px" ontoggle="state.acOpen = this.open"><summary><b>🔎 Автопроверка Яндекс Карт</b><span class="tiny muted">${d.mode ? (d.due_now ? d.due_now + ' ждут агента' : d.pending ? d.pending + ' в очереди' : 'включена') : 'выключена'}</span></summary>
+  return `<details class="card col grp" ${state.acOpen ? 'open' : ''} id="acBox" style="gap:10px" ontoggle="state.acOpen = this.open"><summary><b>🔎 Автопроверка отзывов</b><span class="tiny muted">${d.mode ? (d.due_now ? d.due_now + ' ждут агента' : d.pending ? d.pending + ' в очереди' : 'включена') : 'выключена'}</span></summary>
     <span class="small muted" style="line-height:1.45;margin-top:8px;display:block">Через ${d.wait_hours} ч после сдачи отчёта агент на твоём компьютере открывает отзывы заведения, ставит «По новизне» и ищет текст по сходству. Нашёл — менеджеру (или тебе) приходит скрин и кнопка «Принять». Сам бот ничего не принимает. Проверяются только задания, где заполнен блок «Автопроверка отзыва».</span>
     ${row('Автопроверка', seg('ac-set', d.mode ? 1 : 0, [[1, 'Вкл'], [0, 'Выкл']]))}
     ${row('Проверять через', seg('ac-wait', d.wait_hours, [[48, '48 ч'], [72, '72 ч'], [96, '96 ч']]))}
@@ -1992,9 +1994,9 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
             <span class="hint">Для отзывов: после принятия деньги ждут этот срок. Потом попросим у исполнителя свежий скрин (а если заполнена автопроверка ниже — бот и сам поищет отзыв) — ты решаешь, на месте ли отзыв. Удалён — оплату спишем</span></div>
       </div>
       <div class="card col" style="gap:10px">
-        <div class="col" style="gap:4px"><b>🔎 Отзыв на Яндекс Картах: тексты и автопроверка</b>
+        <div class="col" style="gap:4px"><b>🔎 Отзыв на картах: тексты и автопроверка</b>
           <span class="hint" style="margin:0">Добавь несколько готовых текстов — каждый исполнитель получит свой. Если отчёт отклонят, его текст больше не выдаётся: задание снова откроется, и следующий исполнитель получит следующий текст. С ссылкой на заведение бот ещё и сам проверит отзыв через 72 ч и пришлёт тебе скрин с кнопкой «Принять».</span></div>
-        <label class="f"><span>Ссылка на заведение в Яндекс Картах</span><input type="text" inputmode="url" id="f_ac_url" value="${esc(t.ac_url || '')}" placeholder="https://yandex.ru/maps/org/…" autocomplete="off" spellcheck="false"><span class="err" data-err="ac_url"></span><span class="hint">Нужна для автопроверки. Без неё тексты всё равно раздаются по одному на исполнителя.</span></label>
+        <label class="f"><span>Ссылка на заведение: Яндекс Карты, 2ГИС или Google Карты</span><input type="text" inputmode="url" id="f_ac_url" value="${esc(t.ac_url || '')}" placeholder="yandex.ru/maps/org/… · 2gis.ru/…/firm/… · maps.app.goo.gl/…" autocomplete="off" spellcheck="false"><span class="err" data-err="ac_url"></span><span class="hint">Нужна для автопроверки — ссылка именно на карточку заведения. Без неё тексты всё равно раздаются по одному на исполнителя.</span></label>
         ${t.texts ? `<span class="small" style="color:${t.texts.free ? 'var(--ink2)' : 'var(--warn)'}">Свободно текстов: ${t.texts.free} из ${t.texts.total}${t.texts.free ? '' : ' — задание никто не видит, добавь новые'}</span>` : ''}
         <div class="col" style="gap:10px" id="acTexts"></div>
         <span class="err" data-err="ac_texts"></span>
@@ -2075,7 +2077,7 @@ function wizCheck(n) {
     if (!(parseFloat(v('price').replace(',', '.')) > 0)) errs.push(['price', 'Укажи сумму для исполнителя']);
     syncTexts();
     const au = v('ac_url').trim(), tx = state.edit.texts.map((x) => x.trim()).filter(Boolean);
-    if (au && !/^https?:\/\/(www\.)?(yandex\.(ru|com|by|kz)|ya\.ru)\/maps\/(org\/|-\/)/i.test(au)) errs.push(['ac_url', 'Нужна ссылка на заведение в Яндекс Картах: yandex.ru/maps/org/…']);
+    if (au && !acLinkOk(au)) errs.push(['ac_url', 'Нужна ссылка на карточку заведения: yandex.ru/maps/org/…, 2gis.ru/город/firm/… или ссылка «Поделиться» из Google Карт']);
     const short = tx.findIndex((x) => x.replace(/[^\p{L}\p{N}]+/gu, '').length < 20);
     if (short >= 0) errs.push(['ac_texts', `Текст ${state.edit.texts.findIndex((x) => x.trim() === tx[short]) + 1} слишком короткий — нужно хотя бы одно-два предложения`]);
     else if (au && !tx.length) errs.push(['ac_texts', 'Добавь хотя бы один текст отзыва — по нему бот найдёт отзыв']);
@@ -2404,10 +2406,10 @@ document.addEventListener('click', async (e) => {
       if (!cat) { toast('Впиши название сферы'); return; }
       el.disabled = true; try { await api('/api/staff/rules', { body: { category: cat, text: document.getElementById('rule' + i).value } }); haptic('ok'); toast('Правила сохранены'); viewStaff(); } finally { el.disabled = false; } }
     else if (act === 'ac-from-steps') { syncSteps(); syncTexts(); const st = state.edit.steps, U = document.getElementById('f_ac_url');
-      const link = st.map((x) => x.link || '').find((l) => /yandex\.[a-z]+\/maps\//i.test(l)), txt = st.map((x) => x.copy_text || '').sort((a, b) => b.length - a.length)[0];
+      const link = st.map((x) => x.link || '').find(acLinkOk), txt = st.map((x) => x.copy_text || '').sort((a, b) => b.length - a.length)[0];
       if (link) U.value = link;
       if (txt && !state.edit.texts.some((x) => x.trim() === txt.trim())) { const e = state.edit.texts.findIndex((x) => !x.trim()); if (e >= 0) state.edit.texts[e] = txt; else state.edit.texts.push(txt); drawTexts(); }
-      toast(link || txt ? 'Взял из этапов — проверь' : 'В этапах нет ссылки на Яндекс Карты и текста для копирования'); draftSave(); }
+      toast(link || txt ? 'Взял из этапов — проверь' : 'В этапах нет ссылки на заведение в картах и текста для копирования'); draftSave(); }
     else if (act === 'tx-add') { syncTexts(); state.edit.texts.push(''); drawTexts(); const n = document.querySelector(`[data-tx="${state.edit.texts.length - 1}"]`); if (n) n.focus(); }
     else if (act === 'tx-del') { syncTexts(); state.edit.texts.splice(+el.dataset.i, 1); drawTexts(); draftSave(); }
     else if (['ac-set', 'ac-wait', 'ac-limit', 'ac-sim'].includes(act)) { const key = { 'ac-set': 'mode', 'ac-wait': 'wait', 'ac-limit': 'limit', 'ac-sim': 'similarity' }[act];

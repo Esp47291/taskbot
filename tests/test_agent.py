@@ -137,6 +137,103 @@ async def test_check_text_scrolls_and_sorts():
 
 
 
+# 2ГИС: незнакомые (перемешанные) классы, длинный текст обрезан и раскрывается «Читать целиком», сортировка «Сначала новые»
+GIS = """<!doctype html><html><body style="margin:0">
+<div class="_x1"><span class="_q9">По умолчанию</span><div class="_m2" style="display:none"><span class="_o3">Сначала новые</span></div></div>
+<div class="_p7" style="height:420px;overflow-y:auto"><div class="_l5"></div></div>
+<script>
+const all = __REVIEWS__; let order = 'default', shown = 0; const list = document.querySelector('._l5');
+function data() { return order === 'new' ? [...all].sort((a, b) => b.t - a.t) : all; }
+function more() { for (const r of data().slice(shown, shown + 8)) {
+  const el = document.createElement('div'); el.className = '_c' + Math.random().toString(36).slice(2, 7); el.style.height = '130px';
+  const cut = r.x.length > 60 ? r.x.slice(0, 60) : r.x;
+  el.innerHTML = '<div class="_a8">' + r.a + '</div><div class="_t4"><a class="_w1">' + cut + '</a>' + (cut !== r.x ? ' <span class="_e6">Читать целиком</span>' : '') + '</div>';
+  const e = el.querySelector('._e6'); if (e) e.onclick = () => { el.querySelector('._w1').textContent = r.x; e.remove(); };
+  list.appendChild(el); } shown += 8; }
+setTimeout(more, 300);
+document.querySelector('._p7').addEventListener('scroll', (e) => { const p = e.target; if (p.scrollTop + p.clientHeight >= p.scrollHeight - 5) setTimeout(more, 200); });
+document.querySelector('._q9').onclick = () => { document.querySelector('._m2').style.display = 'block'; };
+document.querySelector('._o3').onclick = () => { order = 'new'; shown = 0; list.innerHTML = ''; document.querySelector('._m2').style.display = 'none'; more(); };
+</script></body></html>"""
+
+# Google Карты: отзывы во вкладке «Отзывы», сортировка — кнопка без подписи и меню, «Ещё» раскрывает текст
+GOOGLE = """<!doctype html><html><body style="margin:0">
+<div role="tablist"><button role="tab" aria-label="Обзор">Обзор</button><button role="tab" aria-label="Отзывы о «Кофе»">Отзывы</button></div>
+<div id="rv" style="display:none"><button aria-label="Сортировать отзывы">⇅</button>
+<div id="menu" role="menu" style="display:none"><div role="menuitemradio">Самые релевантные</div><div role="menuitemradio" id="nw">Сначала новые</div></div>
+<div class="m6QErb" style="height:420px;overflow-y:auto"><div id="list"></div></div></div>
+<script>
+const all = __REVIEWS__; let order = 'default', shown = 0; const list = document.getElementById('list');
+function data() { return order === 'new' ? [...all].sort((a, b) => b.t - a.t) : all; }
+function more() { for (const r of data().slice(shown, shown + 10)) {
+  const el = document.createElement('div'); el.className = 'jftiEf'; el.dataset.reviewId = 'r' + r.t; el.setAttribute('aria-label', r.a); el.style.height = '120px';
+  const cut = r.x.length > 70 ? r.x.slice(0, 70) + '…' : r.x;
+  el.innerHTML = '<div>' + r.a + '</div><span class="wiI7pd">' + cut + '</span>' + (cut !== r.x ? '<button class="w8nwRe">Ещё</button>' : '');
+  const b = el.querySelector('button'); if (b) b.onclick = () => { el.querySelector('.wiI7pd').textContent = r.x; b.remove(); };
+  list.appendChild(el); } shown += 10; }
+document.querySelector('[aria-label^="Отзывы"]').onclick = () => { document.getElementById('rv').style.display = 'block'; if (!shown) setTimeout(more, 300); };
+document.querySelector('.m6QErb').addEventListener('scroll', (e) => { const p = e.target; if (p.scrollTop + p.clientHeight >= p.scrollHeight - 5) setTimeout(more, 200); });
+document.querySelector('[aria-label="Сортировать отзывы"]').onclick = () => { document.getElementById('menu').style.display = 'block'; };
+document.getElementById('nw').onclick = () => { order = 'new'; shown = 0; list.innerHTML = ''; document.getElementById('menu').style.display = 'none'; more(); };
+</script></body></html>"""
+
+LONG = MINE + ", а ещё там уютные кресла у окна и тихая музыка, можно спокойно поработать с ноутбуком пару часов"
+
+
+async def site(tpl: str, path: str, mine_at: int | None):
+    import json
+    revs = [{"a": f"Гость {i}", "x": f"Обычный отзыв номер {i}, всё было неплохо, но ничего особенного, обслуживание среднее.", "t": i}
+            for i in range(50)]
+    if mine_at is not None:
+        revs.insert(mine_at, {"a": "Исполнитель", "x": LONG, "t": 999})
+    page = tpl.replace("__REVIEWS__", json.dumps(revs, ensure_ascii=False))
+
+    async def h(request):
+        return web.Response(text=page, content_type="text/html")
+    app = web.Application()
+    app.router.add_get(path, h)
+    srv = TestServer(app)
+    await srv.start_server()
+    return srv
+
+
+def test_platform_links():
+    A = load_agent()
+    assert A.platform_of("https://2gis.ru/moscow/firm/70000001012345678") == "2gis"
+    assert A.reviews_page("https://2gis.ru/moscow/firm/70000001012345678/37.6,55.7?m=1") == "https://2gis.ru/moscow/firm/70000001012345678/tab/reviews"
+    assert A.platform_of("https://maps.app.goo.gl/AbC123") == "google" and A.platform_of("https://www.google.com/maps/place/X") == "google"
+    assert A.platform_of("https://yandex.ru/maps/org/x/1/") == "yandex" and A.platform_of("https://example.com/") is None
+    for u, p in (("https://2gis.ru/moscow/firm/70000001012345678", "2gis"), ("https://go.2gis.com/abc12", "2gis"),
+                 ("https://maps.app.goo.gl/AbCdEf123", "google"), ("https://www.google.ru/maps/place/Coffee/@55,37,17z", "google"),
+                 ("https://yandex.ru/maps/org/kofe/555/", "yandex")):
+        assert RC.valid_org_link(u) and RC.platform_of(u) == p, u
+    for u in ("https://2gis.ru/moscow", "https://google.com/maps/@55,37,12z", "https://yandex.ru/maps/213/moscow/", "https://evil.com/2gis.ru/firm/1"):
+        assert not RC.valid_org_link(u), u
+    assert RC.org_url("https://2gis.kz/almaty/firm/9429940000799999") == "https://2gis.kz/almaty/firm/9429940000799999/tab/reviews"
+
+
+@pytest.mark.skipif(not HAVE_PW or os.environ.get("SKIP_BROWSER") == "1", reason="нет playwright/браузера")
+async def test_check_text_2gis_and_google():
+    from playwright.async_api import async_playwright
+    A = load_agent()
+    gis = await site(GIS, "/moscow/firm/7000/tab/reviews", mine_at=40)
+    gis_none = await site(GIS, "/moscow/firm/7000/tab/reviews", mine_at=None)
+    goo = await site(GOOGLE, "/maps/place/Kofe", mine_at=44)
+    try:
+        async with async_playwright() as pw:
+            b = await pw.chromium.launch()
+            ctx = await b.new_context()
+            r = await A.check_text(ctx, f"http://127.0.0.1:{gis.port}/moscow/firm/7000/tab/reviews", LONG, 100, 80, "2gis")
+            assert r["result"] == "found" and "сначала новые" in r["note"] and r["score"] >= 90, r
+            r = await A.check_text(ctx, f"http://127.0.0.1:{gis_none.port}/moscow/firm/7000/tab/reviews", LONG, 30, 80, "2gis")
+            assert r["result"] == "missing" and r["score"] < 60, r
+            r = await A.check_text(ctx, f"http://127.0.0.1:{goo.port}/maps/place/Kofe", LONG, 100, 80, "google")
+            assert r["result"] == "found" and "сначала новые" in r["note"] and r["score"] >= 90, r
+            await b.close()
+    finally:
+        for x in (gis, gis_none, goo):
+            await x.close()
+
 
 @pytest.mark.skipif(not HAVE_PW or os.environ.get("SKIP_BROWSER") == "1", reason="нет playwright/браузера")
 async def test_agent_once_end_to_end(tmp_path):
