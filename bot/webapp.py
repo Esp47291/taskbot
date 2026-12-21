@@ -186,9 +186,16 @@ async def current_json(session, user_id: int) -> dict | None:
     timeout = int(await S.get_num(session, "task_timeout_min")) or 60
     elapsed = (S.utcnow() - sub.started_at).total_seconds()
     since = (S.utcnow() - max(sub.started_at, sub.revision_at or sub.started_at)).total_seconds()
+    tj = await task_json(session, task, full=True, reveal=True)
+    pool, mine, shown = S.text_pool(task), sub.review_text, False
+    if pool and mine:  # в этапах вместо общего текста — тот, что выдан этому исполнителю
+        for st in tj.get("steps") or []:
+            if st.get("copy_text") and S.in_pool(st["copy_text"], pool):
+                st["copy_text"], shown = mine, True
     return {
         "id": sub.id,
-        "task": await task_json(session, task, full=True, reveal=True),
+        "task": tj,
+        "my_text": mine if mine and not shown else None,
         "step_index": sub.step_index,
         "reward": money(sub.reward),
         "seconds_left": max(0, int(timeout * 60 - since)),
@@ -914,6 +921,7 @@ async def staff_task_json(session, t: Task) -> dict:
         "funnel": await S.step_funnel(session, t),
         "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
         "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t), "hold_days": t.hold_days or 0, "min_quality": t.min_quality or 0, "ac_url": t.ac_url or "", "ac_text": t.ac_text or "",
+        "ac_texts": S.text_pool(t) or ([t.ac_text] if t.ac_text else []), "texts": await S.texts_state(session, t) if S.text_pool(t) else None,
         "cd_hours": t.cd_hours, "cd_scope": t.cd_scope or "title",
         "owner": {"id": owner.id, "name": owner.full_name or "Менеджер", "is_manager": owner.role == "manager"} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
@@ -979,15 +987,30 @@ async def cd_general_json(session) -> dict:
 
 def _validate_task(data: dict, partial: bool) -> dict:
     out = {}
-    if "ac_url" in data or "ac_text" in data:  # автопроверка отзыва: только Яндекс Карты, ссылка на заведение + текст
-        url, text = str(data.get("ac_url") or "").strip()[:500], str(data.get("ac_text") or "").strip()[:2000]
+    if "ac_url" in data or "ac_text" in data or "ac_texts" in data:
+        # отзыв на Яндекс Картах: ссылка на заведение (для автопроверки) и пул текстов — каждому исполнителю свой
+        url = str(data.get("ac_url") or "").strip()[:500]
+        raw = data.get("ac_texts")
+        if raw is None:
+            raw = [data.get("ac_text")] if str(data.get("ac_text") or "").strip() else []
+        if not isinstance(raw, list) or len(raw) > 100:
+            raise ApiError("bad_field", 400, field="ac_texts")
+        texts, seen = [], set()
+        for i, t in enumerate(raw):
+            t = str(t or "").strip()[:2000]
+            if not t:
+                continue
+            if len(RC.norm_text(t)) < RC.TEXT_MIN:
+                raise ApiError("bad_field", 400, field="ac_texts", index=i)
+            if RC.norm_text(t) not in seen:
+                seen.add(RC.norm_text(t))
+                texts.append(t)
         if url and not RC.valid_org_link(url):
             raise ApiError("bad_field", 400, field="ac_url")
-        if url and len(RC.norm_text(text)) < RC.TEXT_MIN:
-            raise ApiError("bad_field", 400, field="ac_text")
-        if text and not url:
-            raise ApiError("bad_field", 400, field="ac_url")
-        out["ac_url"], out["ac_text"] = url, text
+        if url and not texts:
+            raise ApiError("bad_field", 400, field="ac_texts")
+        out["ac_url"], out["ac_text"] = url, (texts[0] if texts else "")
+        out["ac_texts"] = json.dumps(texts, ensure_ascii=False) if texts else ""
     for key, limit in (("title", 128), ("category", 64), ("description", 1500)):
         if key in data or not partial:
             val = str(data.get(key, "")).strip()[:limit]
@@ -1099,7 +1122,8 @@ async def staff_task_create(request: web.Request) -> web.Response:
     raw = await body(request)
     links = _bulk_links(raw.get("bulk_links"))
     ya = [x for x in links if RC.valid_org_link(x)]
-    if links and str(raw.get("ac_text") or "").strip() and not str(raw.get("ac_url") or "").strip() and ya:
+    has_text = str(raw.get("ac_text") or "").strip() or any(str(x or "").strip() for x in (raw.get("ac_texts") or []))
+    if links and has_text and not str(raw.get("ac_url") or "").strip() and ya:
         raw["ac_url"] = ya[0]  # массово + автопроверка: ссылка на заведение берётся из списка
     data = _validate_task(raw, partial=False)
     steps = data.pop("steps")
@@ -1220,6 +1244,7 @@ async def review_json(session, sub: Submission) -> dict:
                    "level": S.LEVELS[(await S.user_level(session, worker.id))["index"]], "flag": flag,
                    "quality": await S.user_quality(session, worker.id)},
         "quality": sub.quality,
+        "review_text": sub.review_text,
         "autocheck": {"result": sub.autocheck, "gone": bool(sub.autocheck_gone_at)} if sub.autocheck else None,
         "similar": similar,
         "owner": await owner_json(session, task),

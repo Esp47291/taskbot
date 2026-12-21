@@ -146,6 +146,30 @@ async def check_holds(bot: Bot, sessionmaker: async_sessionmaker) -> None:
             await notify.hold_check(bot, session, sub)
 
 
+async def texts_out(bot: Bot, sessionmaker: async_sessionmaker) -> None:
+    """Пул текстов отзыва кончился, а задание ещё нужно — один раз пишем менеджеру, чтобы добавил тексты."""
+    async with sessionmaker() as session:
+        tasks = (await session.execute(select(Task).where(Task.status == "active", Task.ac_texts != ""))).scalars().all()
+        out = []
+        for t in tasks:
+            pool = S.text_pool(t)
+            if not pool:
+                continue
+            key = f"texts_out_{t.id}"
+            st = await S.texts_state(session, t)
+            need_more = not t.total_limit or await S.taken_count(session, t) < t.total_limit
+            mark = await S.get_setting(session, key)
+            if st["free"] == 0 and need_more:
+                if mark != str(len(pool)):
+                    await S.set_setting(session, key, str(len(pool)))
+                    out.append(t)
+            elif mark:
+                await S.set_setting(session, key, "")
+        await session.commit()
+        for t in out:
+            await notify.texts_out(bot, session, t)
+
+
 async def announce_autocheck(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     """Один раз: рассказать менеджерам про поля автопроверки в задании."""
     async with sessionmaker() as session:
@@ -268,6 +292,7 @@ def setup_scheduler(bot: Bot, sessionmaker: async_sessionmaker) -> AsyncIOSchedu
     sched.add_job(send_backup, "interval", minutes=60, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(check_holds, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(award_contest, "interval", minutes=30, kwargs=kw, max_instances=1, coalesce=True)
+    sched.add_job(texts_out, "interval", minutes=15, kwargs=kw, max_instances=1, coalesce=True)
     sched.add_job(announce_autocheck, "date", run_date=datetime.now(timezone.utc) + timedelta(minutes=2), kwargs=kw)
     sched.add_job(ensure_training, "date", run_date=datetime.now(timezone.utc) + timedelta(seconds=40), kwargs=kw)
     sched.add_job(cleanup_attachments, "interval", hours=12, kwargs=kw, max_instances=1, coalesce=True,

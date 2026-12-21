@@ -61,13 +61,15 @@ async def agent_token(session: AsyncSession, renew: bool = False) -> str:
     return tok
 
 
-def target_of(task: Task | None) -> dict | None:
-    """Что проверять: только задания с заполненными полями автопроверки (Яндекс Карты + текст)."""
-    if not task or not (task.ac_url or "").strip() or len(norm_text(task.ac_text or "")) < TEXT_MIN:
+def target_of(task: Task | None, sub: Submission | None = None) -> dict | None:
+    """Что проверять: только задания с заполненными полями автопроверки (Яндекс Карты + текст).
+    Если у задания пул текстов — ищем тот текст, который выдали этому исполнителю."""
+    text = (sub.review_text if sub is not None and sub.review_text else None) or (task.ac_text if task else "")
+    if not task or not (task.ac_url or "").strip() or len(norm_text(text or "")) < TEXT_MIN:
         return None
     if not is_yandex(task.ac_url):
         return None
-    return {"url": org_url(task.ac_url.strip()), "text": task.ac_text.strip()[:2000]}
+    return {"url": org_url(task.ac_url.strip()), "text": text.strip()[:2000]}
 
 
 async def review_link(session: AsyncSession, sub: Submission) -> str | None:
@@ -82,7 +84,7 @@ async def schedule_submit(session: AsyncSession, sub: Submission) -> bool:
     """Исполнитель сдал отчёт — проверка через N часов (отлёжка). Пересдал после доработки — срок заново."""
     if await mode(session) <= 0:
         return False
-    t = target_of(await session.get(Task, sub.task_id))
+    t = target_of(await session.get(Task, sub.task_id), sub)
     if not t:
         return False
     wait = timedelta(hours=float(await S.get_num(session, "review_wait_hours") or 72))
@@ -100,7 +102,7 @@ async def hold_check_now(session: AsyncSession, sub: Submission) -> bool:
     """Конец удержания: проверка сразу в очередь агенту (исполнителя всё равно просим свежий скрин)."""
     if await mode(session) <= 0:
         return False
-    t = target_of(await session.get(Task, sub.task_id))
+    t = target_of(await session.get(Task, sub.task_id), sub)
     if not t:
         return False
     session.add(ReviewCheck(submission_id=sub.id, url=t["url"][:600], platform="yandex", mode="text",

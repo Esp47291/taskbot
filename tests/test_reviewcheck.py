@@ -22,6 +22,7 @@ from test_webapp import TOKEN, init_data  # noqa: E402
 
 ADMIN, MAN, WORKER = 1, 300, 888
 ORG = "https://yandex.ru/maps/org/kofeynya_zerno/167852790123/?ll=37.6,55.7"
+TEXT2 = "Уютное место, кофе на альтернативе отличный, десерты свежие, обязательно вернёмся ещё раз"
 TEXT = "Заходили с подругой в субботу, капучино отличный, круассаны свежие и тёплые, персонал вежливый"
 
 
@@ -60,8 +61,8 @@ async def test_flow_72h_notifies_never_accepts():
         st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": "https://2gis.ru/moscow/firm/1", "ac_text": TEXT})
         assert st == 400 and r["field"] == "ac_url"
         st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_text": "коротко"})
-        assert st == 400 and r["field"] == "ac_text"
-        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_text": TEXT})
+        assert st == 400 and r["field"] == "ac_texts"
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_texts": [TEXT, TEXT2]})
         assert st == 200 and r["task"]["ac_url"] == ORG
         tid = r["task"]["id"]
         # задание без полей автопроверки — не проверяется
@@ -80,7 +81,8 @@ async def test_flow_72h_notifies_never_accepts():
         async with sm() as s:
             rows = (await s.execute(select(ReviewCheck))).scalars().all()
             assert sorted(r.submission_id for r in rows) == sids[:2]  # третье — без полей
-            assert all(r.label == "72h" and r.mode == "text" and r.text == TEXT and
+            assert sorted(r.text for r in rows) == sorted([TEXT, TEXT2])  # у каждого — свой текст из пула
+            assert all(r.label == "72h" and r.mode == "text" and
                        r.url.endswith("/167852790123/reviews/") for r in rows)
             assert all(timedelta(hours=71) < r.due_at - S_now() < timedelta(hours=73) for r in rows)
         # рано — агенту пусто
@@ -93,7 +95,7 @@ async def test_flow_72h_notifies_never_accepts():
             await s.commit()
         st, r = await agent("GET", "/agent/checks")
         got = {c["id"]: c for c in r["checks"]}
-        assert len(got) == 2 and all(c["text"] == TEXT and c["limit"] == 100 and c["similarity"] == 80 for c in got.values())
+        assert len(got) == 2 and all(c["text"] in (TEXT, TEXT2) and c["limit"] == 100 and c["similarity"] == 80 for c in got.values())
         first, second = sorted(got)
         # 1-й: нашёл → менеджеру скрин с кнопкой «Принять», отчёт по-прежнему ждёт решения
         fd = FormData({"result": "found", "note": "совпадение 93%", "score": "93", "http": "200", "ms": "9000"})

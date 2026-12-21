@@ -622,7 +622,8 @@ async function viewWork() {
     </div>
     ${cur.revision ? `<div class="banner"><b>Этап ${cur.revision.step + 1} вернули на доработку</b><span class="small" style="color:var(--ink2);line-height:1.45">Комментарий менеджера: ${esc(cur.revision.note)}</span><span class="tiny muted">Переделай только этот этап, остальные сохранены. После него отчёт сразу уйдёт на проверку.</span></div>` : ''}
     <div class="card col" style="gap:10px"><span class="tag" style="align-self:flex-start">Этап ${idx + 1}</span><h2>${esc(st.title)}</h2>
-      ${st.instruction ? `<div class="pre" style="color:var(--ink2)">${richText(st.instruction)}</div>` : ''}${stepExtras(st)}</div>
+      ${st.instruction ? `<div class="pre" style="color:var(--ink2)">${richText(st.instruction)}</div>` : ''}${stepExtras(st)}
+      ${cur.my_text ? `<div class="col" style="gap:6px;background:rgba(196,74,110,.06);border-radius:14px;padding:10px 12px"><span class="tiny muted">✍️ Твой текст отзыва — опубликуй именно его</span><div class="pre small" style="color:var(--ink)">${esc(cur.my_text)}</div><button class="btn ghost" style="height:38px;align-self:flex-start" data-action="copy" data-v="${esc(cur.my_text)}">${COPY_ICON} Скопировать</button></div>` : ''}</div>
     ${needPhoto ? `<label class="drop" id="drop">${ICON.photo}<b id="dropTitle">Прикрепить скриншот</b><span class="small muted" id="dropSub">${st.proof === 'any' ? 'или напиши ответ ниже' : 'PNG или JPG из галереи'}</span>
       <input type="file" accept="image/*" id="file" hidden></label>` : ''}
     ${needText ? `<label class="f">${st.proof === 'text' ? 'Ответ' : 'Комментарий'}<textarea id="text" rows="4" placeholder="Напиши здесь"></textarea></label>` : ''}
@@ -1274,7 +1275,7 @@ function staffTaskCard(t, me, inTitleGroup) {
     <div class="row between" style="gap:8px;align-items:flex-start"><b style="min-width:0">${inTitleGroup ? (t.city ? esc(t.city) + radTxt(t.city_radius) : 'Без города') : esc(t.title)}</b>
       <span class="row" style="gap:4px;flex-shrink:0">${t.view_status === 'review' ? `<span class="tag wait">на проверке · ${pend}</span>` : `<span class="tag ${cls}">${lbl}</span>`}${pend && t.view_status !== 'review' ? `<span class="tag wait">${pend} ждут</span>` : ''}</span></div>
     <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}${rub(t.price)} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''} · проверка ${t.review_days_eff} дн.${t.cd_hours ? ' · отлёжка ' + cdPeriod(t.cd_hours) : ''}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
-    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span></div>${funnelDrop(t.funnel)}</a>`;
+    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}${t.texts ? `<span style="color:${t.texts.free ? 'inherit' : 'var(--warn)'}">Тексты ${t.texts.free} из ${t.texts.total}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span></div>${funnelDrop(t.funnel)}</a>`;
 }
 // оповещения исполнителей о новых заданиях: авто / вручную / выкл (только админ)
 function annCard() {
@@ -1401,6 +1402,7 @@ function rvCard(r, rv) {
 }
 function rvBody(r) {
   return `${workerFlags(r)}${stepsHtml(r, false)}
+    ${r.review_text ? `<details class="tiny"><summary style="cursor:pointer;color:var(--ink2)">✍️ Текст, выданный исполнителю</summary><div class="pre small" style="margin-top:6px;color:var(--ink)">${esc(r.review_text)}</div></details>` : ''}
     ${r.autocheck && r.autocheck.gone ? '<div class="warnbox"><b>🤖 Бот не нашёл отзыв при перепроверке</b><span>Открой ссылку исполнителя и проверь сам</span></div>' : r.autocheck ? `<span class="tiny muted">🤖 Перепроверка: ${AC_NAMES[r.autocheck.result] || r.autocheck.result}</span>` : ''}
     ${r.status === 'submitted' ? qualRow(r.id) : r.quality != null ? `<span class="tiny muted">Качество: ${['👎 слабо', '👌 норм', '👍 отлично'][r.quality]}</span>` : ''}
     ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>` : ''}
@@ -1798,7 +1800,7 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
   const t = isNew ? { ...blank, ...(tplData || {}) } : (await api('/api/staff/tasks/' + id)).task;
   state.templates = tpls.templates;
   state.fee = list.fee;
-  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, minQ: t.min_quality || 0, rdays: t.review_days || null, hold: t.hold_days || 0, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title', cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
+  state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, minQ: t.min_quality || 0, texts: (t.ac_texts && t.ac_texts.length ? [...t.ac_texts] : t.ac_text ? [t.ac_text] : ['']), rdays: t.review_days || null, hold: t.hold_days || 0, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title', cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
     step: isNew ? (startStep ?? 0) : 1, tpl: tplMode || null };
   const draft = isNew && startStep == null && !tplMode ? draftLoad() : null;
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
@@ -1909,12 +1911,14 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
             <span class="hint">Для отзывов: после принятия деньги ждут этот срок. Потом попросим у исполнителя свежий скрин (а если заполнена автопроверка ниже — бот и сам поищет отзыв) — ты решаешь, на месте ли отзыв. Удалён — оплату спишем</span></div>
       </div>
       <div class="card col" style="gap:10px">
-        <div class="col" style="gap:4px"><b>🔎 Автопроверка отзыва — Яндекс Карты</b>
-          <span class="hint" style="margin:0">Хочешь, чтобы бот сам проверил отзыв? Заполни оба поля. Через 72 ч после сдачи отчёта бот найдёт отзыв на карточке заведения и пришлёт тебе скрин с кнопкой «Принять» — сам он ничего не принимает. Без этих полей отзыв не проверяется.</span></div>
-        <label class="f"><span>Ссылка на заведение в Яндекс Картах</span><input type="text" inputmode="url" id="f_ac_url" value="${esc(t.ac_url || '')}" placeholder="https://yandex.ru/maps/org/…" autocomplete="off" spellcheck="false"><span class="err" data-err="ac_url"></span></label>
-        <label class="f"><span>Текст отзыва</span><textarea id="f_ac_text" rows="4" placeholder="Текст, который опубликует исполнитель (тот же, что в «Тексте для копирования»)">${esc(t.ac_text || '')}</textarea><span class="err" data-err="ac_text"></span>
-          <span class="hint">Сравниваем по сходству: опечатки и пара изменённых слов не помешают. При создании по списку ссылок ссылка на заведение возьмётся из списка.</span></label>
-        <button class="btn ghost" data-action="ac-from-steps">Взять ссылку и текст из этапов</button>
+        <div class="col" style="gap:4px"><b>🔎 Отзыв на Яндекс Картах: тексты и автопроверка</b>
+          <span class="hint" style="margin:0">Добавь несколько готовых текстов — каждый исполнитель получит свой. Если отчёт отклонят, его текст больше не выдаётся: задание снова откроется, и следующий исполнитель получит следующий текст. С ссылкой на заведение бот ещё и сам проверит отзыв через 72 ч и пришлёт тебе скрин с кнопкой «Принять».</span></div>
+        <label class="f"><span>Ссылка на заведение в Яндекс Картах</span><input type="text" inputmode="url" id="f_ac_url" value="${esc(t.ac_url || '')}" placeholder="https://yandex.ru/maps/org/…" autocomplete="off" spellcheck="false"><span class="err" data-err="ac_url"></span><span class="hint">Нужна для автопроверки. Без неё тексты всё равно раздаются по одному на исполнителя.</span></label>
+        ${t.texts ? `<span class="small" style="color:${t.texts.free ? 'var(--ink2)' : 'var(--warn)'}">Свободно текстов: ${t.texts.free} из ${t.texts.total}${t.texts.free ? '' : ' — задание никто не видит, добавь новые'}</span>` : ''}
+        <div class="col" style="gap:10px" id="acTexts"></div>
+        <span class="err" data-err="ac_texts"></span>
+        <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn ghost" style="flex:1" data-action="tx-add">+ Ещё текст</button><button class="btn ghost" style="flex:1" data-action="ac-from-steps">Взять из этапов</button></div>
+        <span class="hint">В этап, где исполнитель пишет отзыв, вставь в «Текст для копирования» любой текст из этого списка — каждый увидит там свой. Сравниваем по сходству: опечатки не помешают. При создании по списку ссылок ссылка на заведение возьмётся из списка.</span>
       </div>
     </section>
 
@@ -1932,7 +1936,7 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
     </section>
   </div>
   <div class="wizbar" id="wizBar"></div>`, null, true);
-  drawSteps(); drawPer(); drawFee(); drawCdWiz(); drawWiz();
+  drawSteps(); drawTexts(); drawPer(); drawFee(); drawCdWiz(); drawWiz();
 }
 // ---- отлёжка в мастере: общая / своя / нет
 const CD_DAYS = [1, 2, 3, 5, 7, 14];
@@ -1988,10 +1992,12 @@ function wizCheck(n) {
       if (!(at >= 1 && at <= state.edit.steps.length)) errs.push(['bulkstep', `Номер этапа — от 1 до ${state.edit.steps.length}`]); }
   } else if (n === 3) {
     if (!(parseFloat(v('price').replace(',', '.')) > 0)) errs.push(['price', 'Укажи сумму для исполнителя']);
-    const au = v('ac_url').trim(), at = v('ac_text').trim(), bulk = bulkLinks();
+    syncTexts();
+    const au = v('ac_url').trim(), tx = state.edit.texts.map((x) => x.trim()).filter(Boolean);
     if (au && !/^https?:\/\/(www\.)?(yandex\.(ru|com|by|kz)|ya\.ru)\/maps\/(org\/|-\/)/i.test(au)) errs.push(['ac_url', 'Нужна ссылка на заведение в Яндекс Картах: yandex.ru/maps/org/…']);
-    if (at && !au && !bulk) errs.push(['ac_url', 'Вставь ссылку на заведение — без неё бот не найдёт отзыв']);
-    if (au && at.replace(/[^\p{L}\p{N}]+/gu, '').length < 20) errs.push(['ac_text', 'Вставь текст отзыва — хотя бы одно-два предложения']);
+    const short = tx.findIndex((x) => x.replace(/[^\p{L}\p{N}]+/gu, '').length < 20);
+    if (short >= 0) errs.push(['ac_texts', `Текст ${state.edit.texts.findIndex((x) => x.trim() === tx[short]) + 1} слишком короткий — нужно хотя бы одно-два предложения`]);
+    else if (au && !tx.length) errs.push(['ac_texts', 'Добавь хотя бы один текст отзыва — по нему бот найдёт отзыв']);
   }
   errs.forEach(([k, m]) => setErr(k, m));
   return errs.length ? errs[0][0] : null;
@@ -2100,7 +2106,7 @@ function collectTask() {
   const v = (k) => document.getElementById('f_' + k).value;
   return { title: v('title'), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
-    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, hold_days: state.edit.hold || 0, min_quality: state.edit.minQ || 0, ac_url: (document.getElementById('f_ac_url') || {}).value?.trim() || '', ac_text: (document.getElementById('f_ac_text') || {}).value?.trim() || '', icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof, link: (s.link || '').trim(), copy_text: (s.copy_text || '').trim() })) };
+    per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, hold_days: state.edit.hold || 0, min_quality: state.edit.minQ || 0, ac_url: (document.getElementById('f_ac_url') || {}).value?.trim() || '', ac_texts: (syncTexts(), state.edit.texts.map((x) => x.trim()).filter(Boolean)), icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null, gender: state.edit.gender, city: v('city').trim(), city_radius: state.edit.radius, min_level: state.edit.minLevel, status: state.edit.status, steps: state.edit.steps.map((s) => ({ title: s.title, instruction: s.instruction, proof: s.proof, link: (s.link || '').trim(), copy_text: (s.copy_text || '').trim() })) };
 }
 function drawSteps() {
   const s = state.edit.steps;
@@ -2113,6 +2119,13 @@ function drawSteps() {
     <label class="f">Текст для копирования (необязательно)<textarea rows="2" data-step="${i}" data-k="copy_text" maxlength="2000" placeholder="Например, готовый текст отзыва или промокод">${esc(st.copy_text || '')}</textarea><span class="hint">Покажем отдельным блоком с кнопкой «Скопировать»</span></label>
     <div class="f"><span>Что пришлёт исполнитель</span><div class="proofs">${PROOF_OPTS.map(([k, l, h]) => `<button class="${st.proof === k ? 'on' : ''}" data-action="proof" data-i="${i}" data-p="${k}" aria-pressed="${st.proof === k}"><b>${l}</b><span>${h}</span></button>`).join('')}</div></div></div>`).join('');
 }
+function drawTexts() {
+  const box = document.getElementById('acTexts'); if (!box) return;
+  const tx = state.edit.texts;
+  box.innerHTML = tx.map((x, i) => `<div class="col" style="gap:4px"><div class="row between"><span class="small" style="font-weight:600">Текст ${i + 1}${i === 0 ? ' — получит первый исполнитель' : ''}</span>${tx.length > 1 ? `<button class="btn link" style="padding:0;height:auto" data-action="tx-del" data-i="${i}" aria-label="Удалить текст ${i + 1}">Удалить</button>` : ''}</div>
+    <textarea rows="3" data-tx="${i}" maxlength="2000" placeholder="Готовый текст отзыва">${esc(x)}</textarea></div>`).join('');
+}
+function syncTexts() { document.querySelectorAll('[data-tx]').forEach((el) => { state.edit.texts[+el.dataset.tx] = el.value; }); }
 function syncSteps() { document.querySelectorAll('[data-step]').forEach((el) => { state.edit.steps[+el.dataset.step][el.dataset.k] = el.value; }); }
 async function saveTask(btn) {
   const e = state.edit;
@@ -2127,7 +2140,7 @@ async function saveTask(btn) {
     if (e.isNew) draftDrop();
     haptic('ok'); toast(r.created > 1 ? `Создано ${r.created} ${plural(r.created, 'задание', 'задания', 'заданий')}` : e.isNew ? (e.status === 'active' ? 'Опубликовано. Задание уже в ленте' : 'Сохранено в черновики') : 'Сохранено');
     state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff';
-  } catch (err) { btn.disabled = false; if (err.data && err.data.field) { const k = err.data.field, s = k === 'price' ? 3 : ['title', 'category'].includes(k) ? 1 : ['steps', 'step_link', 'bulk_links', 'bulk_step'].includes(k) ? 2 : ['ac_url', 'ac_text'].includes(k) ? 3 : e.step; e.step = s; drawWiz(); } }
+  } catch (err) { btn.disabled = false; if (err.data && err.data.field) { const k = err.data.field, s = k === 'price' ? 3 : ['title', 'category'].includes(k) ? 1 : ['steps', 'step_link', 'bulk_links', 'bulk_step'].includes(k) ? 2 : ['ac_url', 'ac_text', 'ac_texts'].includes(k) ? 3 : e.step; e.step = s; drawWiz(); } }
 }
 
 // ---------------------------------------------------------------- события
@@ -2308,9 +2321,13 @@ document.addEventListener('click', async (e) => {
     else if (act === 'rule-save') { const i = el.dataset.i, cat = i === 'New' ? document.getElementById('ruleNewCat').value.trim() : el.dataset.c;
       if (!cat) { toast('Впиши название сферы'); return; }
       el.disabled = true; try { await api('/api/staff/rules', { body: { category: cat, text: document.getElementById('rule' + i).value } }); haptic('ok'); toast('Правила сохранены'); viewStaff(); } finally { el.disabled = false; } }
-    else if (act === 'ac-from-steps') { syncSteps(); const st = state.edit.steps, U = document.getElementById('f_ac_url'), X = document.getElementById('f_ac_text');
+    else if (act === 'ac-from-steps') { syncSteps(); syncTexts(); const st = state.edit.steps, U = document.getElementById('f_ac_url');
       const link = st.map((x) => x.link || '').find((l) => /yandex\.[a-z]+\/maps\//i.test(l)), txt = st.map((x) => x.copy_text || '').sort((a, b) => b.length - a.length)[0];
-      if (link) U.value = link; if (txt) X.value = txt; toast(link || txt ? 'Взял из этапов — проверь' : 'В этапах нет ссылки на Яндекс Карты и текста для копирования'); draftSave(); }
+      if (link) U.value = link;
+      if (txt && !state.edit.texts.some((x) => x.trim() === txt.trim())) { const e = state.edit.texts.findIndex((x) => !x.trim()); if (e >= 0) state.edit.texts[e] = txt; else state.edit.texts.push(txt); drawTexts(); }
+      toast(link || txt ? 'Взял из этапов — проверь' : 'В этапах нет ссылки на Яндекс Карты и текста для копирования'); draftSave(); }
+    else if (act === 'tx-add') { syncTexts(); state.edit.texts.push(''); drawTexts(); const n = document.querySelector(`[data-tx="${state.edit.texts.length - 1}"]`); if (n) n.focus(); }
+    else if (act === 'tx-del') { syncTexts(); state.edit.texts.splice(+el.dataset.i, 1); drawTexts(); draftSave(); }
     else if (['ac-set', 'ac-wait', 'ac-limit', 'ac-sim'].includes(act)) { const key = { 'ac-set': 'mode', 'ac-wait': 'wait', 'ac-limit': 'limit', 'ac-sim': 'similarity' }[act];
       await api('/api/staff/autocheck/agent', { body: { [key]: el.dataset.v } }); state.acOpen = true; haptic('ok'); viewStaff(); }
     else if (act === 'ac-renew') { if (!(await confirmTg('Сделать новый токен? Старый перестанет работать — на компьютере нужно будет заново выполнить setup.'))) return; await api('/api/staff/autocheck/agent', { body: { renew: true } }); toast('Новый токен готов'); state.acOpen = true; viewStaff(); }
@@ -2390,6 +2407,7 @@ document.addEventListener('input', (e) => {
   if (state.edit && t.closest('.wiz')) {
     if (t.id && t.id.startsWith('f_')) setErr(t.id.slice(2), '');
     if (t.dataset.step != null && t.dataset.k === 'title') setErr('step' + t.dataset.step, '');
+    if (t.dataset.tx != null) { state.edit.texts[+t.dataset.tx] = t.value; setErr('ac_texts', ''); }
     if (t.id === 'f_category') document.querySelectorAll('#catChips .chip').forEach((b) => b.classList.toggle('on', b.dataset.v === t.value.trim()));
     if (t.id === 'f_category' && state.edit && !state.edit.iconUrl && document.getElementById('icoBox')) document.getElementById('icoBox').innerHTML = icoBox();
     if (['f_price', 'f_total_limit', 'f_duration_min'].includes(t.id)) drawFee();

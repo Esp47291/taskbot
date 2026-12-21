@@ -407,10 +407,10 @@ async def task_status(session: AsyncSession, task: Task, user_id: int, level: in
         q = (await user_quality(session, user_id))["pct"]
         if q is not None and q < task.min_quality:
             return "quality", f"Для исполнителей с качеством от {task.min_quality}% — у тебя {q}%"
-    if task.total_limit and await _count(
-        session, Submission.task_id == task.id, Submission.status.in_(ACTIVE_SUB)
-    ) >= task.total_limit:
+    if task.total_limit and await taken_count(session, task) >= task.total_limit:
         return "sold_out", "Задания закончились"
+    if text_pool(task) and await free_text(session, task) is None:
+        return "sold_out", "Тексты закончились"
     if task.daily_limit and await _count(
         session,
         Submission.task_id == task.id,
@@ -932,10 +932,59 @@ async def start_task(session: AsyncSession, user_id: int, task_id: int) -> tuple
     if not task or not await task_available(session, task, user_id):
         return None, "unavailable"
     sub = Submission(task_id=task.id, user_id=user_id, reward=task.price, status="in_progress")
+    if text_pool(task):  # каждому — свой текст отзыва из пула
+        sub.review_text = await free_text(session, task)
+        if sub.review_text is None:
+            return None, "unavailable"
     session.add(sub)
     await log_event(session, user_id, "start_task", task.id)
     await session.flush()
     return sub, None
+
+
+# ---------------------------------------------------------------- пул текстов отзыва
+def text_pool(task: Task | None) -> list[str]:
+    if not task or not task.ac_texts:
+        return []
+    try:
+        items = json.loads(task.ac_texts)
+    except ValueError:
+        return []
+    return [str(x).strip() for x in items if isinstance(x, str) and str(x).strip()] if isinstance(items, list) else []
+
+
+def _tnorm(t: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w]+", " ", (t or "").lower().replace("ё", "е"))).strip()
+
+
+async def used_texts(session: AsyncSession, task: Task) -> set[str]:
+    """Тексты, которые уже у кого-то в работе, сданы, приняты или отклонены (отклонённый — сгорел)."""
+    rows = (await session.execute(select(Submission.review_text).where(
+        Submission.task_id == task.id, Submission.review_text.is_not(None),
+        Submission.status.in_(ACTIVE_SUB + ("rejected",))))).scalars().all()
+    return {_tnorm(x) for x in rows}
+
+
+async def free_text(session: AsyncSession, task: Task) -> str | None:
+    used = await used_texts(session, task)
+    return next((t for t in text_pool(task) if _tnorm(t) not in used), None)
+
+
+async def texts_state(session: AsyncSession, task: Task) -> dict:
+    pool = text_pool(task)
+    used = await used_texts(session, task)
+    return {"total": len(pool), "free": sum(1 for t in pool if _tnorm(t) not in used)}
+
+
+def in_pool(text: str, pool: list[str]) -> bool:
+    n = _tnorm(text)
+    return bool(n) and any(_tnorm(t) == n for t in pool)
+
+
+async def taken_count(session: AsyncSession, task: Task) -> int:
+    """Сколько мест задания занято. Принятый отзыв, который потом удалили (удержание не прошло), место освобождает."""
+    return await _count(session, Submission.task_id == task.id, Submission.status.in_(ACTIVE_SUB),
+                        or_(Submission.hold_status.is_(None), Submission.hold_status != "failed"))
 
 
 async def hide_task(session: AsyncSession, user_id: int, task_id: int) -> None:
@@ -1889,7 +1938,7 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "min_quality", "ac_url", "ac_text", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "min_quality", "ac_url", "ac_text", "ac_texts", "steps")
 
 BOT_USERNAME = ""  # заполняется при запуске (bot.get_me) — для ссылки на бота в шаблонах
 

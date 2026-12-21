@@ -431,3 +431,10 @@ async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> N
             except Exception as e:  # noqa: BLE001 — без фото отправим текстом
                 log.warning("autocheck photo to %s failed: %s", chat, e)
         await send_safe(bot, chat, text, reply_markup=markup, sessionmaker=sessionmaker)
+
+
+async def texts_out(bot: Bot, session, task: Task) -> None:
+    """Менеджеру: в задании кончились тексты отзыва — его больше никто не возьмёт."""
+    btn = webapp_button("Добавить тексты", f"staff/task/{task.id}")
+    for chat in await report_recipients(session, task):
+        await send_safe(bot, chat, T.TEXTS_OUT.format(title=h(task.title)), reply_markup=_kb([btn]) if btn else None)

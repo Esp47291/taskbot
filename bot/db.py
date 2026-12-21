@@ -87,6 +87,9 @@ class Task(Base):
     # автопроверка отзыва на Яндекс Картах: ссылка на заведение и текст, который должен появиться в отзывах
     ac_url: Mapped[str] = mapped_column(String(500), default="")
     ac_text: Mapped[str] = mapped_column(Text, default="")
+    # пул готовых текстов отзыва (JSON-список): каждому исполнителю — свой; отклонённый текст сгорает,
+    # задание открывается снова, и следующий получает следующий текст
+    ac_texts: Mapped[str] = mapped_column(Text, default="")
     newbie_only: Mapped[bool] = mapped_column(Boolean, default=False)  # обучение: только тем, у кого ещё нет принятых
     auto_accept: Mapped[bool] = mapped_column(Boolean, default=False)  # принимается сразу, без проверки
     # когда задание стало «опубликовано» (ставится само при переходе в active) — для оповещений о новых
@@ -142,6 +145,7 @@ class Submission(Base):
     hold_note: Mapped[str | None] = mapped_column(String(300))
     # оценка качества работы менеджером при приёмке: 2 — отлично, 1 — нормально, 0 — слабо
     quality: Mapped[int | None] = mapped_column(Integer)
+    review_text: Mapped[str | None] = mapped_column(Text)  # текст отзыва из пула задания, выданный этому исполнителю
     # автоперепроверка отзыва ботом: последний результат и когда бот решил, что отзыв удалён
     autocheck: Mapped[str | None] = mapped_column(String(12))
     autocheck_gone_at: Mapped[datetime | None] = mapped_column(DateTime)
@@ -502,6 +506,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS score INTEGER",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS ac_url VARCHAR(500) NOT NULL DEFAULT ''",
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS ac_text TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS ac_texts TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS review_text TEXT",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS autocheck_gone_at TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_until TIMESTAMP",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS hold_status VARCHAR(10)",
