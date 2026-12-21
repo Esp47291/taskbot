@@ -129,7 +129,7 @@ async def parts_owed(bot: Bot, session, sessionmaker, w: Withdrawal, only_part: 
         if p.status != "owed" or (only_part and p.id != only_part) or (not only_part and p.paid_at != w.processed_at):
             continue
         await send_safe(bot, p.payer_id, T.MGR_OWED.format(
-            worker=h(worker.full_name if worker else "—"), amount=S.fmt_money(p.amount), how=how, id=w.id,
+            worker=user_label(worker) if worker else "—", amount=S.fmt_money(p.amount), how=how, id=w.id,
             contact=h(contact)), reply_markup=_kb([webapp_button("📱 Мои выплаты", "staff/payouts")]), sessionmaker=sessionmaker)
 
 

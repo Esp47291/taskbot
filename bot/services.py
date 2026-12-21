@@ -2293,6 +2293,7 @@ async def threads(session: AsyncSession, worker_id: int | None = None, owner_id=
             "worker_id": wid,
             "task_title": task.title if task else "",
             "worker_name": (worker.full_name if worker else "") or "Исполнитель",
+            "worker_username": worker.username if worker and worker_id is None else None,
             "owner_id": task.created_by if task else None,
             "owner_name": await _owner_name(session, task),
             "last_text": last.text[:120] or ("📷 Фото" if last.photo_id else ""),

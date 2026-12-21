@@ -103,6 +103,8 @@ async def broadcast_copy(
 
 
 def user_label(user: User) -> str:
-    name = h(user.full_name or "без имени")
-    un = f" @{h(user.username)}" if user.username else ""
-    return f"{name}{un} (<code>{user.id}</code>)"
+    # имя — ссылка на профиль по ID (работает и без юзернейма, если человек не закрыл это в приватности);
+    # ID моноширинным — копируется нажатием, по нему же исполнителя находят в «Чатах» → «Написать исполнителю»
+    name = f'<a href="tg://user?id={user.id}">{h(user.full_name or "без имени")}</a>'
+    un = f" @{h(user.username)}" if user.username else " · без юзернейма"
+    return f"{name}{un} · ID <code>{user.id}</code>"

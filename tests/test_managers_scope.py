@@ -94,6 +94,12 @@ async def test_managers_scope():
         # админ смотрит чат менеджера: только чтение, непрочитанное у менеджера остаётся
         _, r = await call(ADMIN, "GET", f"/api/thread/{m}/{WORKER}?as=staff")
         assert r["observing"] and r["manager"]["name"] == f"User{MAN}" and len(r["messages"]) == 1
+        # сотрудник в чате видит, кто это: ID (юзернейма может не быть) и статистику; исполнитель — нет
+        assert r["worker"]["id"] == WORKER and "approved" in r["worker"] and "username" in r["worker"]
+        _, rw = await call(WORKER, "GET", f"/api/thread/{m}/{WORKER}")
+        assert rw["worker"] is None
+        _, lst = await call(ADMIN, "GET", "/api/threads?as=staff&view=managers")
+        assert "worker_username" in lst["threads"][0]
         _, s = await call(MAN, "GET", "/api/staff/summary")
         assert s["unread"] == 1
         st, r = await call(ADMIN, "POST", f"/api/thread/{m}/{WORKER}?as=staff", json={"text": "Ссылка в описании"})

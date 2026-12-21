@@ -213,6 +213,8 @@ details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.
 .bars i,.bars b{position:absolute;left:0;right:0;bottom:0;border-radius:3px 3px 0 0}
 .bars i{background:#F2CBD5}.bars b{background:var(--grad)}
 .lg{width:10px;height:10px;border-radius:3px;display:inline-block}
+.idchip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 9px;border:1px dashed rgba(196,74,110,.35);border-radius:8px;background:transparent;color:var(--ink2);font:500 12.5px/1 'JetBrains Mono',ui-monospace,monospace;cursor:pointer}
+.idchip::after{content:'';width:11px;height:11px;background:currentColor;opacity:.55;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15V5a2 2 0 0 1 2-2h10'/%3E%3C/svg%3E") center/contain no-repeat}
 .meter{height:8px;border-radius:4px;background:rgba(196,74,110,.10);overflow:hidden}.meter i{display:block;height:100%;background:var(--grad);border-radius:4px}
 .abtns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.abtns .btn{height:40px;font-size:13.5px;padding:0 8px;white-space:nowrap}
 .cal{display:grid;grid-template-columns:repeat(15,minmax(0,1fr));gap:4px}.cal i{aspect-ratio:1;border-radius:4px;background:rgba(196,74,110,.10)}.cal i.on{background:var(--grad)}
@@ -881,6 +883,7 @@ async function viewChats() {
   const item = (t, staffSide) => `<a class="row" href="#/chat/${t.task_id}/${t.worker_id}${staffSide ? '/staff' : ''}" style="text-decoration:none">
     <div class="avatar" style="width:44px;height:44px;background:${glyphFor(t.task_title)[1]}">${esc((staffSide ? t.worker_name : t.task_title)[0] || '?')}</div>
     <div class="col" style="flex:1;min-width:0;gap:2px"><b style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(staffSide ? t.worker_name : t.task_title)}</b>
+      ${staffSide ? `<span class="tiny muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.worker_username ? '@' + esc(t.worker_username) : 'без юзернейма'} · ID ${t.worker_id}</span>` : ''}
       ${staffSide ? `<span class="small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--accent);font-weight:600">📋 ${esc(t.task_title)}${t.owner_name && cv !== 'mine' ? ' <span style="color:var(--mute);font-weight:500">· ' + esc(t.owner_name) + '</span>' : ''}</span>` : ''}
       <span class="small muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(t.last_text)}</span></div>
     <div class="col" style="align-items:flex-end;gap:4px"><span class="tiny muted">${when(t.last_at)}</span>${t.unread ? `<span class="badge" style="position:static">${t.unread}</span>` : ''}</div></a>`;
@@ -896,6 +899,12 @@ async function viewChats() {
   </div>`, 'chats');
 }
 const nick = (p) => esc(p.name || '') + (p.username ? ' · @' + esc(p.username) : '');
+// кто это — для сотрудников: юзернейм (или что его нет), ID с копированием. У многих исполнителей юзернейма нет,
+// тогда писать можно только через бота — по ID человека находим в «Чатах» → «Написать исполнителю»
+const idBtn = (id) => `<button type="button" class="idchip" data-action="copy" data-v="${id}" aria-label="Скопировать ID ${id}">ID ${id}</button>`;
+const unTxt = (u) => u ? `<a href="https://t.me/${esc(u)}" data-link="https://t.me/${esc(u)}" style="color:var(--accent);font-weight:600">@${esc(u)}</a>` : '<span class="muted">без юзернейма</span>';
+const whoLine = (p) => `<span class="row wrap small" style="gap:4px 8px;align-items:center">${unTxt(p.username)}${p.id ? idBtn(p.id) : ''}</span>`;
+const nickId = (p) => nick(p) + (p && p.id ? ` · <span class="mono">ID ${p.id}</span>` : '');
 // шапка чата: по какому заданию пишет исполнитель и что с ним сейчас
 const SUB_STATE = { in_progress: ['выполняет', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принято', 'ok'], rejected: ['отклонено', 'bad'], cancelled: ['отказался', ''], expired: ['время вышло', ''] };
 function chatTaskCard(d, asStaff, workerId) {
@@ -921,8 +930,13 @@ async function viewChat(taskId, workerId, asStaff) {
       const watch = d.observing;
       render(`<div style="padding:12px 12px 150px;display:flex;flex-direction:column;gap:10px">
         ${watch ? `<div class="banner"><b>Переписка менеджера ${esc(d.manager.name)}${d.manager.username ? ' · @' + esc(d.manager.username) : ''}</b><span class="small" style="color:var(--ink2);line-height:1.45">Ты смотришь как админ: менеджер и исполнитель этого не видят, непрочитанное у менеджера не сбрасывается.</span></div>` : ''}
-        <div class="card row" style="gap:12px;padding:12px 14px"><div class="avatar" style="background:${glyphFor(p.name || '?')[1]}">${esc((p.name || '?')[0])}</div>
-          <div class="col" style="gap:2px;min-width:0"><b>${esc(p.name)} · ${esc(p.role)}</b><span class="small muted" style="overflow-wrap:anywhere">${p.username ? '@' + esc(p.username) : ''}${p.rating ? (p.username ? ' · ' : '') + '★ ' + p.rating.toFixed(1) : ''}</span></div></div>
+        ${d.worker ? `<div class="card col" style="gap:8px;padding:12px 14px"><div class="row" style="gap:12px"><div class="avatar" style="background:${glyphFor(d.worker.name)[1]}">${esc((d.worker.name || '?')[0])}</div>
+            <div class="col" style="gap:4px;min-width:0"><b style="overflow-wrap:anywhere">${esc(d.worker.name)} · исполнитель${d.worker.banned ? ' <span class="tag bad">заблокирован</span>' : ''}</b>${whoLine(d.worker)}</div></div>
+          <span class="tiny muted">${d.worker.city ? esc(d.worker.city) + ' · ' : ''}принято ${d.worker.approved}, отклонено ${d.worker.rejected}${d.worker.quality != null ? ' · качество ' + d.worker.quality + '%' : ''} · с нами с ${dshort(d.worker.joined)}</span>
+          ${!d.worker.username ? '<span class="tiny muted" style="line-height:1.4">Юзернейма нет — в Telegram его не найти. Пиши здесь: бот перешлёт сообщение. Найти его снова: «Чаты» → «Написать исполнителю» → ID.</span>' : ''}
+          ${state.me.is_admin ? `<a class="btn link" style="height:26px;padding:0;align-self:flex-start" href="#/staff/worker/${d.worker.id}">Карточка исполнителя →</a>` : ''}</div>`
+        : `<div class="card row" style="gap:12px;padding:12px 14px"><div class="avatar" style="background:${glyphFor(p.name || '?')[1]}">${esc((p.name || '?')[0])}</div>
+          <div class="col" style="gap:2px;min-width:0"><b>${esc(p.name)} · ${esc(p.role)}</b><span class="small muted" style="overflow-wrap:anywhere">${p.username ? '@' + esc(p.username) : ''}${p.rating ? (p.username ? ' · ' : '') + '★ ' + p.rating.toFixed(1) : ''}</span></div></div>`}
         ${chatTaskCard(d, asStaff, workerId)}
         <div class="col" id="msgs" style="gap:10px"></div></div>
         ${watch ? `<div class="chatbar" id="watchbar"><button class="btn ghost wide" data-action="intervene">Вмешаться — написать от себя</button></div>` : ''}
@@ -1142,7 +1156,7 @@ async function staffSupport() {
   const { tickets } = await api('/api/staff/support?status=' + k);
   return `<div class="seg three">${[['open', 'Открытые'], ['answered', 'Отвечено'], ['closed', 'Закрыто']].map(([v, l]) => `<button class="${k === v ? 'on' : ''}" data-action="tkind" data-k="${v}">${l}</button>`).join('')}</div>` +
     (tickets.length ? tickets.map((t) => `<div class="card col" style="gap:8px"><div class="row between"><b>${esc(t.category_name)} #${t.id}</b><span class="tiny muted">${when(t.date)}</span></div>
-      <span class="small">От: ${t.author ? nick(t.author) : '—'}${t.target ? ` · на: <b>${nick(t.target)}</b>` : ''}</span>
+      <span class="small">От: ${t.author ? nickId(t.author) : '—'}${t.target ? ` · на: <b>${nickId(t.target)}</b>` : ''}</span>
       ${t.task ? `<span class="tiny muted">Задание: ${esc(t.task.title)}</span>` : ''}
       ${t.messages.map((m) => `<div class="msgwrap ${m.from_admin ? 'me' : 'them'}" style="max-width:100%"><span class="sender">${m.from_admin ? 'Поддержка' : 'Пользователь'} · ${when(m.date)}</span>${photoHtml(m.photo)}${m.text ? `<div class="bubble ${m.from_admin ? 'me' : 'them'}">${linkify(m.text)}</div>` : ''}</div>`).join('')}
       ${t.status !== 'closed' ? `<textarea id="ta${t.id}" rows="2" placeholder="Ответ пользователю" aria-label="Ответ"></textarea>${attPrev('ta' + t.id)}<div class="row" style="gap:8px">${attachBtn('ta' + t.id)}<div class="kpi" style="flex:1"><button class="btn" data-action="treply" data-id="${t.id}">Ответить</button><button class="btn ghost" data-action="tclose" data-id="${t.id}">Закрыть</button></div></div>` : ''}</div>`).join('') : '<div class="card empty">Обращений нет</div>');
@@ -1370,7 +1384,7 @@ const dupHtml = (s) => s.dups && s.dups.length ? flagHtml(s.dups.map((d) => `${d
 state.qual = state.qual || {};
 const qualPct = (q) => q && q.pct != null ? ` · качество ${q.pct}%` : '';
 const qualRow = (id) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap" data-qual="${id}"><span class="tiny muted">Качество:</span>${[[2, '👍 Отлично'], [1, '👌 Норм'], [0, '👎 Слабо']].map(([v, l]) => `<button class="chip sm ${state.qual[id] === v ? 'on' : ''}" data-action="qual" data-id="${id}" data-v="${v}" aria-pressed="${state.qual[id] === v}">${l}</button>`).join('')}</div>`;
-const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ''} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
+const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ' (без юзернейма)'}${r.worker.id ? ' · ID ' + r.worker.id : ''} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
   ${r.similar ? `<div class="warnbox"><b>⚠ Похожее задание недавно</b><span>${esc(r.similar)}</span></div>` : ''}
   ${r.worker.flag ? flagHtml(r.worker.flag.reasons, r.worker.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}`;
 // на проверке: что за задание и что исполнитель должен был сделать на каждом этапе
@@ -1475,7 +1489,7 @@ async function staffHolds(vseg) {
   const { holds } = await api('/api/staff/holds?status=check' + (state.me.is_admin ? '&view=' + (state.rview || 'mine') : ''));
   const card = (x) => `<div class="card col" style="gap:10px">
     <div class="row between" style="gap:8px"><b style="overflow-wrap:anywhere">${x.task ? esc(x.task.title) : '—'}</b><span class="price" style="flex:0 0 auto">${rub(x.reward)}</span></div>
-    <span class="small">${x.worker ? `<a href="#/staff/worker/${x.worker.id}" style="color:inherit;font-weight:600">${esc(x.worker.name)}</a>${x.worker.username ? ' @' + esc(x.worker.username) : ''}` : ''} · принято ${fmtDT(x.reviewed_at)}${x.owner ? ' · менеджер ' + esc(x.owner.name) : ''}</span>
+    <span class="small">${x.worker ? `<a href="#/staff/worker/${x.worker.id}" style="color:inherit;font-weight:600">${esc(x.worker.name)}</a>${x.worker.username ? ' @' + esc(x.worker.username) : ' (без юзернейма)'} · ID ${x.worker.id}` : ''} · принято ${fmtDT(x.reviewed_at)}${x.owner ? ' · менеджер ' + esc(x.owner.name) : ''}</span>
     ${x.auto === 'gone' ? '<div class="warnbox"><b>⚠ Бот не нашёл отзыв по ссылке</b><span>Страница отзыва не открылась или отзыв помечен удалённым</span></div>' : ''}
     ${x.link ? `<a class="small mono" href="${esc(x.link)}" data-link="${esc(x.link)}" style="color:var(--accent);overflow-wrap:anywhere">${esc(x.link)}</a>` : '<span class="tiny muted">Ссылки на отзыв в отчёте нет</span>'}
     <div class="row" style="gap:8px;align-items:flex-start">
@@ -2213,7 +2227,8 @@ async function saveTask(btn) {
 // ---------------------------------------------------------------- события
 document.addEventListener('click', async (e) => {
   const a = e.target.closest('[data-link]');
-  if (a) { e.preventDefault(); tg && tg.openLink ? tg.openLink(a.dataset.link) : window.open(a.dataset.link, '_blank'); return; }
+  if (a) { e.preventDefault(); const L = a.dataset.link;
+    if (/^https:\/\/t\.me\//.test(L) && tg && tg.openTelegramLink) tg.openTelegramLink(L); else if (tg && tg.openLink) tg.openLink(L); else window.open(L, '_blank'); return; }
   const el = e.target.closest('[data-action]'); if (!el) return;
   const act = el.dataset.action;
   if (el.tagName === 'A' && act !== 'stab') return;

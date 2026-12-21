@@ -10,9 +10,10 @@ from .. import notify
 from .. import services as S
 from .. import texts as T
 from ..config import settings
-from ..db import Task
+from ..db import Task, User
 from ..filters import free_text
 from ..states import UserForm
+from ..utils import h, user_label
 
 router = Router(name="messages")
 
@@ -21,6 +22,13 @@ def can_write(user, task: Task | None, worker_id: int) -> bool:
     if task is None:
         return False
     return user.id == worker_id or S.can_manage_task(user, task, settings.admin_ids)
+
+
+async def sent_note(session, user, task: Task, worker_id: int) -> str:
+    if user.id == worker_id:
+        return T.MSG_SENT
+    w = await session.get(User, worker_id)
+    return f"✅ Отправлено исполнителю {user_label(w) if w else worker_id} по заданию «{h(task.title)}». Ответ придёт сюда."
 
 
 @router.callback_query(F.data.startswith("msg:r:"))
@@ -34,7 +42,12 @@ async def cb_reply(call: CallbackQuery, session, user, state: FSMContext):
     await state.update_data(task_id=int(task_id), worker_id=int(worker_id))
     await call.answer()
     # отвечаем в личку: из служебной группы сообщение уйдёт в личный чат с ботом
-    await call.bot.send_message(user.id, f"✉️ Задание «{task.title}»\n{T.MSG_ASK}", reply_markup=kb.cancel(), parse_mode=None)
+    # сотруднику — кому именно пишем (ID нужен: у многих нет юзернейма) и по какому заданию
+    to = ""
+    if user.id != int(worker_id):
+        w = await session.get(User, int(worker_id))
+        to = f"\nКому: {user_label(w)}" if w else f"\nКому: ID <code>{worker_id}</code>"
+    await call.bot.send_message(user.id, f"✉️ Задание «{h(task.title)}»{to}\n{T.MSG_ASK}", reply_markup=kb.cancel(), parse_mode="HTML")
 
 
 @router.message(UserForm.message, free_text, F.chat.type == "private")
@@ -48,7 +61,7 @@ async def msg_text(message: Message, bot: Bot, session, sessionmaker, user, stat
     msg = await S.add_message(session, task.id, data["worker_id"], user.id, message.text)
     await session.commit()
     await notify.relay_message(bot, session, sessionmaker, msg, task, user)
-    await message.answer(T.MSG_SENT)
+    await message.answer(await sent_note(session, user, task, data["worker_id"]), parse_mode="HTML")
 
 
 @router.message(UserForm.message, F.photo, F.chat.type == "private")
@@ -70,7 +83,7 @@ async def msg_photo(message: Message, bot: Bot, session, sessionmaker, user, sta
     msg = await S.add_message(session, task.id, data["worker_id"], user.id, message.caption or "", photo_id=photo_id)
     await session.commit()
     await notify.relay_message(bot, session, sessionmaker, msg, task, user)
-    await message.answer(T.MSG_SENT)
+    await message.answer(await sent_note(session, user, task, data["worker_id"]), parse_mode="HTML")
 
 
 @router.callback_query(F.data.startswith("rate:"))

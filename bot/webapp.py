@@ -857,6 +857,14 @@ def person(u: User | None, fallback: str, public: bool = False, work: str | None
     return {"name": u.full_name or fallback, "username": nick}
 
 
+async def worker_brief(session, u: User) -> dict:
+    st = await S.user_stats(session, u.id)
+    return {"id": u.id, "name": u.full_name or "Исполнитель", "username": u.username, "city": u.city,
+            "approved": st.get("approved", 0), "rejected": st.get("rejected", 0),
+            "quality": (await S.user_quality(session, u.id))["pct"], "banned": bool(u.is_banned),
+            "joined": iso(u.created_at)}
+
+
 def staff_face(p: dict, u: User | None, public: bool) -> dict:
     """Исполнитель видит админа как «Команда сервиса», а не по личному имени."""
     if public and u and S.is_admin(u, settings.admin_ids):
@@ -895,6 +903,8 @@ async def thread_get(request: web.Request) -> web.Response:
         "manager": person(owner, "Менеджер") if watch else None,
         "peer": {**(mgr if side == "worker" else w), "role": "менеджер" if side == "worker" else "исполнитель",
                  "rating": owner_pub["rating"] if side == "worker" else None},
+        # сотруднику — кто это: ID (у многих нет юзернейма), город, сколько принято/отклонено, качество
+        "worker": await worker_brief(session, worker) if side == "staff" and worker else None,
         "messages": [
             {"id": m.id, "text": m.text, "photo": photo_url(m.photo_id), "mine": m.from_staff == (side == "staff"), "from_staff": m.from_staff,
              "sender": staff_face(person(senders.get(m.sender_id), "Менеджер" if m.from_staff else "Исполнитель",
