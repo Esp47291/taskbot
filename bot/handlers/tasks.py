@@ -23,6 +23,8 @@ router.message.filter(F.chat.type == "private")
 async def send_categories(message: Message, session, user) -> None:
     await S.log_event(session, user.id, "open_categories")
     cats = await S.categories_for_user(session, user.id)
+    if user.role == "user":
+        await S.log_feed_view(session, user.id, sum(n for _, n in cats))
     if not cats:
         await message.answer(T.NO_CATEGORIES, reply_markup=kb.back_menu())
         return

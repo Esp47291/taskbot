@@ -2412,3 +2412,16 @@ async def first_in_category(session: AsyncSession, user_id: int, task: Task) -> 
         select(func.count(Submission.id)).join(Task, Task.id == Submission.task_id)
         .where(Submission.user_id == user_id, Task.category == task.category))).scalar_one()
     return n <= 1
+
+
+FEED_VIEW_GAP = timedelta(minutes=10)
+
+
+async def log_feed_view(session: AsyncSession, user_id: int, available: int, locked: int = 0) -> None:
+    """Запомнить заход в ленту (для аналитики «хватает ли заданий»). Чаще раза в 10 минут — не пишем."""
+    from .db import FeedView
+    last = (await session.execute(select(FeedView.created_at).where(FeedView.user_id == user_id)
+                                  .order_by(FeedView.created_at.desc()).limit(1))).scalar_one_or_none()
+    if last and utcnow() - last < FEED_VIEW_GAP:
+        return
+    session.add(FeedView(user_id=user_id, available=available, locked=locked))

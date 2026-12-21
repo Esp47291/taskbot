@@ -377,6 +377,8 @@ async def tasks_list(request: web.Request) -> web.Response:
         for x in lst:
             x.pop("_rot", None)
     cats = [{"name": c, "tasks": open_by_cat[c]} for c in sorted(open_by_cat, key=lambda c: (c != S.TRAINING_CATEGORY, c))]
+    if not request["is_staff"]:
+        await S.log_feed_view(session, user.id, sum(len(c["tasks"]) for c in cats), len(locked))
     return web.json_response({"categories": cats, "locked": locked, "nearby": nearby, "city": user.city})
 
 
@@ -2386,6 +2388,13 @@ async def staff_finance(request: web.Request) -> web.Response:
 # ------------------------------------------------------------------ аналитика исполнителей (админ)
 
 
+async def staff_growth(request: web.Request) -> web.Response:
+    """Аналитика роста: зарабатывающие, путь новичка, пустая лента, ушедшие и оставшиеся, скорость денег."""
+    require_admin(request)
+    from . import growth as G
+    return web.json_response(await G.report(request["session"]))
+
+
 async def staff_analytics(request: web.Request) -> web.Response:
     require_admin(request)
     session = request["session"]
@@ -2619,6 +2628,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post("/api/staff/settings", staff_settings)
     r.add_get("/api/staff/finance", staff_finance)
     r.add_get("/api/staff/analytics", staff_analytics)
+    r.add_get("/api/staff/analytics/growth", staff_growth)
     r.add_get("/api/staff/analytics/workers", staff_analytics_workers)
     r.add_get(r"/api/staff/analytics/workers/{user_id:\d+}", staff_analytics_worker)
     r.add_post("/api/staff/sources", staff_source_create)

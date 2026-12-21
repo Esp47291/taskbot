@@ -1660,9 +1660,10 @@ const gapTxt = (g) => (g == null ? 'заходил один раз' : g <= 1.2 ?
 const stat = (label, value, sub) => `<div class="col" style="gap:0;min-width:0"><span class="tiny muted">${label}</span><b>${value}</b>${sub ? `<span class="tiny muted">${sub}</span>` : ''}</div>`;
 
 async function staffAnalytics() {
-  const view = state.anView || 'overview';
-  const seg = `<div class="seg three">${[['overview', 'Обзор'], ['sources', 'Источники'], ['workers', 'Люди']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-action="anview" data-v="${k}">${l}</button>`).join('')}</div>`;
+  const view = state.anView || 'growth';
+  const seg = `<div class="seg four tight">${[['growth', 'Рост'], ['overview', 'Обзор'], ['sources', 'Источники'], ['workers', 'Люди']].map(([k, l]) => `<button class="${view === k ? 'on' : ''}" data-action="anview" data-v="${k}" aria-pressed="${view === k}">${l}</button>`).join('')}</div>`;
   if (view === 'workers') return seg + await anWorkers();
+  if (view === 'growth') return seg + anGrowth(await api('/api/staff/analytics/growth'));
   const period = state.anPeriod || '30';
   const d = await api('/api/staff/analytics?period=' + period);
   return seg + (view === 'sources' ? anSources(d) : anOverview(d, period));
@@ -1706,6 +1707,52 @@ function anOverview(d, period) {
       <span class="col" style="gap:0;align-items:flex-end"><b class="mono">${rub(p.rub)}</b>${p.asset ? `<span class="tiny muted mono">${fmtCoins(p.native, p.asset)}</span>` : ''}</span></div>`).join('')}</div>` : '<span class="small muted">Выплат за этот период не было</span>'}</div>`;
 }
 
+// ---- Рост: зарабатывающие, путь новичка, пустая лента, ушедшие и оставшиеся, скорость денег
+const fmtH = (h) => h == null ? '—' : h < 1 ? Math.max(1, Math.round(h * 60)) + ' мин' : h < 48 ? (h >= 10 ? Math.round(h) : String(Math.round(h * 10) / 10).replace('.', ',')) + ' ч' : String(Math.round(h / 2.4) / 10).replace('.', ',') + ' дн.';
+const wshort = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+function anGrowth(g) {
+  const ins = g.insights.map((x) => `<div class="row" style="gap:10px;align-items:flex-start"><span style="flex:0 0 auto;font-weight:700;color:${x.level === 'bad' ? 'var(--warn)' : x.level === 'good' ? 'var(--green)' : 'var(--accent)'}">${x.level === 'bad' ? '!' : x.level === 'good' ? '✓' : 'i'}</span><span class="small" style="line-height:1.45">${esc(x.text)}</span></div>`).join('');
+  // 1. зарабатывающие
+  const e = g.earners, full = e.filter((x) => !x.partial), lastW = full[full.length - 1], prevW = full[full.length - 2];
+  const emax = Math.max(1, ...e.map((x) => x.earners));
+  const trend = lastW && prevW && prevW.earners ? Math.round((lastW.earners - prevW.earners) / prevW.earners * 100) : null;
+  const cell = (v) => `<td style="text-align:center;padding:6px 4px;border-radius:6px;background:${v == null ? 'transparent' : `rgba(35,122,60,${0.08 + Math.min(1, v / 60) * 0.5})`}">${v == null ? '<span class="muted">…</span>' : v + '%'}</td>`;
+  const coh = g.cohorts.length ? `<div style="overflow-x:auto"><table class="small" style="width:100%;border-collapse:separate;border-spacing:3px"><thead><tr class="tiny muted"><th style="text-align:left;font-weight:500">Пришли</th><th style="font-weight:500">чел.</th><th style="font-weight:500">через 1 нед.</th><th style="font-weight:500">2 нед.</th><th style="font-weight:500">4 нед.</th></tr></thead><tbody>${g.cohorts.slice().reverse().map((c) => `<tr><td>${wshort(c.week)}</td><td style="text-align:center">${c.size}</td>${cell(c.w1)}${cell(c.w2)}${cell(c.w4)}</tr>`).join('')}</tbody></table></div>` : '<span class="small muted">Пока мало недель для таблицы</span>';
+  const b1 = `<div class="card col" style="gap:12px"><div class="row between" style="align-items:flex-start"><div class="col" style="gap:2px"><h2>Зарабатывающие за неделю</h2><span class="tiny muted">У скольких исполнителей за неделю приняли хотя бы одно задание — главная цифра</span></div>
+      <div class="col" style="gap:0;align-items:flex-end;flex:0 0 auto"><b style="font-size:26px">${lastW ? lastW.earners : 0}</b>${trend != null ? `<span class="tiny" style="color:${trend >= 0 ? 'var(--green)' : 'var(--warn)'}">${trend > 0 ? '+' : ''}${trend}% к прошлой</span>` : '<span class="tiny muted">прошлая неделя</span>'}</div></div>
+    <div class="bars" role="img" aria-label="Зарабатывающие по неделям, максимум ${emax}">${e.map((x) => `<div title="Неделя с ${wshort(x.week)}: зарабатывали ${x.earners}, новых ${x.new}, выплачено ${rub(x.paid)}${x.partial ? ' (неделя идёт)' : ''}"><b style="height:${(x.earners / emax) * 100}%;${x.partial ? 'opacity:.45' : ''}"></b></div>`).join('')}</div>
+    <div class="row between tiny muted"><span>${wshort(e[0].week)}</span><span>эта неделя (идёт)</span></div>
+    <b class="small" style="margin-top:4px">Возвращаются по неделям прихода</b>${coh}
+    <span class="tiny muted">Доля пришедших на неделе, кто что-то делал в боте через 1, 2 и 4 недели. Сравнивай строки: выросло ли удержание после твоих изменений</span></div>`;
+  // 2. путь новичка
+  const p = g.path;
+  const b2 = `<div class="card col" style="gap:10px"><h2>Путь новичка до денег</h2><span class="tiny muted" style="margin-top:-4px">Пришли за ${p.days} дней: ${p.joined}. Сколько дошли до шага и сколько времени это заняло (медиана, не считая обучения)</span>
+    ${p.steps.map((x, i) => `<div class="col" style="gap:4px"><div class="row between small" style="gap:8px"><span>${x.name}</span><span style="flex:0 0 auto"><b>${x.count}</b> <span class="muted">· ${pct(x.pct)}${x.median_h != null ? ' · ' + fmtH(x.median_h) : ''}</span></span></div>
+      <div class="meter"><i style="width:${x.pct || 0}%"></i></div>${i && x.drop >= 30 ? `<span class="tiny" style="color:var(--warn)">потеряли ${x.drop}% с прошлого шага</span>` : ''}</div>`).join('')}</div>`;
+  // 3. пустая лента
+  const f = g.feed, fmax = 100;
+  const hcol = (h) => h.views ? `rgba(180,35,24,${0.08 + (h.empty_pct || 0) / 100 * 0.75})` : 'rgba(0,0,0,.04)';
+  const b3 = `<div class="card col" style="gap:12px"><div class="col" style="gap:2px"><h2>Хватает ли заданий</h2><span class="tiny muted">Каждый заход исполнителя в ленту: было ли там хоть одно задание, которое он может взять${f.since ? ` · считаем с ${dshort(f.since)}` : ''}</span></div>
+    <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${stat('Пустая лента', pct(f.empty_pct), `${f.empty} из ${f.views} заходов`)}${stat('Разбирают новое', fmtH(f.take_median_h), `${f.taken_new} из ${f.new_tasks} новых`)}${stat('Людей на задание', f.per_task ?? '—', `${f.active_7} активных · ${f.open_now} свободных`)}</div>
+    ${f.views ? `<b class="small">Доля пустых заходов по дням</b><div class="bars" style="height:80px" role="img" aria-label="Доля заходов с пустой лентой по дням">${f.by_day.map((d) => `<div title="${dshort(d.day)}: заходов ${d.views}, пустых ${pct(d.empty_pct)}"><i style="height:${d.views ? Math.max(4, d.empty_pct || 0) : 0}%;background:${(d.empty_pct || 0) >= 25 ? 'var(--warn)' : '#F2CBD5'}"></i></div>`).join('')}</div>
+    <b class="small">По часам (МСК): чем краснее, тем чаще пусто</b><div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:3px">${f.by_hour.map((h) => `<div title="${h.hour}:00 — заходов ${h.views}, пустых ${pct(h.empty_pct)}" style="height:26px;border-radius:5px;background:${hcol(h)};display:flex;align-items:center;justify-content:center;font-size:10px;color:${(h.empty_pct || 0) > 55 ? '#fff' : 'var(--mute)'}">${h.hour}</div>`).join('')}</div>`
+      : '<span class="small muted">Заходы в ленту начали записываться после обновления — первые цифры появятся через пару дней</span>'}</div>`;
+  // 4. ушедшие и оставшиеся
+  const c = g.churn;
+  const fmtV = (r, v) => v == null ? '—' : r.unit === '%' ? v + '%' : r.unit === 'h' ? fmtH(v) : r.unit === 'rub' ? rub(v) : String(v).replace('.', ',');
+  const worse = (r) => r.left == null || r.stayed == null ? null : r.worse === 'more' ? r.left > r.stayed * 1.2 + 0.01 : r.left < r.stayed * 0.8;
+  const b4 = `<div class="card col" style="gap:10px"><h2>Почему уходят</h2><span class="tiny muted" style="margin-top:-4px">Исполнители, которые пришли больше ${c.min_age} дней назад и брали задания: ушедшие (не заходят ${c.churn_days} дней) — ${c.left}, оставшиеся — ${c.stayed}. Что у них было по-разному</span>
+    ${c.enough ? `<table class="small" style="width:100%;border-collapse:collapse"><thead><tr class="tiny muted"><th style="text-align:left;font-weight:500;padding:4px 0"></th><th style="font-weight:500">Ушедшие</th><th style="font-weight:500">Остались</th></tr></thead><tbody>${c.rows.map((r) => `<tr style="border-top:1px solid var(--line)"><td style="padding:8px 6px 8px 0">${r.name}</td><td style="text-align:center;font-weight:600;color:${worse(r) ? 'var(--warn)' : 'inherit'}">${fmtV(r, r.left)}</td><td style="text-align:center">${fmtV(r, r.stayed)}</td></tr>`).join('')}</tbody></table>
+      <span class="tiny muted">Красным — где у ушедших заметно хуже. «Пустая лента» считается с момента обновления</span>`
+      : `<span class="small muted">Пока мало данных: нужно хотя бы по 5 человек в каждой группе</span>`}</div>`;
+  // 5. скорость денег
+  const sp = g.speed;
+  const b5 = `<div class="card col" style="gap:10px"><h2>Скорость денег</h2><span class="tiny muted" style="margin-top:-4px">За ${sp.days} дней. Медиана — обычное время, 90% — дольше этого ждут только 1 из 10</span>
+    <div class="kpi" style="grid-template-columns:repeat(2,minmax(0,1fr))">${stat('Проверка отчёта', fmtH(sp.review_median_h), `90% — до ${fmtH(sp.review_p90_h)} · ${sp.reviewed} отч.`)}${stat('Выплата от заявки', fmtH(sp.payout_median_h), `90% — до ${fmtH(sp.payout_p90_h)} · ${sp.paid} выпл.`)}</div>
+    ${sp.pending_payouts ? `<span class="small" style="color:${sp.oldest_pending_h > 24 ? 'var(--warn)' : 'var(--ink2)'}">Ждут выплаты: ${sp.pending_payouts}, самая старая — ${fmtH(sp.oldest_pending_h)}</span>` : ''}
+    ${sp.managers.length ? `<b class="small">Проверка по менеджерам</b><div class="list small">${sp.managers.map((m) => `<div class="row between"><span>${esc(m.name)} <span class="muted">· ${m.count}</span></span><b style="color:${(m.median_h || 0) > 24 ? 'var(--warn)' : 'inherit'}">${fmtH(m.median_h)}</b></div>`).join('')}</div>` : ''}</div>`;
+  return `<div class="card col" style="gap:10px;border:1px solid var(--line2)"><h2>Что важно сейчас</h2>${ins}</div>` + b1 + b2 + b3 + b4 + b5;
+}
 function anCities(c) {
   if (!c || !c.total) return '';
   const max = Math.max(1, ...c.rows.map((r) => r.users));

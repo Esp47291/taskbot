@@ -334,6 +334,19 @@ class Event(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class FeedView(Base):
+    """Заход исполнителя в ленту заданий: сколько он мог взять. Пустая лента — сигнал, что заданий не хватает.
+    Пишем не чаще раза в 10 минут на человека."""
+
+    __tablename__ = "feed_views"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    available: Mapped[int] = mapped_column(Integer, default=0)
+    locked: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
 class Ticket(Base):
     __tablename__ = "tickets"
 
