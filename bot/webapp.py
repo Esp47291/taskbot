@@ -35,6 +35,7 @@ from . import images as IMG
 from . import notify
 from . import services as S
 from . import reviewcheck as RC
+from . import export as EX
 from . import texts as T
 from .config import settings
 from .db import Attachment, CooldownRule, Icon, ReviewCheck, Submission, SubmissionStep, Task, Ticket, TrafficSource, Transaction, User, Withdrawal
@@ -510,6 +511,72 @@ async def agent_result(request: web.Request) -> web.Response:
     if kind:
         await notify.autocheck_report(request.app[BOT], session, request.app[SM], chk, kind)
     return web.json_response({"ok": True, "result": chk.result})
+
+
+# ---------------------------------------------------------------- выгрузка отчётов (Excel / Google Таблицы)
+def _export_view(is_admin: bool, user_id: int, view) -> object:
+    """Менеджер выгружает только свои задания; админ — все (или mine / managers / id менеджера)."""
+    if not is_admin:
+        return user_id
+    view = str(view or "all")
+    return int(view) if view.isdigit() else view if view in S.VIEWS + ("all",) else "all"
+
+
+def _days(v, default: int = 30) -> int:
+    try:
+        return min(365, max(1, int(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+async def staff_export_send(request: web.Request) -> web.Response:
+    """Excel-файл с отчётами — в чат с ботом (из мини-приложения так надёжнее, чем скачивание)."""
+    from aiogram.types import BufferedInputFile
+    session, user = request["session"], request["user"]
+    data = await body(request)
+    days = _days(data.get("days"))
+    rows = await EX.collect(session, _export_view(request["is_admin"], user.id, data.get("view")), days)
+    if not rows:
+        raise ApiError("empty", 404)
+    count = {c: sum(1 for r in rows if r["color"] == c) for c in (EX.GREEN, EX.YELLOW, EX.RED)}
+    stamp = EX.local(S.utcnow()).replace(":", "-").replace(" ", "_")
+    try:
+        await request.app[BOT].send_document(
+            user.id, BufferedInputFile(EX.to_xlsx(rows), filename=f"otchety_{stamp}.xlsx"),
+            caption=T.EXPORT_CAPTION.format(n=len(rows), days=days, g=count[EX.GREEN], y=count[EX.YELLOW], r=count[EX.RED]))
+    except Exception:  # noqa: BLE001 — бот заблокирован или Telegram недоступен
+        log.exception("export send failed")
+        raise ApiError("send_failed", 502)
+    return web.json_response({"ok": True, "rows": len(rows), **count})
+
+
+async def staff_export_link(request: web.Request) -> web.Response:
+    """Живая ссылка для Google Таблиц (=IMPORTDATA) и для скачивания Excel в браузере."""
+    session, user = request["session"], request["user"]
+    if request.method == "POST" and (await body(request)).get("renew"):
+        await EX.export_key(session, user.id, renew=True)
+    key = await EX.export_key(session, user.id)
+    base = (settings.WEBAPP_URL or f"{request.scheme}://{request.host}").rstrip("/")
+    csv_url = f"{base}/export/reports.csv?key={key}&days=30"
+    return web.json_response({"csv": csv_url, "xlsx": f"{base}/export/reports.xlsx?key={key}&days=30",
+                              "formula": f'=IMPORTDATA("{csv_url}")'})
+
+
+async def export_public(request: web.Request) -> web.Response:
+    """По ключу из ссылки: таблица отчётов CSV (для Google Таблиц) или Excel."""
+    async with request.app[SM]() as session:
+        uid = await EX.user_by_key(session, request.query.get("key", ""))
+        user = await session.get(User, uid) if uid else None
+        if not user or not S.is_staff(user, settings.admin_ids):
+            return web.Response(status=403, text="forbidden")
+        view = _export_view(S.is_admin(user, settings.admin_ids), user.id, request.query.get("view"))
+        rows = await EX.collect(session, view, _days(request.query.get("days")))
+    if request.match_info["fmt"] == "xlsx":
+        return web.Response(body=EX.to_xlsx(rows), headers={
+            "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "Content-Disposition": 'attachment; filename="otchety.xlsx"', "Cache-Control": "no-store"})
+    return web.Response(text=EX.to_csv(rows), content_type="text/csv", charset="utf-8",
+                        headers={"Cache-Control": "no-store"})
 
 
 async def rules_public(request: web.Request) -> web.Response:
@@ -2479,6 +2546,10 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post("/api/withdraw", withdraw)
     r.add_get("/api/friends", friends)
     r.add_get("/api/rules", rules_public)
+    r.add_post("/api/staff/export/send", staff_export_send)
+    r.add_get("/api/staff/export/link", staff_export_link)
+    r.add_post("/api/staff/export/link", staff_export_link)
+    r.add_get(r"/export/reports.{fmt:csv|xlsx}", export_public)
     r.add_get("/api/staff/autocheck", staff_autocheck)
     r.add_get("/api/staff/autocheck/agent", staff_autocheck_agent)
     r.add_post("/api/staff/autocheck/agent", staff_autocheck_agent)

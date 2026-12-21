@@ -265,7 +265,7 @@ const ERR = { busy: 'У тебя уже есть задание в работе'
   announce_running: 'Рассылка уже идёт', announce_empty: 'Новых заданий для рассылки нет', no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
-  short_text: 'Опиши подробнее', photo_required: 'Прикрепи скриншот', part_paid: 'Менеджер уже перевёл свою часть — целиком отклонить нельзя', bad_username: 'Ник: латиница, цифры и _, от 4 символов', observing: 'Это чат менеджера — нажми «Вмешаться», чтобы написать', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
+  short_text: 'Опиши подробнее', photo_required: 'Прикрепи скриншот', empty: 'За этот период отчётов нет', send_failed: 'Не получилось отправить — открой чат с ботом и нажми /start', part_paid: 'Менеджер уже перевёл свою часть — целиком отклонить нельзя', bad_username: 'Ник: латиница, цифры и _, от 4 символов', observing: 'Это чат менеджера — нажми «Вмешаться», чтобы написать', parser_off: 'Парсер пока не подключён', already_processed: 'Заявка уже обработана', bad_role: 'Эту роль поменять нельзя', not_active: 'Нет задания в работе', server: 'Ошибка сервера, попробуй ещё раз' };
 // Мягкие градиенты одной тёплой гаммы и иконка по смыслу категории
 const GLYPH_BG = ['linear-gradient(135deg,#FCE4EA,#FBEDE4)', 'linear-gradient(135deg,#FBE6DA,#FCF0E4)', 'linear-gradient(135deg,#F7E2EE,#FBEAF0)', 'linear-gradient(135deg,#FFF0D9,#FCE8DC)', 'linear-gradient(135deg,#F2E5F5,#FBE8EE)'];
 // Иконки заданий: те же ключи, что в bot/icons.py (в чате — эмодзи)
@@ -1221,6 +1221,25 @@ async function staffSettings() {
   return `<div class="card col" style="gap:12px">${settings.map((x) => `<label class="f">${esc(x.label)}${x.long ? `<textarea data-set="${x.key}" rows="4">${esc(x.value)}</textarea>` : `<input type="${x.numeric ? 'text' : 'text'}" ${x.numeric ? 'inputmode="decimal"' : ''} data-set="${x.key}" value="${esc(x.value)}">`}</label>`).join('')}
     <button class="btn wide" data-action="save-settings">Сохранить настройки</button></div>`;
 }
+// выгрузка отчётов со статусом отзыва: Excel в чат с ботом и живая ссылка для Google Таблиц
+function exportCard(me) {
+  const d = state.exDays || 30, v = state.exView || 'all';
+  const seg = (act, cur, opts) => `<div class="seg${opts.length === 3 ? ' three tight' : ''}">${opts.map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-action="${act}" data-v="${k}" aria-pressed="${cur === k}">${l}</button>`).join('')}</div>`;
+  const lk = state.exLink, q = (u) => u.replace(/days=\d+/, 'days=' + d) + (me.is_admin && v !== 'all' ? '&view=' + v : '');
+  const cmd = (t) => `<div class="row" style="gap:6px;align-items:flex-start"><code class="mono tiny" style="flex:1;min-width:0;overflow-wrap:anywhere;background:rgba(0,0,0,.04);border-radius:10px;padding:8px 10px;user-select:all">${esc(t)}</code><button type="button" class="copy" data-action="copy" data-v="${esc(t)}" aria-label="Скопировать">${COPY_ICON}</button></div>`;
+  return `<div class="card col" style="gap:12px">
+    <div class="col" style="gap:4px"><h2>📊 Отчёты в таблицу</h2><span class="tiny muted" style="line-height:1.45">${me.is_admin ? 'Все отчёты' : 'Отчёты по твоим заданиям'} со статусом отзыва: 🟢 отзыв на месте или принят — можно платить · 🟡 отлёжка или ждём проверку · 🔴 не найден после отлёжки, пропал или отклонён</span></div>
+    ${seg('ex-days', d, [[7, '7 дней'], [30, '30 дней'], [90, '90 дней']])}
+    ${me.is_admin ? seg('ex-view', v, [['all', 'Все'], ['mine', 'Мои'], ['managers', 'Менеджеров']]) : ''}
+    <button class="btn" data-action="ex-send">Прислать Excel в чат с ботом</button>
+    <details ${state.exOpen ? 'open' : ''} ontoggle="state.exOpen = this.open"><summary style="cursor:pointer;font-weight:600">Google Таблица, которая обновляется сама</summary>
+      <div class="col" style="gap:8px;margin-top:10px">
+        ${lk ? `<span class="tiny muted" style="line-height:1.45">Создай Google Таблицу, вставь в ячейку A1 эту формулу — таблица подтянет отчёты и будет обновляться сама (примерно раз в час):</span>${cmd(q(lk.formula))}
+        <span class="tiny muted" style="line-height:1.45">Чтобы строки красились целиком: Формат → Условное форматирование → «Значение содержит» 🟢 / 🟡 / 🔴 → свой цвет. Ссылка на Excel для компьютера:</span>${cmd(q(lk.xlsx))}
+        <div class="row between"><span class="tiny muted">Ссылка — как пароль: по ней видны отчёты</span><button class="btn link" style="padding:0;height:auto" data-action="ex-renew">Новая ссылка</button></div>`
+        : `<button class="btn ghost" data-action="ex-link">Показать формулу для Google Таблиц</button>`}
+      </div></details></div>`;
+}
 async function staffOverview(me) {
   const s = await api('/api/staff/summary'); const m = s.me; state.holdsCheck = s.holds_check || 0;
   return `<div class="kpi">
@@ -1240,6 +1259,7 @@ async function staffOverview(me) {
     <div class="row between small"><span class="muted">Выплачено по заданиям</span><b>${rub(m.paid)}</b></div>
     <div class="row between small"><span class="muted">Комиссия платформы</span><b>${rub(m.fee)}</b></div></div>
   <a class="btn wide" href="#/staff/task/new">Создать задание</a>
+  ${exportCard(me)}
   ${me.is_admin ? '<span class="small muted center" style="display:block">Рассылки и напоминалки пока в боте: команда /admin.</span>' : ''}`;
 }
 function funnelDrop(f) {
@@ -2331,6 +2351,13 @@ document.addEventListener('click', async (e) => {
     else if (['ac-set', 'ac-wait', 'ac-limit', 'ac-sim'].includes(act)) { const key = { 'ac-set': 'mode', 'ac-wait': 'wait', 'ac-limit': 'limit', 'ac-sim': 'similarity' }[act];
       await api('/api/staff/autocheck/agent', { body: { [key]: el.dataset.v } }); state.acOpen = true; haptic('ok'); viewStaff(); }
     else if (act === 'ac-renew') { if (!(await confirmTg('Сделать новый токен? Старый перестанет работать — на компьютере нужно будет заново выполнить setup.'))) return; await api('/api/staff/autocheck/agent', { body: { renew: true } }); toast('Новый токен готов'); state.acOpen = true; viewStaff(); }
+    else if (act === 'ex-days' || act === 'ex-view') { if (act === 'ex-days') state.exDays = +el.dataset.v; else state.exView = el.dataset.v; haptic(); viewStaff(); }
+    else if (act === 'ex-send') { el.disabled = true; const t = el.textContent; el.textContent = 'Собираю файл…';
+      try { const r = await api('/api/staff/export/send', { body: { days: state.exDays || 30, view: state.exView || 'all' } }); haptic('ok'); toast(`Файл в чате с ботом: ${r.rows} ${plural(r.rows, 'отчёт', 'отчёта', 'отчётов')}`); }
+      catch (err) { /* текст ошибки уже показан */ }
+      finally { el.disabled = false; el.textContent = t; } }
+    else if (act === 'ex-link' || act === 'ex-renew') { if (act === 'ex-renew' && !(await confirmTg('Сделать новую ссылку? Старая перестанет работать — в Google Таблице нужно будет заменить формулу.'))) return;
+      state.exLink = await api('/api/staff/export/link', act === 'ex-renew' ? { body: { renew: true } } : {}); state.exOpen = true; viewStaff(); }
     else if (act === 'mdays') { state.mdays = +el.dataset.d; haptic(); viewStaff(); }
     else if (act === 'hold-res') { if (el.dataset.a === 'fail' && !(await confirmTg('Отзыв удалён? Оплату за задание спишем с баланса исполнителя.'))) return; el.disabled = true; try { await api(`/api/staff/holds/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' }); haptic('ok'); toast(el.dataset.a === 'ok' ? 'Деньги исполнителя свободны' : 'Оплата списана'); clearTimers(); viewStaff(); } finally { el.disabled = false; } }
     else if (act === 'hold-send') { const k = 'h' + el.dataset.id; if (!state.att[k]) { toast('Прикрепи скриншот отзыва'); return; } el.disabled = true; try { const t = document.getElementById('hn' + el.dataset.id); await api(`/api/holds/${el.dataset.id}/confirm`, { body: withPhoto(k, { text: t ? t.value.trim() : '' }) }); state.att[k] = null; haptic('ok'); toast('Спасибо! Менеджер проверит'); state.me = null; viewHolds(); } finally { el.disabled = false; } }
