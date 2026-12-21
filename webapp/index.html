@@ -1337,14 +1337,21 @@ async function staffTasks(me) {
   state.stAll = tasks; state.ann = ann; state.stGroup = state.stGroup || 'cat'; state.stFilter = state.stFilter || 'all';
   return staffTasksHtml(me);
 }
+// карточка задания в панели: номер, статус, ссылка и текст видны сразу — без захода внутрь
+const shortUrl = (u) => { try { const x = new URL(u); return (x.hostname.replace(/^www\./, '') + x.pathname).replace(/\/$/, '').slice(0, 46) + ((x.hostname + x.pathname).length > 46 ? '…' : ''); } catch (e) { return String(u).slice(0, 46); } };
+const taskLinks = (t) => [...new Set([t.ac_url, ...t.steps.map((x) => x.link)].filter(Boolean))];
+const taskTexts = (t) => [...new Set([...(t.ac_texts || []), ...t.steps.map((x) => x.copy_text)].filter(Boolean))];
 function staffTaskCard(t, me, inTitleGroup) {
   const [lbl, cls] = VSTATUS[t.view_status] || VSTATUS[t.status];
-  const pend = t.stats.pending, left = t.left;
-  return `<a class="card col" style="gap:8px;text-decoration:none" href="#/staff/task/${t.id}">
-    <div class="row between" style="gap:8px;align-items:flex-start"><b style="min-width:0">${inTitleGroup ? (t.city ? esc(t.city) + radTxt(t.city_radius) : 'Без города') : esc(t.title)}</b>
-      <span class="row" style="gap:4px;flex-shrink:0">${t.view_status === 'review' ? `<span class="tag wait">на проверке · ${pend}</span>` : `<span class="tag ${cls}">${lbl}</span>`}${pend && t.view_status !== 'review' ? `<span class="tag wait">${pend} ждут</span>` : ''}</span></div>
-    <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}${rub(t.price)} · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''} · проверка ${t.review_days_eff} дн.${t.cd_hours ? ' · отлёжка ' + cdPeriod(t.cd_hours) : ''}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
-    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}${t.texts ? `<span style="color:${t.texts.free ? 'inherit' : 'var(--warn)'}">Тексты ${t.texts.free} из ${t.texts.total}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span></div>${funnelDrop(t.funnel)}</a>`;
+  const pend = t.stats.pending, left = t.left, links = taskLinks(t), texts = taskTexts(t);
+  const copyBtn = (v, label) => `<button class="btn link" style="height:26px;padding:0 2px;font-size:12.5px;flex:0 0 auto" data-action="copy" data-v="${esc(v)}" aria-label="${label}">Копировать</button>`;
+  return `<a class="card col tcard" style="gap:8px;text-decoration:none" href="#/staff/task/${t.id}">
+    <div class="row between" style="gap:8px;align-items:flex-start"><div class="col" style="gap:2px;min-width:0"><span class="mono tiny" style="color:var(--accent)">№ ${t.id}</span><b style="min-width:0;overflow-wrap:anywhere">${inTitleGroup ? (t.city ? esc(t.city) + radTxt(t.city_radius) : 'Без города') : esc(t.title)}</b></div>
+      <span class="row" style="gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">${t.view_status === 'review' ? `<span class="tag wait">на проверке · ${pend}</span>` : `<span class="tag ${cls}">${lbl}</span>`}${pend && t.view_status !== 'review' ? `<span class="tag wait">${pend} ждут</span>` : ''}</span></div>
+    <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}<b style="color:var(--ink)">${rub(t.price)}</b> · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${t.steps.some((x) => x.gate) ? ' (approve)' : ''}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
+    ${links.length ? `<div class="row" style="gap:8px;align-items:center;min-width:0"><span class="tiny" style="flex:0 0 auto">🔗</span><span class="small" data-link="${esc(links[0])}" style="color:var(--accent);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(shortUrl(links[0]))}${links.length > 1 ? ` <span class="muted">+${links.length - 1}</span>` : ''}</span>${copyBtn(links[0], 'Скопировать ссылку')}</div>` : ''}
+    ${texts.length ? `<div class="row" style="gap:8px;align-items:flex-start;min-width:0"><span class="tiny" style="flex:0 0 auto;padding-top:2px">✍️</span><span class="small" style="color:var(--ink2);min-width:0;flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${t.texts ? `<b>Тексты ${t.texts.free} из ${t.texts.total}</b> · ` : texts.length > 1 ? `<b>${texts.length} ${plural(texts.length, 'текст', 'текста', 'текстов')}</b> · ` : ''}${esc(texts[0])}</span>${copyBtn(texts[0], 'Скопировать текст')}</div>` : ''}
+    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span>${t.cd_hours ? `<span>Отлёжка ${cdPeriod(t.cd_hours)}</span>` : ''}</div>${funnelDrop(t.funnel)}</a>`;
 }
 // оповещения исполнителей о новых заданиях: авто / вручную / выкл (только админ)
 function annCard() {
@@ -1361,14 +1368,14 @@ function annCard() {
       return `<button class="cdt" data-action="ann-pick" data-v="${esc(t.title)}" aria-pressed="${on}"><span class="box${on ? ' on' : ''}">${on ? CHECK : ''}</span><span class="col" style="gap:1px"><span>${esc(t.title)}</span><span class="tiny muted">${esc(t.category)}</span></span></button>`; }).join('')}</div>` : '<span class="small muted">Опубликованных заданий нет</span>'; })() : '';
   const preview = a.users ? `Сейчас получат <b>${a.users}</b> ${plural(a.users, 'человек', 'человека', 'человек')} · ${sc === 'new' ? 'новых заданий' : 'заданий'}: ${a.tasks}<br><span class="tiny muted">${a.titles.map((t) => '«' + esc(t) + '»').join(', ')}${a.tasks > a.titles.length ? ' и др.' : ''}</span>`
     : sc === 'new' ? 'Новых заданий для рассылки нет — все уже получили оповещение' : sc === 'pick' && !picked.length ? 'Отметь хотя бы одно задание' : 'Сейчас эти задания никому не подходят';
-  return `<div class="card col" style="gap:10px"><h2>Оповещения о новых заданиях</h2>
+  return `<details class="grp" ${state.annOpen ? 'open' : ''} ontoggle="state.annOpen = this.open"><summary><span class="col" style="gap:2px;min-width:0"><b>📣 Оповещения о новых заданиях</b><span class="tiny" style="color:var(--ink2)">${['выключены', 'авто', 'вручную'][a.mode] || ''}${a.mode !== 0 && a.users ? ` · сейчас получат ${a.users} ${plural(a.users, 'человек', 'человека', 'человек')}` : ''}${a.last ? ` · последняя ${when(a.last.at)}` : ''}</span></span><span class="chev">${ICON.down}</span></summary><div class="col" style="gap:10px;padding-top:12px">
     <div class="seg three">${[[1, 'Авто'], [2, 'Вручную'], [0, 'Выкл']].map(([k, l]) => `<button class="${a.mode === k ? 'on' : ''}" data-action="ann-mode" data-v="${k}" aria-pressed="${a.mode === k}">${l}</button>`).join('')}</div>
     <span class="small muted" style="line-height:1.45">${hint}</span>
     ${a.mode !== 0 ? `<div class="f" style="gap:6px"><span>Что разослать по кнопке</span><div class="seg three">${[['new', 'Новые'], ['all', 'Все'], ['pick', 'Выбрать']].map(([k, l]) => `<button class="${sc === k ? 'on' : ''}" data-action="ann-scope" data-v="${k}" aria-pressed="${sc === k}">${l}</button>`).join('')}</div>
       <span class="hint">${scHint}</span></div>${pickList}
       <div class="small" style="line-height:1.45;background:var(--gradsoft);border-radius:14px;padding:10px 12px">${preview}</div>
       <button class="btn ${a.mode === 2 ? '' : 'ghost'} wide" data-action="ann-send" ${!a.users || a.running ? 'disabled' : ''}>${a.running ? 'Рассылка идёт…' : 'Разослать сейчас'}</button>` : ''}
-    ${a.last ? `<span class="tiny muted">Последняя рассылка: ${when(a.last.at)} · ${a.last.sent} ${plural(a.last.sent, 'человек', 'человека', 'человек')} · ${({ manual: 'вручную, новые', 'manual-all': 'вручную, все', 'manual-pick': 'вручную, выбранные' })[a.last.how] || 'авто'}</span>` : ''}</div>`;
+    ${a.last ? `<span class="tiny muted">Последняя рассылка: ${when(a.last.at)} · ${a.last.sent} ${plural(a.last.sent, 'человек', 'человека', 'человек')} · ${({ manual: 'вручную, новые', 'manual-all': 'вручную, все', 'manual-pick': 'вручную, выбранные' })[a.last.how] || 'авто'}</span>` : ''}</div></details>`;
 }
 async function annPreview() {
   const sc = state.annScope || 'new';
@@ -1379,30 +1386,40 @@ function annRedraw() { const box = document.getElementById('staffbody'); if (box
 function staffTasksHtml(me) {
   const every = state.stAll || [], f = ST_FILTERS.find((x) => x[0] === state.stFilter) || ST_FILTERS[0];
   const ov = me.is_admin ? (state.stOwner || 'mine') : 'all';
-  const all = every.filter((t) => ownerOk(t, ov));
-  const list = all.filter(f[2]);
+  const q = tkey(state.stQ || '').replace(/^№\s*|^#/, '');
+  const hit = (t) => !q || String(t.id) === q || [t.title, t.category, t.city, ...taskLinks(t), ...taskTexts(t)].some((x) => tkey(x).includes(q));
+  const all = every.filter((t) => ownerOk(t, ov) && hit(t));
+  const catSel = state.stCat && all.some((t) => t.category === state.stCat) ? state.stCat : '';
+  const list = all.filter(f[2]).filter((t) => !catSel || t.category === catSel);
   const mgrs = me.is_admin ? [...new Map(every.filter((t) => t.owner && t.owner.is_manager).map((t) => [t.owner.id, t.owner.name])).entries()] : [];
   const cnt = (v) => every.filter((t) => ownerOk(t, v)).length;
   const owners = me.is_admin ? `<div class="seg three">${[['mine', `Мои · ${cnt('mine')}`], ['managers', 'Менеджеры'], ['all', `Все · ${cnt('all')}`]].map(([k, l]) => { const on = k === 'managers' ? (ov === 'managers' || mgrs.some(([id]) => String(id) === String(ov))) : ov === k; return `<button class="${on ? 'on' : ''}" data-action="st-owner" data-v="${k}" aria-pressed="${on}">${l}</button>`; }).join('')}</div>
     ${ov !== 'mine' && ov !== 'all' && mgrs.length ? `<div class="chips" style="margin-top:-4px"><button class="chip sm ${ov === 'managers' ? 'on' : ''}" data-action="st-owner" data-v="managers">Все менеджеры</button>${mgrs.map(([id, name]) => `<button class="chip sm ${String(ov) === String(id) ? 'on' : ''}" data-action="st-owner" data-v="${id}" style="white-space:nowrap">${esc(name)} · ${cnt(id)}</button>`).join('')}</div>` : ''}` : '';
-  const ctrl = owners + annCard() + `<a class="btn wide" href="#/staff/task/new">Создать задание</a>
-    <div class="seg three">${[['cat', 'Категории'], ['title', 'Названия'], ['new', 'Новые']].map(([k, l]) => `<button class="${state.stGroup === k ? 'on' : ''}" data-action="st-group" data-v="${k}">${l}</button>`).join('')}</div>
-    <div class="chips">${ST_FILTERS.map(([k, l, fn]) => { const n = all.filter(fn).length; return n || k === 'all' ? `<button class="chip ${state.stFilter === k ? 'on' : ''}" data-action="st-filter" data-v="${k}">${l} · ${n}</button>` : ''; }).join('')}</div>`;
-  if (!list.length) return ctrl + `<div class="card empty">${all.length ? 'Здесь пусто' : 'Заданий пока нет'}</div>`;
+  const catCounts = {}; all.filter(f[2]).forEach((t) => { catCounts[t.category] = (catCounts[t.category] || 0) + 1; });
+  const ctrl = owners + `<a class="btn wide" href="#/staff/task/new">Создать задание</a>` + annCard() + `
+    <input type="text" inputmode="search" enterkeyhint="search" id="stq" value="${esc(state.stQ || '')}" placeholder="Поиск: название, № задания, ссылка или текст" aria-label="Поиск заданий" autocomplete="off">
+    <div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px">${ST_FILTERS.map(([k, l, fn]) => { const n = all.filter(fn).length; return n || k === 'all' ? `<button class="chip ${state.stFilter === k ? 'on' : ''}" data-action="st-filter" data-v="${k}" style="white-space:nowrap">${l} · ${n}</button>` : ''; }).join('')}</div>
+    ${Object.keys(catCounts).length > 1 ? `<div class="col" style="gap:6px"><span class="tiny muted" style="letter-spacing:.3px">СФЕРА</span><div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px"><button class="chip sm ${!catSel ? 'on' : ''}" data-action="st-cat" data-v="" style="white-space:nowrap">Все сферы</button>${Object.keys(catCounts).sort((a, b) => a.localeCompare(b, 'ru')).map((c) => `<button class="chip sm ${catSel === c ? 'on' : ''}" data-action="st-cat" data-v="${esc(c)}" style="white-space:nowrap">${esc(c)} · ${catCounts[c]}</button>`).join('')}</div></div>` : ''}
+    <div class="seg three">${[['cat', 'По сферам'], ['title', 'По названию'], ['new', 'Новые']].map(([k, l]) => `<button class="${state.stGroup === k ? 'on' : ''}" data-action="st-group" data-v="${k}" aria-pressed="${state.stGroup === k}">${l}</button>`).join('')}</div>`;
+  if (!list.length) return ctrl + `<div class="card empty">${q ? 'Ничего не нашли — попробуй другое слово или номер' : all.length ? 'Здесь пусто' : 'Заданий пока нет'}</div>`;
   const byTitle = (a, b) => tkey(a.title).localeCompare(tkey(b.title), 'ru') || a.id - b.id;
-  const group = (name, sub, items, inner, closed) => `<details class="grp"${closed ? '' : ' open'}><summary><span class="col" style="gap:2px;min-width:0"><b>${esc(name)}</b><span class="tiny muted">${sub}</span></span><span class="chev">${ICON.down}</span></summary>
+  state.stOpen = state.stOpen || {};
+  const group = (name, sub, items, inner, closed) => `<details class="grp"${(state.stOpen[name] ?? !closed) || q ? ' open' : ''} data-gname="${esc(name)}"><summary><span class="col" style="gap:2px;min-width:0"><b>${esc(name)}</b><span class="tiny muted">${sub}</span></span><span class="chev">${ICON.down}</span></summary>
     <div class="col" style="gap:10px;padding-top:10px">${typeof items === 'string' ? items : items.map((t) => staffTaskCard(t, me, inner)).join('')}</div></details>`;
   // копии одного задания (одинаковое название) — одной свёрнутой группой
   const titled = (items) => { const g = {}; items.forEach((t) => (g[tkey(t.title)] = g[tkey(t.title)] || []).push(t));
     return Object.values(g).sort((a, b) => byTitle(a[0], b[0])).map((it) => it.length > 1
       ? group(it[0].title, `${it.length} ${plural(it.length, 'копия', 'копии', 'копий')}${it.some((t) => t.stats.pending) ? ` · ${it.reduce((a, t) => a + t.stats.pending, 0)} на проверке` : ''} · ${[...new Set(it.map((t) => t.city || 'без города'))].join(', ')}`, it.sort((a, b) => a.id - b.id), true, true)
       : staffTaskCard(it[0], me, false)).join(''); };
-  const sumLine = (items) => { const p = items.reduce((a, t) => a + t.stats.pending, 0); return `${items.length} ${plural(items.length, 'задание', 'задания', 'заданий')}${p ? ` · ${p} на проверке` : ''}`; };
+  const sumLine = (items) => { const p = items.reduce((a, t) => a + t.stats.pending, 0), on = items.filter((t) => t.view_status === 'active').length;
+    return `${items.length} ${plural(items.length, 'задание', 'задания', 'заданий')}${on ? ` · ${on} опубликовано` : ''}${p ? ` · ${p} на проверке` : ''}`; };
   let body = '';
   if (state.stGroup === 'new') body = [...list].sort((a, b) => b.id - a.id).map((t) => staffTaskCard(t, me, false)).join('');
   else if (state.stGroup === 'cat') {
     const cats = {}; list.forEach((t) => (cats[t.category] = cats[t.category] || []).push(t));
-    body = Object.keys(cats).sort((a, b) => a.localeCompare(b, 'ru')).map((c) => group(c, sumLine(cats[c]), titled(cats[c]), false)).join('');
+    const keys = Object.keys(cats).sort((a, b) => a.localeCompare(b, 'ru'));
+    // выбрана сфера — сразу её задания; иначе сферы списком, свёрнуты, если их много (под заголовком — сколько опубликовано)
+    body = catSel ? titled(list) : keys.map((c) => group(c, sumLine(cats[c]), titled(cats[c]), false, keys.length > 3)).join('');
   } else {
     const g = {}; list.forEach((t) => (g[tkey(t.title)] = g[tkey(t.title)] || []).push(t));
     body = Object.values(g).sort((a, b) => byTitle(a[0], b[0])).map((items) => items.length > 1
@@ -2177,6 +2194,8 @@ function drawWiz() {
   if (n === 1) (state.icoLib ? icoLibDraw() : icoLibLoad());
   window.scrollTo(0, 0);
 }
+// какие группы в списке заданий раскрыты — запоминаем, чтобы после обновления не сворачивались
+document.addEventListener('toggle', (ev) => { const d = ev.target; if (d && d.dataset && d.dataset.gname != null) { state.stOpen = state.stOpen || {}; state.stOpen[d.dataset.gname] = d.open; } }, true);
 document.addEventListener('change', (ev) => { if (ev.target && ev.target.id === 'icoFile') icoUpload(ev.target.files && ev.target.files[0]); });
 document.addEventListener('change', (ev) => { const el = ev.target; if (!el || el.dataset.gate == null || !state.edit) return;
   state.edit.steps[+el.dataset.gate].gate = el.checked; el.closest('.gatebox').classList.toggle('on', el.checked); haptic(); draftSave(); });
@@ -2636,6 +2655,7 @@ document.addEventListener('click', async (e) => {
         setTimeout(() => annPreview(), Math.min(60000, 4000 + a.users * 60)); }
       catch (err) { el.disabled = false; } }
     else if (act === 'st-owner') { state.stOwner = el.dataset.v; haptic(); annRedraw(); }
+    else if (act === 'st-cat') { state.stCat = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) { box.innerHTML = staffTasksHtml(state.me); const on = box.querySelector('[data-action="st-cat"].on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' }); } }
     else if (act === 'st-group' || act === 'st-filter') { state[act === 'st-group' ? 'stGroup' : 'stFilter'] = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) box.innerHTML = staffTasksHtml(state.me); }
     else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], titles: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }
     else if (act === 'cd-edit') { state.cdEdit = JSON.parse(JSON.stringify(state.cd.rules[+el.dataset.i])); state.cdEdit.titles = state.cdEdit.titles || []; cdRedraw(); document.getElementById('cdedit').scrollIntoView({ block: 'start' }); }
@@ -2675,6 +2695,8 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('input', (e) => {
   const t = e.target;
+  if (t.id === 'stq') { state.stQ = t.value; clearTimeout(state.stqT); state.stqT = setTimeout(() => { const box = document.getElementById('staffbody'); if (!box) return;
+      const pos = t.selectionStart; box.innerHTML = staffTasksHtml(state.me); const n = document.getElementById('stq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 200); return; }
   if (t.id === 'rvq') { state.rq = t.value; clearTimeout(state.rvqT); state.rvqT = setTimeout(rvRedraw, 150); return; }
   if (t.closest && t.closest('#quick')) { if (t.id === 'q_price' || t.id === 'q_total') quickFee(); if (t.id && t.id.startsWith('q_')) { const x = document.querySelector(`[data-qerr="${t.id.slice(2)}"]`); if (x) x.textContent = ''; }
     if (t.id === 'q_category') document.querySelectorAll('#qCats .chip').forEach((b) => b.classList.toggle('on', b.dataset.v === t.value.trim())); return; }
