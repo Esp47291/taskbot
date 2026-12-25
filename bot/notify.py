@@ -465,7 +465,7 @@ async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> N
     }[kind]
     text = head.format(title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker),
                        hours=hours, score=score, note=h(chk.note or ""),
-                       where=RC.where(chk.platform))
+                       where=RC.where(chk.platform), date=RC.date_line(chk, sub))
     rows = []
     if sub.status == "submitted":
         rows.append([kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")])

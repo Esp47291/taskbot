@@ -2,6 +2,8 @@
 
 Раз в час забирает у бота проверки, открывает отзывы заведения в обычном браузере, ставит «сначала новые»,
 листает последние 50–200 и ищет текст отзыва по сходству (опечатки и мелкие правки не мешают).
+Сверяет дату отзыва со временем, когда исполнитель сдал отчёт: из нескольких похожих выбирает отзыв с подходящей
+датой, предупреждает, если отзыв старше задания, и не листает дальше, когда отзывы в ленте уже старше задания.
 Скрин найденного отзыва уходит боту — на компьютере ничего не сохраняется, кроме настроек и профиля
 браузера (cookies, чтобы карты реже показывали капчу).
 
@@ -10,7 +12,8 @@
     py review_agent.py once                      проверить очередь сейчас (дальше почти час дежурит в фоне без окна:
                                                  раз в минуту смотрит, не нажали ли в боте «Проверить все сейчас»)
     py review_agent.py login                     открыть браузер агента: пройти капчу, принять/отклонить cookies
-    py review_agent.py test "ССЫЛКА" "ТЕКСТ"     найти отзыв по тексту на странице заведения (ничего не отправляет)
+    py review_agent.py test "ССЫЛКА" "ТЕКСТ" [ДАТА]  найти отзыв по тексту (ничего не отправляет); ДАТА сдачи
+                                                 отчёта, например 20.12.2026, — сверить с датой отзыва
     py review_agent.py install 60                Windows: запускать сам раз в 60 минут
 """
 
@@ -28,11 +31,11 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "2.2"
+VERSION = "2.3"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("AGENT_HOME") or HERE)
 CONFIG = DATA / "review_agent.json"
@@ -112,6 +115,152 @@ def reviews_page(url: str, platform: str | None = None) -> str:
     return url
 
 
+# ---------------------------------------------------------------- даты отзывов
+# Карты показывают дату по-разному: Яндекс — «18 мая» (и точное время в разметке), 2ГИС — «15 ноября 2025»,
+# Google — «3 дня назад» / «2 недели назад». Переводим в отрезок дат [самая ранняя, самая поздняя]:
+# у точной даты это один день, у «2 недели назад» — неделя.
+MSK = timezone(timedelta(hours=3))  # Москва, без перехода на летнее время
+MONTHS = {"января": 1, "февраля": 2, "марта": 3, "апреля": 4, "мая": 5, "июня": 6, "июля": 7, "августа": 8,
+          "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12,
+          "янв": 1, "фев": 2, "мар": 3, "апр": 4, "июн": 6, "июл": 7, "авг": 8, "сен": 9, "окт": 10, "ноя": 11, "дек": 12,
+          "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
+UNITS = (("секунд", 0), ("минут", 0), ("час", 0), ("дн", 1), ("день", 1), ("недел", 7), ("месяц", 30), ("год", 365),
+         ("лет", 365), ("second", 0), ("minute", 0), ("hour", 0), ("day", 1), ("week", 7), ("month", 30), ("year", 365))
+BEFORE_DAYS = 1  # отзыв на 2+ дня раньше сдачи отчёта — подозрительно (похоже, чужой или старый)
+AFTER_DAYS = 4  # отзыв позже сдачи больше чем на 4 дня — тоже странно
+STOP_DAYS = 3  # отзывы в ленте старше сдачи на 3+ дня — дальше искать нечего
+
+
+def today_msk() -> date:
+    return datetime.now(MSK).date()
+
+
+def msk_date(iso: str | None) -> date | None:
+    """«2026-12-20T21:30:00Z» (время сервера, UTC) → день по Москве."""
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?)?",
+                 (iso or "").strip(), re.I)
+    if not m:
+        return None
+    y, mo, d, hh, mm, ss, tz = m.groups()
+    try:
+        if hh is None:
+            return date(int(y), int(mo), int(d))
+        off = timezone.utc if not tz or tz.upper() == "Z" else timezone(
+            (1 if tz[0] == "+" else -1) * timedelta(hours=int(tz[1:3]), minutes=int(tz[-2:])))
+        return datetime(int(y), int(mo), int(d), int(hh), int(mm), int(ss or 0), tzinfo=off).astimezone(MSK).date()
+    except ValueError:
+        return None
+
+
+def date_range(raw: str | None, today: date) -> tuple[date, date] | None:
+    """Текст даты с карточки отзыва → (самая ранняя, самая поздняя). None — не дата."""
+    s = (raw or "").strip().lower().replace("ё", "е")
+    if not s:
+        return None
+    if re.match(r"\d{4}-\d{2}-\d{2}", s):
+        d = msk_date(s)
+        return (d, d) if d else None
+    if re.search(r"сегодня|только что|today|just now", s):
+        return today, today
+    if "позавчера" in s:
+        d = today - timedelta(days=2)
+        return d, d
+    if re.search(r"вчера|yesterday", s):
+        d = today - timedelta(days=1)
+        return d, d
+    try:
+        m = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{2,4})", s)
+        if m:
+            y = int(m.group(3))
+            d = date(y + 2000 if y < 100 else y, int(m.group(2)), int(m.group(1)))
+            return d, d
+        m = re.search(r"(\d{1,2})\s+([а-яa-z]+)\.?(?:\s+(\d{4}))?", s)
+        if m and (MONTHS.get(m.group(2)) or MONTHS.get(m.group(2)[:3])):
+            mo = MONTHS.get(m.group(2)) or MONTHS[m.group(2)[:3]]
+            d = date(int(m.group(3)) if m.group(3) else today.year, mo, int(m.group(1)))
+            if not m.group(3) and d > today + timedelta(days=1):  # «28 декабря» в январе — прошлый год
+                d = d.replace(year=d.year - 1)
+            return d, d
+    except ValueError:
+        return None
+    m = re.search(r"(?:(\d+|an?|one)\s+)?([а-яa-z]+)\s+(?:назад|ago)", s)
+    if m:
+        unit = next((days for stem, days in UNITS if m.group(2).startswith(stem)), None)
+        if unit is None:
+            return None
+        n = int(m.group(1)) if (m.group(1) or "").isdigit() else 1
+        if unit == 0:  # минуты, часы — сегодня, а сразу после полуночи ещё вчера
+            return today - timedelta(days=1), today
+        hi = today - timedelta(days=n * unit)
+        # «2 дня назад» — 2–3 дня; «2 недели назад» — от 2 до 3 недель (и день запаса на округление)
+        lo = today - timedelta(days=(n + 1) * unit - (1 if unit > 1 else 0))
+        return lo, hi + timedelta(days=1 if unit > 1 else 0)
+    return None
+
+
+def date_flag(rng: tuple[date, date] | None, done: date | None) -> str | None:
+    """Сходится ли дата отзыва со сдачей отчёта: ok / before (отзыв старше задания) / after / None — не знаем."""
+    if not rng or not done:
+        return None
+    lo, hi = rng
+    if hi < done - timedelta(days=BEFORE_DAYS):
+        return "before"
+    if lo > done + timedelta(days=AFTER_DAYS):
+        return "after"
+    return "ok"
+
+
+def pick_match(cands: list, done: date | None, today: date) -> dict | None:
+    """Из похожих отзывов — тот, чья дата сходится со сдачей отчёта; при равенстве — самый похожий.
+    Так одинаковые тексты из пула (у нескольких исполнителей) не путаются между собой."""
+    best, best_key = None, None
+    for c in cands or []:
+        rng = date_range(c.get("date"), today)
+        flag = date_flag(rng, done)
+        # ok → дата неизвестна → позже → раньше; у «раньше/позже» — ближайший к сдаче
+        order = {"ok": 0, None: 1, "after": 2, "before": 3}[flag]
+        dist = 0 if flag in ("ok", None) else (rng[0] - done).days if flag == "after" else (done - rng[1]).days
+        key = (order, dist, -int(c.get("score") or 0))
+        if best_key is None or key < best_key:
+            best_key = key
+            best = {"i": c.get("i"), "score": int(c.get("score") or 0), "raw": c.get("date") or "", "range": rng, "flag": flag}
+    return best
+
+
+def past_task(tail: list, done: date | None, today: date) -> date | None:
+    """Последние отзывы в ленте («сначала новые») уже старше задания — дальше листать незачем.
+    Возвращает самую позднюю из этих дат (для заметки) или None."""
+    if not done:
+        return None
+    rngs = [date_range(t, today) for t in tail or []]
+    rngs = [r for r in rngs if r]
+    if len(rngs) < 3:
+        return None
+    limit = done - timedelta(days=STOP_DAYS)
+    return max(r[1] for r in rngs) if all(r[1] < limit for r in rngs) else None
+
+
+def fmt_day(d: date | None, today: date | None = None) -> str:
+    if not d:
+        return "?"
+    return f"{d:%d.%m}" if d.year == (today or today_msk()).year else f"{d:%d.%m.%Y}"
+
+
+def date_note(pick: dict, done: date | None, today: date) -> str:
+    """«отзыв от 18.12, отчёт сдан 18.12» — к заметке о найденном отзыве."""
+    if not done:
+        return ""
+    rng = pick.get("range")
+    if not rng:
+        return f"; дату отзыва не нашёл (отчёт сдан {fmt_day(done, today)})"
+    when = fmt_day(rng[1], today) if (rng[1] - rng[0]).days <= 1 else pick["raw"].strip()[:30]
+    if pick["flag"] == "before":
+        return f"; ⚠ отзыв от {when} — раньше, чем сдан отчёт ({fmt_day(done, today)}): похоже, чужой или старый"
+    if pick["flag"] == "after":
+        return f"; ⚠ отзыв от {when} — намного позже отчёта ({fmt_day(done, today)})"
+    return f"; отзыв от {when}, отчёт сдан {fmt_day(done, today)}"
+
+
 # Сходство: триграммы символов (коэффициент Дайса) по лучшему «окну» текста отзыва. Опечатка, пропущенная
 # запятая или лишнее слово снижают сходство на пару процентов; чужой отзыв даёт 20–50%.
 JS_SCAN = r"""([T, minScore, A]) => {
@@ -134,6 +283,30 @@ JS_SCAN = r"""([T, minScore, A]) => {
     for (let i = 0; i <= R.length - T.length + step; i += step) b = Math.max(b, dice(T, R.slice(i, i + T.length)));
     return b;
   };
+  // Дата отзыва: «18 мая», «15 ноября 2025», «12.12.2025», «вчера», «3 дня назад», «2 weeks ago».
+  // Берём только короткие строки, где кроме даты почти ничего нет, — «были тут вчера» в тексте отзыва не в счёт.
+  const DATE_RE = /\d{1,2}\s+(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря|янв|фев|мар|апр|июн|июл|авг|сен|окт|ноя|дек)\.?(?:\s+\d{4})?|\d{1,2}\.\d{1,2}\.\d{2,4}|позавчера|вчера|сегодня|только что|(?:\d+\s+)?(?:секунд|минут|час|дн|день|недел|месяц|год|лет)[а-яё]*\s+назад|(?:an?|one|\d+)\s+(?:minute|hour|day|week|month|year)s?\s+ago|yesterday|today/i;
+  const FILLER = /изменено|изменён|отредактирован[а-я]*|обновлено|edited|новый|new|[\s:,.·•()\-–—]/gi;
+  const asDate = (t) => { t = (t || '').trim(); if (!t || t.length > 50) return '';
+    const g = t.match(DATE_RE); if (!g) return ''; return t.replace(g[0], '').replace(FILLER, '').length <= 3 ? g[0] : ''; };
+  const META = '[itemprop="datePublished"], time[datetime]';
+  const metaVal = (m) => (m.getAttribute('content') || m.getAttribute('datetime') || m.textContent || '').trim();
+  const dateOf = (root) => {
+    const m = root.querySelector(META); if (m && metaVal(m)) return metaVal(m);
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = w.nextNode(); n; n = w.nextNode()) { const d = asDate(n.nodeValue); if (d) return d; }
+    return '';
+  };
+  // карточка отзыва вокруг найденного текста; в незнакомой вёрстке — поднимаемся, пока не захватим соседние отзывы
+  const cardOf = (el) => {
+    const c = (A.cards && el.closest(A.cards)) || el.closest('[itemprop="review"], [data-review-id]');
+    if (c) return c;
+    const len = (el.textContent || '').length; let cur = el;
+    for (let i = 0; i < 6 && cur.parentElement && cur.parentElement !== document.body; i++) {
+      const p = cur.parentElement; if ((p.textContent || '').length > len * 1.6 + 300) break; cur = p;
+    }
+    return cur;
+  };
   const cards = A.cards ? [...document.querySelectorAll(A.cards)] : [];
   // 1) элементы с «review» в классе (Яндекс), 2) любой блок, где сам лежит текст от 30 символов (2ГИС, Google, новые вёрстки)
   const cands = [...document.querySelectorAll('[class*="review" i], [itemprop="review"]')].filter((el) => (el.innerText || '').trim().length > 30);
@@ -141,22 +314,35 @@ JS_SCAN = r"""([T, minScore, A]) => {
   const blocks = new Set();
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const own = new Map();
+  const dates = [];  // даты всех отзывов на странице сверху вниз — по последним агент поймёт, что лента ушла в прошлое
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     const p = n.parentElement; if (!p || /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT)$/.test(p.tagName)) continue;
     const box = p.closest('p, span, div, a, q, blockquote, li') || p;
     own.set(box, (own.get(box) || '') + ' ' + n.nodeValue);
+    const d = asDate(n.nodeValue); if (d) dates.push(d);
   }
+  const metas = [...document.querySelectorAll(META)].map(metaVal).filter(Boolean);
   for (const [el, txt] of own) if (txt.trim().length >= 30) blocks.add(el);
-  let top = 0, hit = null;
-  for (const el of [...leaves, ...blocks]) { const s = best(norm(el.innerText || el.textContent)); if (s > top) { top = s; hit = el; } }
-  const found = top >= minScore;
-  if (found && hit) {
-    const card = (A.cards && hit.closest(A.cards)) || hit;
-    card.scrollIntoView({ block: 'center' }); card.style.outline = '3px solid #e5484d'; card.style.outlineOffset = '4px';
+  // все похожие отзывы (не только самый похожий): одинаковые тексты из пула различаем по дате
+  document.querySelectorAll('[data-agent-cand]').forEach((e) => { delete e.dataset.agentCand; });
+  let top = 0;
+  const hits = new Map();
+  for (const el of [...leaves, ...blocks]) {
+    const s = best(norm(el.innerText || el.textContent)); if (s > top) top = s;
+    if (s >= minScore) { const c = cardOf(el); if ((hits.get(c) || 0) < s) hits.set(c, s); }
   }
+  const found = [...hits].sort((a, b) => b[1] - a[1]).slice(0, 15).map(([c, s], i) => {
+    c.dataset.agentCand = String(i); return { i, score: Math.round(s * 100), date: dateOf(c) }; });
   // сколько отзывов просмотрено: по карточкам площадки, а если вёрстка незнакомая — по блокам текста
   const count = cards.length || leaves.length || [...blocks].filter((el) => ![...blocks].some((o) => o !== el && o.contains(el))).length;
-  return { count, found, score: Math.round(top * 100) };
+  return { count, found: found.length > 0, cands: found, score: Math.round(top * 100), tail: (metas.length ? metas : dates).slice(-4) };
+}"""
+
+# Выделить выбранный отзыв рамкой и прокрутить к нему — для скрина
+JS_MARK = r"""(i) => {
+  const c = document.querySelector(`[data-agent-cand="${i}"]`); if (!c) return false;
+  c.scrollIntoView({ block: 'center' }); c.style.outline = '3px solid #e5484d'; c.style.outlineOffset = '4px';
+  return true;
 }"""
 
 # «Ещё» / «Читать целиком» внутри отзывов — чтобы длинный текст был виден целиком. Ссылки на другие страницы не трогаем.
@@ -258,14 +444,18 @@ async def google_prepare(page) -> None:
         pass
 
 
-async def check_text(ctx, url: str, text: str, limit: int = 100, min_sim: int = 80, platform: str | None = None) -> dict:
-    """Открыть отзывы заведения и листать, пока не найдём текст или не просмотрим limit отзывов."""
+async def check_text(ctx, url: str, text: str, limit: int = 100, min_sim: int = 80, platform: str | None = None,
+                     done_at: str | None = None) -> dict:
+    """Открыть отзывы заведения и листать, пока не найдём текст, не просмотрим limit отзывов
+    или (если знаем, когда сдан отчёт) пока отзывы в ленте не станут старше задания."""
     platform = platform if platform in ADAPTERS else (platform_of(url) or "yandex")
     A = ADAPTERS[platform]
     name = PLATFORM_NAMES[platform]
     t0 = time.monotonic()
     T = norm_text(text)[:600]
-    out = {"result": "error", "note": "", "http": None, "ms": 0, "shot": None, "score": None}
+    today, done = today_msk(), msk_date(done_at)
+    out = {"result": "error", "note": "", "http": None, "ms": 0, "shot": None, "score": None,
+           "review_date": None, "date_flag": None}
     if len(T) < 25:
         out.update(result="unclear", note="текст отзыва слишком короткий для поиска")
         return out
@@ -288,15 +478,25 @@ async def check_text(ctx, url: str, text: str, limit: int = 100, min_sim: int = 
             out.update(result="captcha", note=f"{name} показал капчу (HTTP {out['http']}) — запусти login и пройди её")
         else:
             sorted_new = await sort_newest(page, A)
-            seen, stale, res = -1, 0, {"count": 0, "found": False, "score": 0}
+            seen, stale, res = -1, 0, {"count": 0, "found": False, "score": 0, "cands": [], "tail": []}
+            pick, older = None, None
             for _ in range(80):
                 try:
                     await page.evaluate(JS_EXPAND, A)
                 except Exception:  # noqa: BLE001
                     pass
                 res = await page.evaluate(JS_SCAN, [T, min_sim / 100, A])
-                if res["found"] or res["count"] >= limit:
+                if res.get("cands"):
+                    pick = pick_match(res["cands"], done, today)
+                    # дата сходится (или сверять не с чем) — готово; отзыв новее задания — ниже может быть точнее
+                    if pick["flag"] != "after":
+                        break
+                if res["count"] >= limit:
                     break
+                if sorted_new:
+                    older = past_task(res.get("tail"), done, today)
+                    if older:  # «сначала новые» и лента уже старше задания: ниже нужного отзыва быть не может
+                        break
                 stale = stale + 1 if res["count"] <= seen else 0
                 seen = max(seen, res["count"])
                 if stale >= 4:
@@ -309,11 +509,23 @@ async def check_text(ctx, url: str, text: str, limit: int = 100, min_sim: int = 
                     except Exception:  # noqa: BLE001
                         pass
                 await page.wait_for_timeout(1300)
-            n, out["score"] = res["count"], res["score"]
+            n = res["count"]
+            out["score"] = pick["score"] if pick else res["score"]
             order = "сначала новые" if sorted_new else f"порядок {name}"
-            if res["found"]:
-                out.update(result="found", note=f"совпадение {res['score']}%, среди {n} отзывов ({order})")
+            if pick:
+                try:
+                    await page.evaluate(JS_MARK, pick["i"])
+                except Exception:  # noqa: BLE001
+                    pass
+                rng = pick["range"]
+                out.update(result="found", note=f"совпадение {pick['score']}%, среди {n} отзывов ({order})"
+                           + date_note(pick, done, today),
+                           date_flag=pick["flag"],
+                           review_date=rng[1].isoformat() if rng and (rng[1] - rng[0]).days <= 1 else None)
                 await page.wait_for_timeout(600)
+            elif older:
+                out.update(result="missing", note=f"просмотрел {n} отзывов ({order}) до {fmt_day(older, today)}, дальше — старше "
+                           f"задания (отчёт сдан {fmt_day(done, today)}), самое похожее — {res['score']}%")
             elif n >= 5:
                 out.update(result="missing", note=f"просмотрел {n} отзывов ({order}), самое похожее — {res['score']}%")
             else:
@@ -448,12 +660,13 @@ async def work(cfg: dict, checks: list) -> bool:
                         await asyncio.sleep(random.uniform(*(cfg.get("pause") or PAUSE)))
                     n += 1
                     r = await check_text(ctx, c["url"], c["text"], int(c.get("limit") or 100), int(c.get("similarity") or 80),
-                                         c.get("platform"))
+                                         c.get("platform"), c.get("done_at"))
                     captchas = captchas + 1 if r["result"] == "captcha" else 0
                     log(f"#{c['id']} {r['result']} — {r['note']} ({r['ms'] // 1000} с)")
                     try:
                         api(cfg, "POST", f"/agent/checks/{c['id']}", {"result": r["result"], "note": r["note"],
-                            "http": r["http"], "ms": r["ms"], "score": r["score"]}, r["shot"])
+                            "http": r["http"], "ms": r["ms"], "score": r["score"],
+                            "review_date": r.get("review_date"), "date_flag": r.get("date_flag")}, r["shot"])
                     except Exception as e:  # noqa: BLE001 — бот вернёт проверку в очередь через 20 минут
                         log(f"Не отправил результат #{c['id']}: {e}")
                 if captchas >= 2 or time.monotonic() - started > WORK_MAX:
@@ -561,13 +774,20 @@ async def run_login() -> None:
     print("Готово, cookies сохранены.")
 
 
-async def run_test(url: str, text: str, limit: int = 100, min_sim: int = 80) -> None:
+async def run_test(url: str, text: str, limit: int = 100, min_sim: int = 80, done: str | None = None) -> None:
     from playwright.async_api import async_playwright
     cfg = load_config()
+    done_at = None
+    if done:
+        rng = date_range(done, today_msk())
+        if not rng:
+            print(f"Не понял дату «{done}». Пример: 20.12.2026")
+            return
+        done_at = f"{rng[0].isoformat()}T09:00:00Z"  # середина дня по Москве
     async with async_playwright() as pw:
         ctx = await open_browser(pw, cfg.get("headless", True), False)
         try:
-            r = await check_text(ctx, url, text, limit, min_sim)
+            r = await check_text(ctx, url, text, limit, min_sim, done_at=done_at)
         finally:
             await ctx.close()
     print(f"\nИТОГ:  {r['result']} — {r['note']}")
@@ -605,7 +825,7 @@ def main() -> None:
     if cmd == "login":
         asyncio.run(run_login())
     elif cmd == "test" and len(args) >= 3:
-        asyncio.run(run_test(args[1], args[2]))
+        asyncio.run(run_test(args[1], args[2], done=args[3] if len(args) > 3 else None))
     elif cmd == "test":
         print('Нужны ссылка на заведение и текст: py review_agent.py test "ССЫЛКА" "ТЕКСТ ОТЗЫВА"')
     elif cmd == "setup" and len(args) >= 3:

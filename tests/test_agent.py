@@ -337,3 +337,118 @@ async def test_check_all_now_with_watcher(tmp_path):
         await client.close()
         await feed.close()
         await engine.dispose()
+
+
+# ---------------------------------------------------------------- даты отзывов: сверка со временем сдачи отчёта
+def test_review_dates_parsing_and_pick():
+    from datetime import date
+    A = load_agent()
+    today = date(2026, 12, 25)
+    one = lambda d: (d, d)  # noqa: E731
+    # Яндекс («18 мая», точное время в разметке), 2ГИС («15 ноября 2025»), Google («3 дня назад»)
+    assert A.date_range("18 мая", today) == one(date(2026, 5, 18))
+    assert A.date_range("28 декабря", today) == one(date(2025, 12, 28))  # ещё не наступило — прошлый год
+    assert A.date_range("15 ноября 2025, отредактирован", today) == one(date(2025, 11, 15))
+    assert A.date_range("2026-12-20T21:30:00.123Z", today) == one(date(2026, 12, 21))  # 00:30 по Москве
+    assert A.date_range("12.12.2026", today) == one(date(2026, 12, 12))
+    assert A.date_range("вчера", today) == one(date(2026, 12, 24))
+    assert A.date_range("3 дня назад", today) == (date(2026, 12, 21), date(2026, 12, 22))
+    assert A.date_range("Изменено: неделю назад", today) == (date(2026, 12, 12), date(2026, 12, 19))
+    assert A.date_range("2 weeks ago", today) == (date(2026, 12, 5), date(2026, 12, 12))
+    assert A.date_range("15 минут назад", today) == (date(2026, 12, 24), today)
+    assert A.date_range("Отличная кофейня", today) is None and A.date_range("31 февраля", today) is None
+    assert A.msk_date("2026-12-20T20:59:00Z") == date(2026, 12, 20) and A.msk_date(None) is None
+
+    done = date(2026, 12, 22)
+    assert A.date_flag(one(date(2026, 12, 21)), done) == "ok"  # день разницы — нормально
+    assert A.date_flag(one(date(2026, 12, 19)), done) == "before"  # отзыв старше задания — похоже, чужой
+    assert A.date_flag(one(date(2026, 12, 27)), done) == "after"
+    assert A.date_flag(A.date_range("неделю назад", today), done) == "before"
+    assert A.date_flag(A.date_range("2 дня назад", today), done) == "ok"
+    assert A.date_flag(None, done) is None and A.date_flag(one(done), None) is None
+
+    # одинаковый текст из пула у двоих: старый отзыв похож сильнее, но выбираем тот, что по дате сходится
+    cands = [{"i": 0, "score": 97, "date": "10 декабря"}, {"i": 1, "score": 88, "date": "22 декабря"}, {"i": 2, "score": 95, "date": ""}]
+    p = A.pick_match(cands, done, today)
+    assert p["i"] == 1 and p["flag"] == "ok"
+    assert A.pick_match(cands, None, today)["i"] == 0  # не знаем, когда сдан отчёт — самый похожий
+    assert A.pick_match(cands[:1] + cands[2:], done, today)["i"] == 2  # без даты лучше, чем явно чужая дата
+    assert "отзыв от 22.12, отчёт сдан 22.12" in A.date_note(p, done, today)
+    p = A.pick_match(cands[:1], done, today)
+    assert p["flag"] == "before" and "⚠ отзыв от 10.12 — раньше" in A.date_note(p, done, today)
+
+    # лента «сначала новые» ушла в прошлое: последние отзывы старше задания на 3+ дня — дальше не листаем
+    assert A.past_task(["18 декабря", "15 декабря", "14 декабря", "10 декабря"], done, today) == date(2026, 12, 18)
+    assert A.past_task(["20 декабря", "15 декабря", "14 декабря"], done, today) is None  # 20-е ещё близко
+    assert A.past_task(["15 декабря", "14 декабря"], done, today) is None  # мало дат — не уверены
+    assert A.past_task(["15 декабря", "14 декабря", "10 декабря"], None, today) is None
+
+
+def _ru(d) -> str:
+    months = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+    return f"{d.day} {months[d.month - 1]} {d.year}"
+
+
+# лента как у Яндекса, но у каждого отзыва есть дата; t — порядок «по новизне»
+DATED = FEED.replace("""'</div><div class="business-review-view__body-text">'""",
+                     """'</div><span class="business-review-view__date">' + r.d + '</span><div class="business-review-view__body-text">'""")
+
+
+async def dated_site(extra: list):
+    import json
+    from datetime import timedelta
+    A = load_agent()
+    today = A.today_msk()
+    revs = [{"a": f"Гость {i}", "x": f"Обычный отзыв номер {i}, всё было неплохо, но ничего особенного.", "t": i,
+             "d": _ru(today - timedelta(days=59 - i))} for i in range(60)]
+    revs += [{"a": "Исполнитель", "x": x, "t": t, "d": _ru(today - timedelta(days=ago))} for x, t, ago in extra]
+    page = DATED.replace("__REVIEWS__", json.dumps(revs, ensure_ascii=False))
+
+    async def h(request):
+        return web.Response(text=page, content_type="text/html")
+    app = web.Application()
+    app.router.add_get("/maps/org/kofe/555/reviews/", h)
+    srv = TestServer(app)
+    await srv.start_server()
+    return srv, today
+
+
+@pytest.mark.skipif(not HAVE_PW or os.environ.get("SKIP_BROWSER") == "1", reason="нет playwright/браузера")
+async def test_check_text_compares_dates():
+    from datetime import timedelta
+    from playwright.async_api import async_playwright
+    A = load_agent()
+    url = "http://127.0.0.1:{}/maps/org/kofe/555/reviews/"
+    async with async_playwright() as pw:
+        b = await pw.chromium.launch()
+        ctx = await b.new_context()
+        try:
+            # отзыв написан в день сдачи отчёта (3 дня назад) — «отзыв от …, отчёт сдан …»
+            srv, today = await dated_site([(MINE, 56.5, 3)])
+            done = f"{(today - timedelta(days=3)).isoformat()}T09:00:00Z"
+            try:
+                r = await A.check_text(ctx, url.format(srv.port), MINE, 100, 80, done_at=done)
+                assert r["result"] == "found" and r["date_flag"] == "ok", r
+                assert r["review_date"] == (today - timedelta(days=3)).isoformat() and "отчёт сдан" in r["note"], r
+                # без времени сдачи — как раньше, только совпадение
+                r = await A.check_text(ctx, url.format(srv.port), MINE, 100, 80)
+                assert r["result"] == "found" and r["date_flag"] is None and "отчёт сдан" not in r["note"], r
+            finally:
+                await srv.close()
+            # такой же текст, но отзыв на 5 дней старше задания — находим, но предупреждаем
+            srv, today = await dated_site([(MINE, 56.5, 8)])
+            try:
+                r = await A.check_text(ctx, url.format(srv.port), MINE, 100, 80, done_at=done)
+                assert r["result"] == "found" and r["date_flag"] == "before" and "⚠" in r["note"], r
+            finally:
+                await srv.close()
+            # нужного отзыва нет, а похожий — только месячной давности: дальше даты задания не листаем
+            srv, today = await dated_site([(MINE, 30.5, 29)])
+            try:
+                r = await A.check_text(ctx, url.format(srv.port), MINE, 100, 80, done_at=done)
+                n = int(re.search(r"просмотрел (\d+)", r["note"]).group(1))
+                assert r["result"] == "missing" and "старше задания" in r["note"] and n <= 30, r
+            finally:
+                await srv.close()
+        finally:
+            await b.close()

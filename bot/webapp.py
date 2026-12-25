@@ -1339,7 +1339,10 @@ async def autocheck_json(session, sub: Submission, task: Task) -> dict | None:
             "can": bool(RC.target_of(task, sub)) and sub.status in ("submitted", "approved"),
             "at": iso(chk.checked_at) if chk else None, "score": chk.score if chk else None,
             "note": (chk.note or "") if chk else "", "url": chk.url if chk else None,
-            "photo": photo_url(chk.photo_id) if chk else None}
+            "photo": photo_url(chk.photo_id) if chk else None,
+            # дата отзыва на картах рядом со временем сдачи отчёта: before — отзыв старше задания, after — сильно позже
+            "review_date": chk.review_date.isoformat() if chk and chk.review_date else None,
+            "date_flag": chk.date_flag if chk else None, "done_at": iso(sub.submitted_at)}
 
 
 async def review_json(session, sub: Submission) -> dict:

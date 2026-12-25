@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import timedelta
+from datetime import date, timedelta
 from urllib.parse import urlparse
 
 from sqlalchemy import delete, func, select
@@ -273,8 +273,41 @@ async def claim(session: AsyncSession, agent: str, limit: int = 5) -> list[dict]
         r.claimed_at = now
     scan = min(200, max(20, int(await S.get_num(session, "review_scan_limit") or 100)))
     sim = min(95, max(50, int(await S.get_num(session, "review_similarity") or 80)))
-    return [{"id": r.id, "url": r.url, "platform": r.platform or platform_of(r.url) or "yandex", "label": r.label, "mode": "text", "text": r.text,
-             "limit": scan, "similarity": sim} for r in rows]
+    out = []
+    for r in rows:
+        sub = await session.get(Submission, r.submission_id)
+        # когда исполнитель сдал отчёт: агент сверит с датой отзыва и не будет листать отзывы старше задания
+        done = sub.submitted_at if sub else None
+        out.append({"id": r.id, "url": r.url, "platform": r.platform or platform_of(r.url) or "yandex", "label": r.label,
+                    "mode": "text", "text": r.text, "limit": scan, "similarity": sim,
+                    "done_at": done.isoformat() + "Z" if done else None})
+    return out
+
+
+DATE_FLAGS = ("ok", "before", "after")
+
+
+def parse_review_date(raw) -> date | None:
+    try:
+        return date.fromisoformat(str(raw or "").strip()[:10])
+    except ValueError:
+        return None
+
+
+def date_line(chk: ReviewCheck, sub: Submission | None) -> str:
+    """Строка для сообщения менеджеру: дата отзыва на картах против дня сдачи отчёта. Пусто — сверять не с чем."""
+    if chk.result != "found" or chk.date_flag not in DATE_FLAGS or not sub or not sub.submitted_at:
+        return ""
+    from zoneinfo import ZoneInfo
+
+    from .config import settings
+    done = sub.submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo(settings.TZ)).date()
+    rd = f"Отзыв от {chk.review_date:%d.%m}, отчёт" if chk.review_date else "Отчёт"
+    if chk.date_flag == "before":
+        return f"\n⚠️ {rd} сдан {done:%d.%m}: отзыв раньше задания — похоже, чужой или старый. Сравни автора и дату."
+    if chk.date_flag == "after":
+        return f"\n⚠️ {rd} сдан {done:%d.%m}: отзыв намного позже отчёта."
+    return f"\n📅 {rd} сдан {done:%d.%m}." if chk.review_date else ""
 
 
 async def submit(session: AsyncSession, chk_id: int, agent: str, data: dict, photo: bytes | None) -> tuple[ReviewCheck | None, str | None]:
@@ -292,6 +325,10 @@ async def submit(session: AsyncSession, chk_id: int, agent: str, data: dict, pho
         pass
     chk.note = str(data.get("note") or "")[:300]
     chk.checked_at, chk.agent = S.utcnow(), agent[:40]
+    if chk.result == "found":  # старый агент (до 2.3) дату не присылает — тогда пусто
+        chk.review_date = parse_review_date(data.get("review_date"))
+        flag = str(data.get("date_flag") or "")
+        chk.date_flag = flag if flag in DATE_FLAGS else None
     if photo:
         from . import images as IMG
         try:

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import os
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 os.environ.setdefault("BOT_TOKEN", "123456:TEST")
@@ -139,8 +139,14 @@ async def test_flow_72h_notifies_never_accepts():
         got = {c["id"]: c for c in r["checks"]}
         assert len(got) == 2 and all(c["text"] in (TEXT, TEXT2) and c["limit"] == 100 and c["similarity"] == 80 for c in got.values())
         first, second = sorted(got)
+        # агент знает, когда исполнитель сдал отчёт, — сверит с датой отзыва на картах
+        async with sm() as s:
+            for cid, c in got.items():
+                sub = await s.get(Submission, (await s.get(ReviewCheck, cid)).submission_id)
+                assert c["done_at"] == sub.submitted_at.isoformat() + "Z"
         # 1-й: нашёл → менеджеру скрин с кнопкой «Принять», отчёт по-прежнему ждёт решения
-        fd = FormData({"result": "found", "note": "совпадение 93%", "score": "93", "http": "200", "ms": "9000"})
+        fd = FormData({"result": "found", "note": "совпадение 93%; ⚠ отзыв от 01.12 — раньше, чем сдан отчёт", "score": "93",
+                       "http": "200", "ms": "9000", "review_date": "2026-12-01", "date_flag": "before"})
         fd.add_field("shot", _jpeg(), filename="s.jpg", content_type="image/jpeg")
         st, _ = await agent("POST", f"/agent/checks/{first}", data=fd)
         assert st == 200
@@ -151,6 +157,11 @@ async def test_flow_72h_notifies_never_accepts():
             chk = await s.get(ReviewCheck, first)
             sub = await s.get(Submission, chk.submission_id)
             assert sub.status == "submitted" and sub.autocheck == "found" and chk.photo_id and chk.score == 93
+            assert chk.review_date == date(2026, 12, 1) and chk.date_flag == "before"
+        assert "Отзыв от 01.12, отчёт сдан" in sent[-1].caption and "отзыв раньше задания" in sent[-1].caption  # и в сообщении
+        _, rv = await call(MAN, "GET", f"/api/staff/reviews/{sub.id}")
+        a = rv["review"]["autocheck"]
+        assert (a["review_date"], a["date_flag"]) == ("2026-12-01", "before") and a["done_at"].endswith("Z")
         # 2-й: не нашёл → повтор через сутки, менеджеру пока ничего
         await agent("POST", f"/agent/checks/{second}", data=FormData({"result": "missing", "note": "просмотрел 100"}))
         async with sm() as s:

@@ -1640,13 +1640,22 @@ const AC_NAMES = { found: 'отзыв на месте', missing: 'не найд�
 const AC_LABEL = { '72h': 'через 72 ч', retry: 'повтор', hold: 'удержание', now: 'проверка всех' };
 // итог автопроверки в отчёте: коротко в карточке, со скрином — внутри
 const acState = (r) => { const a = r.autocheck; return !a ? 'none' : a.result === 'found' ? 'found' : a.result === 'missing' ? 'missing' : 'unknown'; };
+// дата отзыва на картах против времени сдачи отчёта (агент 2.3+): before — отзыв старше задания, after — сильно позже
+const acDay = (d) => d ? new Date(d.length <= 10 ? d + 'T12:00:00+03:00' : d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'Europe/Moscow' }).replace('.', '') : '';
+const acDateBad = (a) => a && a.result === 'found' && (a.date_flag === 'before' || a.date_flag === 'after');
+const acDateLine = (a) => { if (!a || a.result !== 'found' || !a.date_flag || !a.done_at) return '';
+  const bad = acDateBad(a), done = acDay(a.done_at);
+  const txt = a.review_date ? `Отзыв от ${acDay(a.review_date)}, отчёт сдан ${done}` : bad ? `Дата отзыва не сходится: отчёт сдан ${done}` : `Дата отзыва сходится: отчёт сдан ${done}`;
+  const why = a.date_flag === 'before' ? '. Отзыв раньше задания — похоже, чужой или старый' : a.date_flag === 'after' ? '. Отзыв намного позже отчёта' : '';
+  return `<span class="tiny" style="line-height:1.45${bad ? ';color:#9F1C1C;font-weight:600' : ''}">${bad ? '⚠️' : '📅'} ${txt}${why}</span>`; };
 const acTag = (r) => { const a = r.autocheck; if (!a) return '';
   const wait = a.queued ? '<span class="tag wait">🔎 в очереди</span>' : '';
-  return a.result === 'found' ? `<span class="tag ok">🔎 отзыв на месте${a.score ? ' ' + a.score + '%' : ''}</span>${wait}` : a.result === 'missing' ? `<span class="tag bad">🔎 отзыв не найден</span>${wait}`
+  return a.result === 'found' ? (acDateBad(a) ? '<span class="tag wait">🔎 на месте · ⚠️ дата</span>' : `<span class="tag ok">🔎 отзыв на месте${a.score ? ' ' + a.score + '%' : ''}</span>`) + wait : a.result === 'missing' ? `<span class="tag bad">🔎 отзыв не найден</span>${wait}`
     : wait || (a.result ? `<span class="tag">🔎 ${AC_NAMES[a.result] || a.result}</span>` : '<span class="tag">🔎 ещё не проверяли</span>'); };
 const acBody = (r) => { const a = r.autocheck; if (!a) return '';
-  return `<div class="col" style="gap:8px;background:${a.result === 'missing' ? '#FDE4E4' : 'rgba(196,74,110,.05)'};border-radius:14px;padding:10px 12px"><b class="small">🔎 ${a.result ? `Отзыв: ${AC_NAMES[a.result] || a.result}${a.score ? ` · сходство ${a.score}%` : ''}` : 'Отзыв ещё не проверяли'}</b>
-    ${a.at ? `<span class="tiny muted">${when(a.at)}${a.note ? ' · ' + esc(a.note) : ''}</span>` : ''}${a.result === 'missing' && r.status === 'submitted' ? '<span class="tiny" style="line-height:1.45">Отзыв может быть ещё на модерации. Открой карточку и проверь сам, прежде чем отклонять.</span>' : ''}
+  const note = a.date_flag && a.note ? a.note.split('; ')[0] : a.note;  // дату показываем отдельной строкой
+  return `<div class="col" style="gap:8px;background:${a.result === 'missing' ? '#FDE4E4' : acDateBad(a) ? '#FFF3D6' : 'rgba(196,74,110,.05)'};border-radius:14px;padding:10px 12px"><b class="small">🔎 ${a.result ? `Отзыв: ${AC_NAMES[a.result] || a.result}${a.score ? ` · сходство ${a.score}%` : ''}` : 'Отзыв ещё не проверяли'}</b>
+    ${a.at ? `<span class="tiny muted">${when(a.at)}${note ? ' · ' + esc(note) : ''}</span>` : ''}${acDateLine(a)}${a.result === 'missing' && r.status === 'submitted' ? '<span class="tiny" style="line-height:1.45">Отзыв может быть ещё на модерации. Открой карточку и проверь сам, прежде чем отклонять.</span>' : ''}
     ${a.photo ? `<img data-att="${esc(a.photo)}" data-action="zoom" alt="Скрин отзывов заведения" style="width:100%;border-radius:12px;min-height:100px;background:var(--line)">` : ''}
     <div class="row wrap" style="gap:8px;align-items:center">${a.queued ? '<span class="tag wait">перепроверяем…</span>' : a.can ? `<button class="btn soft sm" style="padding:0 14px" data-action="ac-one" data-id="${r.id}">${a.result ? 'Перепроверить' : 'Проверить сейчас'}</button>` : ''}${a.url ? `<a class="small" href="${esc(a.url)}" data-link="${esc(a.url)}" style="color:var(--accent);font-weight:600">Открыть на картах</a>` : ''}</div></div>`; };
 // «Проверить все сейчас»: все отчёты на проверке → в очередь агенту; итог — сводкой в бот и статусом в карточках

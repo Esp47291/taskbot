@@ -219,6 +219,10 @@ class ReviewCheck(Base):
     mode: Mapped[str] = mapped_column(String(8), default="link")
     score: Mapped[int | None] = mapped_column(Integer)  # сходство найденного текста, %
     text: Mapped[str | None] = mapped_column(Text)
+    # дата найденного отзыва на картах и как она сходится со временем сдачи отчёта:
+    # ok — рядом; before — отзыв написан раньше задания (похоже, чужой); after — сильно позже
+    review_date: Mapped[date | None] = mapped_column(Date)
+    date_flag: Mapped[str | None] = mapped_column(String(8))
     batch_id: Mapped[int | None] = mapped_column(Integer, index=True)  # «Проверить все сейчас» (AutocheckBatch)
 
 
@@ -582,6 +586,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS review_snooze_until TIMESTAMP",
     "ALTER TABLE submission_steps ADD COLUMN IF NOT EXISTS phash VARCHAR(16)",
     "CREATE INDEX IF NOT EXISTS ix_submission_steps_phash ON submission_steps (phash)",
+    "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS review_date DATE",
+    "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS date_flag VARCHAR(8)",
 ]
 
 # История посещений до появления user_days: восстанавливаем по действиям (один раз, пока таблица пустая).
