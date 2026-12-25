@@ -392,7 +392,7 @@ async def test_photos_in_chats_and_tickets():
         await engine.dispose()
 
 
-async def test_templates_edit_and_no_archive():
+async def test_templates_edit_and_archive():
     """Шаблоны: свой меняет автор, общий — только админ. Архива нет — это черновик. У задания видно, чьё оно."""
     settings.ADMIN_IDS = str(ADMIN)
     engine = await fresh_engine()
@@ -427,11 +427,13 @@ async def test_templates_edit_and_no_archive():
         assert by[mine]["name"] == "Тайный покупатель кафе" and by[mine]["data"]["price"] == "600"
         assert by[shared]["name"] == "Общий v2" and by[shared]["shared"]
 
-        # архива нет: просьба «в архив» сохраняет черновик; видно, что задание менеджера
-        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**data, "status": "archived"})
+        # архив: задание убирается из ленты, вернуть можно в черновик; видно, что задание менеджера
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**data, "status": "draft"})
         assert st == 200 and r["task"]["status"] == "draft"
         assert r["task"]["owner"] == {"id": MAN, "name": f"User{MAN}", "is_manager": True}
         st, r = await call(MAN, "POST", f"/api/staff/tasks/{r['task']['id']}", json={"status": "archived"})
+        assert st == 200 and r["task"]["status"] == "archived"
+        st, r = await call(MAN, "POST", f"/api/staff/tasks/{r['task']['id']}", json={"status": "draft"})
         assert st == 200 and r["task"]["status"] == "draft"
         _, r = await call(ADMIN, "POST", "/api/staff/tasks", json={**data, "status": "active"})
         assert r["task"]["owner"]["is_manager"] is False

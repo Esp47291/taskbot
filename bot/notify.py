@@ -483,6 +483,35 @@ async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> N
         await send_safe(bot, chat, text, reply_markup=markup, sessionmaker=sessionmaker)
 
 
+async def autocheck_summary(bot: Bot, session, sessionmaker, batch, rows) -> None:
+    """Итог «Проверить все сейчас» — одним сообщением тому, кто нажал (а не по сообщению на каждый отчёт)."""
+    if not rows:  # пока ждали агента, все отчёты уже решили руками
+        return
+    by = {}
+    for r in rows:
+        by.setdefault(r.result, []).append(r)
+    bad = [r for r in rows if r.result not in ("found", "missing")]
+    why = ", ".join(t for k, t in (("captcha", "капча"), ("unclear", "страница не загрузилась"), ("error", "ошибка сети")) if k in by)
+    text = T.AC_SUMMARY.format(found=len(by.get("found", [])), missing=len(by.get("missing", [])),
+                               failed=T.AC_SUMMARY_FAILED.format(n=len(bad), why=why) if bad else "")
+    lines = []
+    for r in by.get("missing", [])[:15]:
+        sub = await session.get(Submission, r.submission_id)
+        task = await session.get(Task, sub.task_id) if sub else None
+        worker = await session.get(User, sub.user_id) if sub else None
+        if not task or not worker:
+            continue
+        hours = int((S.utcnow() - sub.submitted_at).total_seconds() // 3600) if sub.submitted_at else 0
+        ago = f"{hours // 24} дн. назад" if hours >= 48 else f"{hours} ч назад" if hours else "только что"
+        lines.append(f"• №{task.id} «{h(task.title[:40])}» — {user_label(worker)}, сдал {ago}")
+    if lines:
+        more = len(by["missing"]) - 15
+        text += "\n\n<b>Не найдены:</b>\n" + "\n".join(lines) + (f"\n…и ещё {more}" if more > 0 else "")
+    text += T.AC_SUMMARY_TAIL.format(wait=int(await S.get_num(session, "review_wait_hours") or 72))
+    btn = webapp_button("Открыть проверку", "staff/gates")
+    await send_safe(bot, batch.user_id, text, reply_markup=_kb([btn]) if btn else None, sessionmaker=sessionmaker)
+
+
 async def texts_out(bot: Bot, session, task: Task) -> None:
     """Менеджеру: в задании кончились тексты отзыва — его больше никто не возьмёт."""
     btn = webapp_button("Добавить тексты", f"staff/task/{task.id}")

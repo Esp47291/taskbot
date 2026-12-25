@@ -15,11 +15,11 @@ import secrets
 from datetime import timedelta
 from urllib.parse import urlparse
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import services as S
-from .db import ReviewCheck, Submission, Task
+from .db import AutocheckBatch, ReviewCheck, Submission, Task
 
 RESULTS = ("found", "missing", "captcha", "unclear", "error")
 TEXT_MIN = 25  # короче — не отличить от чужих отзывов
@@ -161,6 +161,72 @@ async def hold_check_now(session: AsyncSession, sub: Submission) -> bool:
     return True
 
 
+# ---------------------------------------------------------------- «Проверить все отзывы сейчас»
+async def check_all_now(session: AsyncSession, user_id: int, owner_id=None) -> dict:
+    """Все отчёты на проверке — в очередь агенту без ожидания 72 ч. Плановая проверка через 72 ч остаётся.
+    owner_id: менеджер — только его задания, None — все. Возвращает, сколько поставили и сколько проверить нельзя."""
+    subs = (await session.execute(S._owned(select(Submission).where(Submission.status == "submitted"), owner_id)
+                                  .order_by(Submission.id))).scalars().all()
+    waiting = set((await session.execute(select(ReviewCheck.submission_id).where(
+        ReviewCheck.result.is_(None), ReviewCheck.label == "now"))).scalars())
+    batch, added, already, skipped = None, 0, 0, 0
+    for sub in subs:
+        t = target_of(await session.get(Task, sub.task_id), sub)
+        if not t:  # нет ссылки на карты или текста — искать нечего
+            skipped += 1
+        elif sub.id in waiting:
+            already += 1
+        else:
+            if batch is None:
+                batch = AutocheckBatch(user_id=user_id, owner_id=owner_id)
+                session.add(batch)
+                await session.flush()
+            session.add(ReviewCheck(submission_id=sub.id, url=t["url"][:600], platform=t["platform"], mode="text",
+                                    text=t["text"], due_at=S.utcnow(), label="now", batch_id=batch.id))
+            added += 1
+    await session.flush()
+    return {"added": added, "already": already, "skipped": skipped}
+
+
+async def now_state(session: AsyncSession, owner_id=None) -> dict:
+    """Идёт ли сейчас проверка всех: сколько осталось и на связи ли компьютер с агентом."""
+    left_q = select(func.count(ReviewCheck.id)).join(Submission, Submission.id == ReviewCheck.submission_id).where(
+        ReviewCheck.result.is_(None), ReviewCheck.label == "now")
+    left = (await session.execute(S._owned(left_q, owner_id))).scalar_one()
+    total = 0
+    if left:
+        open_ids = select(ReviewCheck.batch_id).where(ReviewCheck.result.is_(None), ReviewCheck.label == "now")
+        total = (await session.execute(S._owned(
+            select(func.count(ReviewCheck.id)).join(Submission, Submission.id == ReviewCheck.submission_id)
+            .where(ReviewCheck.batch_id.in_(open_ids)), owner_id))).scalar_one()
+    seen = (await S.get_setting(session, "agent_seen")).split("|", 1)[0]
+    return {"on": await mode(session) > 0, "left": left, "total": total, "agent_seen": seen or None}
+
+
+async def last_check(session: AsyncSession, sub_id: int) -> tuple[ReviewCheck | None, bool]:
+    """Последняя законченная автопроверка отчёта и ждёт ли он внеочередной."""
+    # капча/ошибка не заслоняет настоящий ответ, если он был
+    rows = (await session.execute(select(ReviewCheck).where(ReviewCheck.submission_id == sub_id)
+                                  .order_by(ReviewCheck.checked_at.desc(), ReviewCheck.id.desc()))).scalars().all()
+    done = [r for r in rows if r.checked_at]
+    best = next((r for r in done if r.result in ("found", "missing")), done[0] if done else None)
+    return best, any(r.result is None and r.label == "now" for r in rows)
+
+
+async def finish_batches(session: AsyncSession) -> list[tuple[AutocheckBatch, list[ReviewCheck]]]:
+    """Законченные «проверить все»: отметить и вернуть для сводки. Отчёты, которые тем временем уже решили, не ждём."""
+    out = []
+    for b in (await session.execute(select(AutocheckBatch).where(AutocheckBatch.done_at.is_(None)))).scalars().all():
+        rows = (await session.execute(select(ReviewCheck).where(ReviewCheck.batch_id == b.id)
+                                      .order_by(ReviewCheck.submission_id))).scalars().all()
+        if any(r.result is None for r in rows):
+            continue
+        b.done_at = S.utcnow()
+        out.append((b, rows))
+    await session.flush()
+    return out
+
+
 CLAIM_TTL = timedelta(minutes=20)
 
 
@@ -170,6 +236,11 @@ async def claim(session: AsyncSession, agent: str, limit: int = 5) -> list[dict]
     await S.set_setting(session, "agent_seen", f"{now.isoformat()}Z|{agent[:40]}")
     if await mode(session) <= 0:
         return []
+    # внеочередная проверка отчёта, который уже приняли, отклонили или вернули, — не нужна
+    decided = select(Submission.id).where(Submission.status != "submitted")
+    await session.execute(delete(ReviewCheck).where(ReviewCheck.result.is_(None), ReviewCheck.label == "now",
+                                                    ReviewCheck.submission_id.in_(decided))
+                          .execution_options(synchronize_session="fetch"))
     rows = (await session.execute(select(ReviewCheck).where(
         ReviewCheck.result.is_(None), ReviewCheck.due_at <= now,
         (ReviewCheck.claimed_at.is_(None)) | (ReviewCheck.claimed_at < now - CLAIM_TTL))
@@ -206,6 +277,10 @@ async def submit(session: AsyncSession, chk_id: int, agent: str, data: dict, pho
     sub = await session.get(Submission, chk.submission_id)
     if not sub:
         return chk, None
+    if chk.label == "now":  # «проверить все сейчас»: только статус в отчёте, итог — одной сводкой
+        if chk.result in ("found", "missing") or not sub.autocheck:
+            sub.autocheck = chk.result
+        return chk, None
     sub.autocheck = chk.result
     if chk.result in ("captcha", "error"):  # площадка не ответила — попробуем ещё раз через час
         tries = (await session.execute(select(func.count(ReviewCheck.id)).where(
@@ -221,6 +296,8 @@ async def submit(session: AsyncSession, chk_id: int, agent: str, data: dict, pho
     if chk.label == "72h":  # не нашёл — модерация бывает долгой: ещё раз через сутки
         session.add(ReviewCheck(submission_id=sub.id, url=chk.url, platform=chk.platform, mode="text", text=chk.text,
                                 due_at=S.utcnow() + RETRY_AFTER, label="retry"))
+        return chk, None
+    if sub.status not in ("submitted", "approved"):  # вернули, отклонили или бросил — сообщать не о чем
         return chk, None
     if sub.status == "approved" and not sub.autocheck_gone_at:
         sub.autocheck_gone_at = S.utcnow()

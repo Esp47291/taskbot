@@ -191,3 +191,38 @@ async def test_delete_tasks_and_shared_templates():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_archive_and_delete_with_autocheck():
+    """Архив: исполнители не видят, отчёты проверить можно. Удаление не падает, если у брошенного отчёта осталась автопроверка."""
+    from bot.db import ReviewCheck
+    from bot.services import utcnow
+    engine, sm, tg, client, call = await make_env()
+    try:
+        base = {"category": "Отзывы", "price": "50", "min_seconds": 0, "status": "active", "per_user_limit": 1,
+                "ac_url": "https://yandex.ru/maps/org/kofe/555/", "ac_texts": ["Уютное место, капучино отличный, персонал вежливый"],
+                "steps": [{"title": "Ответ", "instruction": "", "proof": "text"}]}
+        _, r = await call(MANAGER, "POST", "/api/staff/tasks", json={**base, "title": "Отзыв"})
+        tid = r["task"]["id"]
+        await call(W1, "POST", f"/api/tasks/{tid}/start")
+        await call(W1, "POST", "/api/current/step", data=FormData({"text": "Ответ готов"}))
+        st, r = await call(MANAGER, "POST", f"/api/staff/tasks/{tid}", json={"status": "archived"})
+        assert st == 200 and r["task"]["status"] == "archived" and r["task"]["view_status"] == "archived"
+        st, _ = await call(W2, "POST", f"/api/tasks/{tid}/start")
+        assert st >= 400
+        _, r = await call(MANAGER, "GET", "/api/staff/reviews?status=submitted")
+        rid = r["reviews"][0]["id"]
+        # вернули на доработку, исполнитель бросил — автопроверка осталась в базе; раньше тут была «Ошибка сервера»
+        st, _ = await call(MANAGER, "POST", f"/api/staff/reviews/{rid}/revise", json={"step": 0, "note": "Переделай"})
+        assert st == 200
+        async with sm() as s:
+            (await s.get(Submission, rid)).status = "expired"
+            assert (await s.execute(ReviewCheck.__table__.select())).all()
+            await s.commit()
+        st, r = await call(MANAGER, "POST", f"/api/staff/tasks/{tid}/delete")
+        assert st == 200 and r["full"] is True, r
+        async with sm() as s:
+            assert not (await s.execute(ReviewCheck.__table__.select())).all() and await s.get(Task, tid) is None
+    finally:
+        await client.close()
+        await engine.dispose()

@@ -7,7 +7,8 @@
 
 Команды:
     py review_agent.py setup АДРЕС ТОКЕН [ИМЯ]   подключить к боту
-    py review_agent.py once                      проверить очередь сейчас
+    py review_agent.py once                      проверить очередь сейчас (дальше почти час дежурит в фоне без окна:
+                                                 раз в минуту смотрит, не нажали ли в боте «Проверить все сейчас»)
     py review_agent.py login                     открыть браузер агента: пройти капчу, принять/отклонить cookies
     py review_agent.py test "ССЫЛКА" "ТЕКСТ"     найти отзыв по тексту на странице заведения (ничего не отправляет)
     py review_agent.py install 60                Windows: запускать сам раз в 60 минут
@@ -21,6 +22,7 @@ import os
 import platform
 import random
 import re
+import socket
 import sys
 import time
 import urllib.error
@@ -30,7 +32,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "2.1"
+VERSION = "2.2"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("AGENT_HOME") or HERE)
 CONFIG = DATA / "review_agent.json"
@@ -384,44 +386,151 @@ def api(cfg: dict, method: str, path: str, fields: dict | None = None, shot: byt
         return json.loads(r.read().decode("utf-8") or "{}")
 
 
+# Два «замка» на локальных портах (освобождаются сами, даже если программу закрыли):
+# WORK — браузер агента открыт только у одного; WATCH — фоновый дежурный только один.
+WORK_PORT, WATCH_PORT = 47311, 47312
+WORK_MAX = 40 * 60  # секунд подряд с открытым браузером, остальное — в следующий раз
+WATCH_FOR = 54 * 60  # дежурим почти час: дальше Планировщик запустит свежую версию
+WATCH_EVERY = 60  # раз в минуту спрашиваем бота, не нажали ли «Проверить все сейчас»
+
+
+def lock(port: int):
+    """Занять замок. None — уже занят другим запуском."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name == "nt":  # на Windows без этого порт можно занять дважды
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        s.bind(("127.0.0.1", port))
+        s.listen(1)
+        return s
+    except OSError:
+        s.close()
+        return None
+
+
+async def wait_lock(port: int, seconds: float):
+    end = time.monotonic() + seconds
+    while True:
+        got = lock(port)
+        if got or time.monotonic() >= end:
+            return got
+        await asyncio.sleep(3)
+
+
+def fetch_checks(cfg: dict, quiet: bool = False) -> list | None:
+    """Проверки из очереди бота. None — бот недоступен или не пустил."""
+    try:
+        got = api(cfg, "GET", f"/agent/checks?limit={PER_RUN}")
+    except urllib.error.HTTPError as e:
+        if not quiet or e.code == 401:
+            log(f"Бот ответил {e.code}" + (" — неверный токен, возьми новый в админке" if e.code == 401 else ""))
+        return None
+    except Exception as e:  # noqa: BLE001
+        if not quiet:
+            log(f"Нет связи с ботом: {e}")
+        return None
+    return [c for c in got.get("checks", []) if c.get("text")]
+
+
+async def work(cfg: dict, checks: list) -> bool:
+    """Проверить всё, что накопилось: пачками, в одном окне браузера. False — упёрлись в капчу."""
+    from playwright.async_api import async_playwright
+    started, captchas, n = time.monotonic(), 0, 0
+    async with async_playwright() as pw:
+        ctx = await open_browser(pw, cfg.get("headless", True), cfg.get("minimized", True))
+        try:
+            while checks:
+                for c in checks:
+                    if captchas >= 2:
+                        log("Две капчи подряд — остальное в следующий раз. Запусти login и пройди капчу.")
+                        return False
+                    if n:
+                        await asyncio.sleep(random.uniform(*(cfg.get("pause") or PAUSE)))
+                    n += 1
+                    r = await check_text(ctx, c["url"], c["text"], int(c.get("limit") or 100), int(c.get("similarity") or 80),
+                                         c.get("platform"))
+                    captchas = captchas + 1 if r["result"] == "captcha" else 0
+                    log(f"#{c['id']} {r['result']} — {r['note']} ({r['ms'] // 1000} с)")
+                    try:
+                        api(cfg, "POST", f"/agent/checks/{c['id']}", {"result": r["result"], "note": r["note"],
+                            "http": r["http"], "ms": r["ms"], "score": r["score"]}, r["shot"])
+                    except Exception as e:  # noqa: BLE001 — бот вернёт проверку в очередь через 20 минут
+                        log(f"Не отправил результат #{c['id']}: {e}")
+                if captchas >= 2 or time.monotonic() - started > WORK_MAX:
+                    break
+                checks = fetch_checks(cfg) or []
+        finally:
+            await ctx.close()
+    return captchas < 2
+
+
 async def run_once(cfg: dict) -> int:
     if not cfg.get("server") or not cfg.get("token"):
         log("Нет адреса или токена. Сначала: py review_agent.py setup АДРЕС ТОКЕН")
         return 2
-    try:
-        got = api(cfg, "GET", f"/agent/checks?limit={PER_RUN}")
-    except urllib.error.HTTPError as e:
-        log(f"Бот ответил {e.code}" + (" — неверный токен, возьми новый в админке" if e.code == 401 else ""))
-        return 1
-    except Exception as e:  # noqa: BLE001
-        log(f"Нет связи с ботом: {e}")
-        return 1
-    checks = [c for c in got.get("checks", []) if c.get("text")]
-    if not checks:
-        log("Проверок пока нет")
+    busy = await wait_lock(WORK_PORT, 1)
+    if not busy:
+        log("Проверка уже идёт в другом окне")
+        if cfg.get("watch", os.name == "nt"):
+            spawn_watch()  # подхватит дежурство, когда та закончит
         return 0
-    from playwright.async_api import async_playwright
-    async with async_playwright() as pw:
-        ctx = await open_browser(pw, cfg.get("headless", True), cfg.get("minimized", True))
-        captchas = 0
-        try:
-            for i, c in enumerate(checks):
-                if captchas >= 2:
-                    log("Две капчи подряд — остальное в следующий раз. Запусти login и пройди капчу.")
-                    break
-                if i:
-                    await asyncio.sleep(random.uniform(*PAUSE))
-                r = await check_text(ctx, c["url"], c["text"], int(c.get("limit") or 100), int(c.get("similarity") or 80),
-                                     c.get("platform"))
-                captchas = captchas + 1 if r["result"] == "captcha" else 0
-                log(f"#{c['id']} {r['result']} — {r['note']} ({r['ms'] // 1000} с)")
-                try:
-                    api(cfg, "POST", f"/agent/checks/{c['id']}", {"result": r["result"], "note": r["note"],
-                        "http": r["http"], "ms": r["ms"], "score": r["score"]}, r["shot"])
-                except Exception as e:  # noqa: BLE001 — бот вернёт проверку в очередь через 20 минут
-                    log(f"Не отправил результат #{c['id']}: {e}")
-        finally:
-            await ctx.close()
+    try:
+        checks = fetch_checks(cfg)
+        if checks is None:
+            return 1
+        if not checks:
+            log("Проверок пока нет")
+        elif not await work(cfg, checks):
+            return 0  # капча: до следующего часа не дежурим
+    finally:
+        busy.close()
+    if cfg.get("watch", os.name == "nt"):
+        spawn_watch()
+    return 0
+
+
+def spawn_watch() -> None:
+    """Фоновый дежурный без окна — чтобы «Проверить все сейчас» срабатывало за минуту, а не раз в час."""
+    import subprocess
+    exe, kw = sys.executable, {}
+    if os.name == "nt":
+        w = Path(exe).with_name("pythonw.exe")
+        exe = str(w) if w.exists() else exe
+        kw["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kw["start_new_session"] = True
+    try:
+        subprocess.Popen([exe, str(HERE / "review_agent.py"), "watch"], cwd=str(HERE), stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+    except Exception as e:  # noqa: BLE001 — не вышло: останется обычная проверка раз в час
+        log(f"Дежурный не запустился: {e}")
+
+
+async def run_watch(cfg: dict) -> int:
+    """Почти час раз в минуту смотрим очередь; браузер открываем, только когда есть что проверять."""
+    started = time.monotonic()
+    me = await wait_lock(WATCH_PORT, 15 * 60)  # прошлый дежурный как раз заканчивает
+    if not me:
+        return 0
+    span, every = float(cfg.get("watch_for") or WATCH_FOR), float(cfg.get("watch_every") or WATCH_EVERY)
+    try:
+        while time.monotonic() - started < span:
+            await asyncio.sleep(every)
+            busy = lock(WORK_PORT)
+            if not busy:  # проверяет другой запуск
+                continue
+            try:
+                checks = fetch_checks(cfg, quiet=True)
+                if checks:
+                    log(f"Бот прислал проверки: {len(checks)}")
+                    if not await work(cfg, checks):
+                        return 0
+            except Exception as e:  # noqa: BLE001
+                log(f"Сбой проверки: {e}")
+            finally:
+                busy.close()
+    finally:
+        me.close()
     return 0
 
 
@@ -509,6 +618,8 @@ def main() -> None:
             print(f"Настройки сохранены, но связи с ботом нет: {e}")
     elif cmd == "once":
         sys.exit(asyncio.run(run_once(load_config())))
+    elif cmd == "watch":
+        sys.exit(asyncio.run(run_watch(load_config())))
     elif cmd == "install":
         install_windows(int(args[1]) if len(args) > 1 else 60)
     else:

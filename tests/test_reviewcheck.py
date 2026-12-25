@@ -197,3 +197,77 @@ def _jpeg() -> bytes:
     b = io.BytesIO()
     Image.new("RGB", (80, 60), (200, 30, 30)).save(b, "JPEG")
     return b.getvalue()
+
+
+async def test_check_all_now_scope_and_summary():
+    """Менеджер ставит в очередь только свои отчёты, админ — все; решённые вручную не проверяются; капча видна в сводке."""
+    from bot import services as S
+    from bot.db import Task
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    tg = FakeSession()
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=tg), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    async def agent(method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Agent-Token": token, "X-Agent-Name": "home"}, **kw)
+        return await resp.json()
+    try:
+        for u in (ADMIN, MAN, WORKER):
+            await call(u, "GET", "/api/me")
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN), "role": "manager"})
+        async with sm() as s:
+            token = await RC.agent_token(s)
+            ids = []
+            for owner, url in ((MAN, ORG), (MAN, ORG), (ADMIN, ORG), (MAN, "https://example.com/")):
+                t = Task(title="Отзыв", category="Отзывы", price=Decimal(10), status="active", instruction="", proof_type="any",
+                         ac_url=url, ac_text=TEXT, created_by=owner)
+                s.add(t)
+                await s.flush()
+                sub = Submission(task_id=t.id, user_id=WORKER, reward=Decimal(10), status="submitted", submitted_at=S_now())
+                s.add(sub)
+                await s.flush()
+                ids.append(sub.id)
+            await RC.schedule_submit(s, await s.get(Submission, ids[0]))  # плановая через 72 ч
+            await s.commit()
+        assert (await call(WORKER, "POST", "/api/staff/autocheck/now"))[0] == 403
+        st, r = await call(MAN, "POST", "/api/staff/autocheck/now")
+        assert st == 200 and (r["added"], r["skipped"], r["left"], r["total"]) == (2, 1, 2, 2)
+        _, r = await call(MAN, "POST", "/api/staff/autocheck/now")  # второе нажатие не плодит проверки
+        assert (r["added"], r["already"]) == (0, 2)
+        _, r = await call(ADMIN, "POST", "/api/staff/autocheck/now")
+        assert (r["added"], r["already"], r["left"]) == (1, 2, 3)
+        _, rv = await call(MAN, "GET", "/api/staff/reviews?status=submitted")
+        by = {x["id"]: x["autocheck"] for x in rv["reviews"]}
+        assert by[ids[0]]["queued"] and by[ids[0]]["result"] is None and by[ids[3]] is None
+        # второй отчёт менеджер успел отклонить сам — агенту его не отдаём
+        await call(MAN, "POST", f"/api/staff/reviews/{ids[1]}/reject", json={"reason": "Не по инструкции"})
+        got = (await agent("GET", "/agent/checks"))["checks"]
+        async with sm() as s:
+            subs = {c["id"]: (await s.get(ReviewCheck, c["id"])).submission_id for c in got}
+        assert sorted(subs.values()) == [ids[0], ids[2]]
+        n_admin, n_man = len(tg.texts_to(ADMIN)), len(tg.texts_to(MAN))
+        for cid, sid in subs.items():
+            await agent("POST", f"/agent/checks/{cid}", json={"result": "found" if sid == ids[0] else "captcha", "score": "97"})
+        man, adm = tg.texts_to(MAN)[n_man:], tg.texts_to(ADMIN)[n_admin:]
+        assert len(man) == 1 and "На месте: <b>1</b>" in man[0] and "Не удалось" not in man[0]
+        assert len(adm) == 1 and "Не удалось проверить: <b>1</b> (капча)" in adm[0]
+        _, rv = await call(MAN, "GET", "/api/staff/reviews?status=submitted")
+        a = {x["id"]: x["autocheck"] for x in rv["reviews"]}[ids[0]]
+        assert a["result"] == "found" and a["score"] == 97 and a["at"] and not a["queued"]
+        async with sm() as s:
+            assert (await s.get(Submission, ids[0])).status == "submitted"
+            left = (await s.execute(select(ReviewCheck).where(ReviewCheck.result.is_(None)))).scalars().all()
+            assert [(c.submission_id, c.label) for c in left] == [(ids[0], "72h")]  # плановая осталась
+            await S.set_setting(s, "review_autocheck", "0")
+            await s.commit()
+        st, r = await call(MAN, "POST", "/api/staff/autocheck/now")
+        assert st == 409 and r["error"] == "autocheck_off"
+    finally:
+        await client.close()
+        await engine.dispose()

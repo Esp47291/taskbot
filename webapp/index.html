@@ -270,7 +270,7 @@ function toast(msg) { const el = document.getElementById('toast'); el.textConten
 const GENDER = { any: 'Все', female: 'Девушки', male: 'Мужчины' };
 const PROOF = { photo: 'скриншот', text: 'текст', any: 'скриншот или текст', none: 'без отчёта' };
 const STATUS = { in_progress: ['в работе', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['отменён', ''], expired: ['просрочен', ''] };
-const ERR = { step_check: 'Этап на проверке — следующий откроется после решения менеджера', busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
+const ERR = { autocheck_off: 'Автопроверка выключена. Включить её может админ: «Проверка» → «Автопроверка»', step_check: 'Этап на проверке — следующий откроется после решения менеджера', busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
   announce_running: 'Рассылка уже идёт', announce_empty: 'Новых заданий для рассылки нет', no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
@@ -1028,7 +1028,7 @@ async function viewStaff() {
   const body = await fn();
   render(head + `<div id="staffbody" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
   const on = document.querySelector('#stabs .chip.on'); if (on) { const row = on.parentElement; row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2); }
-  document.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches();
+  document.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches(); acNowPoll();
   const chips = document.querySelector('.chips .on'); if (chips) chips.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 async function staffUsers() {
@@ -1327,8 +1327,8 @@ function funnelHtml(f) {
     ${funnelDrop(f)}</div>`;
 }
 const VSTATUS = { active: ['опубликовано', 'ok'], review: ['на проверке', 'wait'], done: ['выполнено', ''], draft: ['черновик', 'wait'], archived: ['архив', ''] };
-const ST_FILTERS = [['all', 'Все', () => true], ['active', 'Опубликовано', (t) => t.view_status === 'active'], ['review', 'На проверке', (t) => t.stats.pending > 0],
-  ['done', 'Выполнено', (t) => t.view_status === 'done'], ['draft', 'Черновики', (t) => t.status !== 'active']];
+const ST_FILTERS = [['all', 'Все', (t) => t.status !== 'archived'], ['active', 'Опубликовано', (t) => t.view_status === 'active'], ['review', 'На проверке', (t) => t.stats.pending > 0 && t.status !== 'archived'],
+  ['done', 'Выполнено', (t) => t.view_status === 'done'], ['draft', 'Черновики', (t) => t.status === 'draft'], ['arch', 'Архив', (t) => t.status === 'archived']];
 // чьи задания (админ): мои / менеджеров / конкретного менеджера / все
 const ownerOk = (t, v) => v === 'all' ? true : v === 'mine' ? !(t.owner && t.owner.is_manager) : v === 'managers' ? !!(t.owner && t.owner.is_manager) : !!(t.owner && String(t.owner.id) === String(v));
 const tkey = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').split(/\s+/).filter(Boolean).join(' ');
@@ -1351,7 +1351,23 @@ function staffTaskCard(t, me, inTitleGroup) {
     <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}<b style="color:var(--ink)">${rub(t.price)}</b> · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${t.steps.some((x) => x.gate) ? ' (approve)' : ''}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
     ${links.length ? `<div class="row" style="gap:8px;align-items:center;min-width:0"><span class="tiny" style="flex:0 0 auto">🔗</span><span class="small" data-link="${esc(links[0])}" style="color:var(--accent);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(shortUrl(links[0]))}${links.length > 1 ? ` <span class="muted">+${links.length - 1}</span>` : ''}</span>${copyBtn(links[0], 'Скопировать ссылку')}</div>` : ''}
     ${texts.length ? `<div class="row" style="gap:8px;align-items:flex-start;min-width:0"><span class="tiny" style="flex:0 0 auto;padding-top:2px">✍️</span><span class="small" style="color:var(--ink2);min-width:0;flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${t.texts ? `<b>Тексты ${t.texts.free} из ${t.texts.total}</b> · ` : texts.length > 1 ? `<b>${texts.length} ${plural(texts.length, 'текст', 'текста', 'текстов')}</b> · ` : ''}${esc(texts[0])}</span>${copyBtn(texts[0], 'Скопировать текст')}</div>` : ''}
-    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span>${t.cd_hours ? `<span>Отлёжка ${cdPeriod(t.cd_hours)}</span>` : ''}</div>${funnelDrop(t.funnel)}</a>`;
+    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span>${t.cd_hours ? `<span>Отлёжка ${cdPeriod(t.cd_hours)}</span>` : ''}</div>${funnelDrop(t.funnel)}
+    <div class="row" style="gap:8px;border-top:1px solid var(--line);padding-top:8px"><button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="tc-arch" data-id="${t.id}">${t.status === 'archived' ? 'Вернуть из архива' : 'В архив'}</button><button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px;color:var(--warn)" data-action="tc-del" data-id="${t.id}">Удалить</button></div></a>`;
+}
+// в архив / удалить прямо из списка. Отчёты на проверке не дают удалить — тогда предлагаем архив
+const stRedraw = () => { const box = document.getElementById('staffbody'); if (box && state.staffTab === 'tasks') box.innerHTML = staffTasksHtml(state.me); };
+async function taskArchive(t, on) {
+  const r = await api('/api/staff/tasks/' + t.id, { body: { status: on ? 'archived' : 'draft' } });
+  Object.assign(t, r.task); haptic('ok'); toast(on ? 'В архиве. Найти: фильтр «Архив»' : 'Вернули в черновики'); stRedraw();
+}
+async function taskDelete(t) {
+  const n = t.stats.pending, w = t.stats.in_work, toArch = async () => {
+    if (t.status === 'archived') { await confirmTg('На проверке есть отчёты. Сначала прими или отклони их, потом задание можно будет удалить.'); return; }
+    if (await confirmTg(`Удалить нельзя: на проверке ${t.stats.pending} ${plural(t.stats.pending, 'отчёт', 'отчёта', 'отчётов')}. Убрать задание в архив? Из ленты оно пропадёт, а отчёты останутся в «Проверке».`)) await taskArchive(t, true); };
+  if (n) return toArch();
+  if (!(await confirmTg(`Удалить «${t.title}» (№ ${t.id})? Вернуть будет нельзя.${w ? ` Сейчас его выполняют: ${w} — их работа пропадёт.` : ''}${t.stats.approved ? ' История выплат сохранится.' : ''}`))) return;
+  try { const r = await api(`/api/staff/tasks/${t.id}/delete`, { method: 'POST' }); state.stAll = state.stAll.filter((x) => x.id !== t.id); haptic('ok'); toast(r.full ? 'Задание удалено' : 'Задание удалено, история выплат сохранена'); stRedraw(); }
+  catch (err) { if (err.data && err.data.error === 'task_has_pending') { t.stats.pending = err.data.count; await toArch(); } }
 }
 // оповещения исполнителей о новых заданиях: авто / вручную / выкл (только админ)
 function annCard() {
@@ -1392,7 +1408,7 @@ function staffTasksHtml(me) {
   const catSel = state.stCat && all.some((t) => t.category === state.stCat) ? state.stCat : '';
   const list = all.filter(f[2]).filter((t) => !catSel || t.category === catSel);
   const mgrs = me.is_admin ? [...new Map(every.filter((t) => t.owner && t.owner.is_manager).map((t) => [t.owner.id, t.owner.name])).entries()] : [];
-  const cnt = (v) => every.filter((t) => ownerOk(t, v)).length;
+  const cnt = (v) => every.filter((t) => ownerOk(t, v) && t.status !== 'archived').length;
   const owners = me.is_admin ? `<div class="seg three">${[['mine', `Мои · ${cnt('mine')}`], ['managers', 'Менеджеры'], ['all', `Все · ${cnt('all')}`]].map(([k, l]) => { const on = k === 'managers' ? (ov === 'managers' || mgrs.some(([id]) => String(id) === String(ov))) : ov === k; return `<button class="${on ? 'on' : ''}" data-action="st-owner" data-v="${k}" aria-pressed="${on}">${l}</button>`; }).join('')}</div>
     ${ov !== 'mine' && ov !== 'all' && mgrs.length ? `<div class="chips" style="margin-top:-4px"><button class="chip sm ${ov === 'managers' ? 'on' : ''}" data-action="st-owner" data-v="managers">Все менеджеры</button>${mgrs.map(([id, name]) => `<button class="chip sm ${String(ov) === String(id) ? 'on' : ''}" data-action="st-owner" data-v="${id}" style="white-space:nowrap">${esc(name)} · ${cnt(id)}</button>`).join('')}</div>` : ''}` : '';
   const catCounts = {}; all.filter(f[2]).forEach((t) => { catCounts[t.category] = (catCounts[t.category] || 0) + 1; });
@@ -1469,19 +1485,20 @@ function rvCard(r, rv) {
   if (r.similar) marks.push(['wait', 'похожее недавно']);
   if (r.worker.flag) marks.push(['bad', 'подозрительный']);
   if (r.revisions) marks.push(['', `доработка ×${r.revisions}`]);
+  const ac = r.status === 'submitted' ? acTag(r) : '';
   const photos = r.steps.filter((s) => s.has_photo).length;
   return `<div class="card col rv" style="gap:8px" data-rv="${r.id}">
     <div class="row" style="gap:10px;align-items:flex-start">
       <div class="avatar" style="width:40px;height:40px;flex:0 0 auto;background:${glyphFor(r.worker.name || '?')[1]};color:var(--ink)">${esc((r.worker.name || '?')[0])}</div>
       <div class="col" style="gap:2px;flex:1;min-width:0"><div class="row between" style="gap:8px"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.worker.name || 'Исполнитель')}</b><span class="price" style="flex:0 0 auto">${rub(r.reward)}</span></div>
-        <span class="tiny muted" style="overflow-wrap:anywhere">${r.worker.username ? '@' + esc(r.worker.username) + ' · ' : ''}${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · ✓${r.worker.approved} ✕${r.worker.rejected}</span></div></div>
+        <span class="tiny muted" style="overflow-wrap:anywhere">${r.worker.username ? '@' + esc(r.worker.username) : 'без юзернейма'} · ID ${r.worker.id} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · ✓${r.worker.approved} ✕${r.worker.rejected}</span></div></div>
     <div class="col" style="gap:3px;background:rgba(196,74,110,.05);border-radius:14px;padding:10px 12px">
       <b class="small" style="overflow-wrap:anywhere">${esc(r.task.title)}</b>
       <span class="tiny muted">${esc(r.task.category || '')}${r.task.city ? ' · ' + esc(r.task.city) : ''} · ${r.task.steps ? r.task.steps.length : r.steps.length} ${plural(r.task.steps ? r.task.steps.length : r.steps.length, 'этап', 'этапа', 'этапов')}${photos ? ' · ' + photos + ' фото' : ''}${r.owner && rv === 'managers' ? ' · менеджер ' + esc(r.owner.name) : ''}</span>
       <span class="tiny muted">взял ${fmtDT(r.started_at)} · сдал ${fmtDT(r.submitted_at)}${r.submitted_at ? ' (' + spent(r.started_at, r.submitted_at) + ')' : ''}</span>
       ${r.status !== 'submitted' && r.reviewed_at ? `<span class="tiny" style="color:var(--ink2)">${r.status === 'approved' ? 'принял' : 'отклонил'} ${esc(r.reviewer || '—')} · ${fmtDT(r.reviewed_at)}${r.rating ? ' · оценка ' + '★'.repeat(r.rating) : ''}</span>` : ''}
     </div>
-    ${marks.length || r.status !== 'submitted' ? `<div class="row wrap" style="gap:6px">${r.status !== 'submitted' ? `<span class="tag ${cls}">${lbl}</span>` : ''}${marks.map(([c, t]) => `<span class="tag ${c}">${t}</span>`).join('')}</div>` : ''}
+    ${marks.length || ac || r.status !== 'submitted' ? `<div class="row wrap" style="gap:6px">${ac}${r.status !== 'submitted' ? `<span class="tag ${cls}">${lbl}</span>` : ''}${marks.map(([c, t]) => `<span class="tag ${c}">${t}</span>`).join('')}</div>` : ''}
     ${r.reason ? `<span class="small" style="color:var(--warn)">${esc(r.reason)}</span>` : ''}
     <button class="btn ${open ? 'ghost' : 'soft'}" style="height:40px" data-action="rexp" data-id="${r.id}" aria-expanded="${open}">${open ? 'Свернуть отчёт' : (r.status === 'submitted' ? 'Открыть отчёт и проверить' : 'Показать отчёт')}</button>
     <div class="rvbody col" style="gap:10px">${open ? rvBody(r) : ''}</div></div>`;
@@ -1489,7 +1506,7 @@ function rvCard(r, rv) {
 function rvBody(r) {
   return `${workerFlags(r)}${stepsHtml(r, false)}
     ${r.review_text ? `<details class="tiny"><summary style="cursor:pointer;color:var(--ink2)">✍️ Текст, выданный исполнителю</summary><div class="pre small" style="margin-top:6px;color:var(--ink)">${esc(r.review_text)}</div></details>` : ''}
-    ${r.autocheck && r.autocheck.gone ? '<div class="warnbox"><b>🤖 Бот не нашёл отзыв при перепроверке</b><span>Открой ссылку исполнителя и проверь сам</span></div>' : r.autocheck ? `<span class="tiny muted">🤖 Перепроверка: ${AC_NAMES[r.autocheck.result] || r.autocheck.result}</span>` : ''}
+    ${acBody(r)}
     ${r.status === 'submitted' ? qualRow(r.id) : r.quality != null ? `<span class="tiny muted">Качество: ${['👎 слабо', '👌 норм', '👍 отлично'][r.quality]}</span>` : ''}
     ${r.status === 'submitted' ? `<div class="qrow" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="padding:0 6px" data-action="revise" data-id="${r.id}" aria-label="Вернуть на доработку">Доработка</button><button class="btn danger" style="padding:0 6px" data-action="reject" data-id="${r.id}">Отклонить</button><button class="btn soft" style="padding:0 6px" data-action="approve" data-id="${r.id}">Принять</button></div>` : ''}
     <div class="row" style="justify-content:center;flex-wrap:wrap"><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><a class="btn link" href="#/support/worker/${r.task.id}/${r.worker.id}">Пожаловаться</a></div>`;
@@ -1500,18 +1517,58 @@ function rvList() {
   let list = state.rlist || [];
   if (state.rmgr && state.rview === 'managers') list = list.filter((r) => r.owner && String(r.owner.id) === state.rmgr);
   if (q) list = list.filter((r) => [r.worker.name, r.worker.username, String(r.worker.id), r.task.title, r.task.category].some((x) => (x || '').toLowerCase().includes(q.replace(/^@/, ''))));
+  // фильтр по итогу автопроверки — чтобы разобрать сначала «на месте», потом «не найден»
+  let acChips = '';
+  if (state.reviewsKind === 'submitted' && list.some((r) => r.autocheck)) {
+    const names = [['', 'Все'], ['found', 'На месте'], ['missing', 'Не найден'], ['unknown', 'Не проверен'], ['none', 'Без автопроверки']];
+    const c = (k) => k ? list.filter((r) => acState(r) === k).length : list.length;
+    const cur = state.racf && c(state.racf) ? state.racf : '';
+    acChips = `<div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px">${names.filter(([k]) => !k || c(k)).map(([k, l]) => `<button class="chip sm ${cur === k ? 'on' : ''}" data-action="racf" data-v="${k}" aria-pressed="${cur === k}" style="white-space:nowrap">${l} · ${c(k)}</button>`).join('')}</div>`;
+    if (cur) list = list.filter((r) => acState(r) === cur);
+  }
   if (!list.length) return `<div class="card empty">${q ? 'Ничего не нашли' : state.reviewsKind === 'submitted' ? 'Все отчёты проверены' : 'Пока пусто'}</div>`;
   const rv = state.me.is_admin ? (state.rview || 'mine') : null;
-  if (!state.rgroup) return list.map((r) => rvCard(r, rv)).join('');
+  if (!state.rgroup) return acChips + list.map((r) => rvCard(r, rv)).join('');
   const groups = new Map();
   list.forEach((r) => { const g = groups.get(r.worker.id) || { w: r.worker, items: [] }; g.items.push(r); groups.set(r.worker.id, g); });
-  return [...groups.values()].map((g) => `<div class="col" style="gap:8px"><div class="row between" style="padding:4px 4px 0"><b>${esc(g.w.name || 'Исполнитель')}${g.w.username ? ' <span class="small muted" style="font-weight:500">@' + esc(g.w.username) + '</span>' : ''}</b><span class="small muted">${g.items.length} · ${rub(g.items.reduce((a, r) => a + r.reward, 0))}</span></div>${g.items.map((r) => rvCard(r, rv)).join('')}</div>`).join('');
+  return acChips + [...groups.values()].map((g) => `<div class="col" style="gap:8px"><div class="row between" style="padding:4px 4px 0"><b>${esc(g.w.name || 'Исполнитель')}${g.w.username ? ' <span class="small muted" style="font-weight:500">@' + esc(g.w.username) + '</span>' : ''}</b><span class="small muted">${g.items.length} · ${rub(g.items.reduce((a, r) => a + r.reward, 0))}</span></div>${g.items.map((r) => rvCard(r, rv)).join('')}</div>`).join('');
 }
-function rvRedraw() { const el = document.getElementById('rvlist'); if (el) { el.innerHTML = rvList(); el.querySelectorAll('img[data-photo]').forEach(loadPhoto); } }
+function rvRedraw() { const el = document.getElementById('rvlist'); if (el) { el.innerHTML = rvList(); el.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches(el); } }
 // «Отзыв на месте?» — удержание: исполнитель прислал свежий скрин или промолчал, решает менеджер
 const rkindSeg = () => `<div class="seg three tight">${[['submitted', 'Ждут'], ['done', 'Проверено'], ['holds', 'Автопроверка']].map(([k, l]) => `<button class="${state.reviewsKind === k ? 'on' : ''}" data-action="rkind" data-k="${k}" aria-pressed="${state.reviewsKind === k}">${l}${k === 'holds' && state.holdsCheck ? ' · ' + state.holdsCheck : ''}</button>`).join('')}</div>`;
 const AC_NAMES = { found: 'отзыв на месте', missing: 'не найден', captcha: 'капча', unclear: 'не загрузилось', error: 'ошибка сети' };
-const AC_LABEL = { '72h': 'через 72 ч', retry: 'повтор', hold: 'удержание' };
+const AC_LABEL = { '72h': 'через 72 ч', retry: 'повтор', hold: 'удержание', now: 'проверка всех' };
+// итог автопроверки в отчёте: коротко в карточке, со скрином — внутри
+const acState = (r) => { const a = r.autocheck; return !a ? 'none' : a.result === 'found' ? 'found' : a.result === 'missing' ? 'missing' : 'unknown'; };
+const acTag = (r) => { const a = r.autocheck; if (!a) return '';
+  const wait = a.queued ? '<span class="tag wait">🔎 в очереди</span>' : '';
+  return a.result === 'found' ? `<span class="tag ok">🔎 отзыв на месте${a.score ? ' ' + a.score + '%' : ''}</span>${wait}` : a.result === 'missing' ? `<span class="tag bad">🔎 отзыв не найден</span>${wait}`
+    : wait || (a.result ? `<span class="tag">🔎 ${AC_NAMES[a.result] || a.result}</span>` : '<span class="tag">🔎 ещё не проверяли</span>'); };
+const acBody = (r) => { const a = r.autocheck; if (!a || !a.result) return '';
+  return `<div class="col" style="gap:8px;background:${a.result === 'missing' ? '#FDE4E4' : 'rgba(196,74,110,.05)'};border-radius:14px;padding:10px 12px"><b class="small">🔎 Автопроверка: ${AC_NAMES[a.result] || a.result}${a.score ? ` · сходство ${a.score}%` : ''}</b>
+    <span class="tiny muted">${a.at ? when(a.at) : ''}${a.note ? ' · ' + esc(a.note) : ''}</span>${a.result === 'missing' ? '<span class="tiny" style="line-height:1.45">Отзыв может быть ещё на модерации. Открой карточку и проверь сам, прежде чем отклонять.</span>' : ''}
+    ${a.photo ? `<img data-att="${esc(a.photo)}" data-action="zoom" alt="Скрин отзывов заведения" style="width:100%;border-radius:12px;min-height:100px;background:var(--line)">` : ''}${a.url ? `<a class="small" href="${esc(a.url)}" data-link="${esc(a.url)}" style="color:var(--accent);font-weight:600">Открыть отзывы заведения</a>` : ''}</div>`; };
+// «Проверить все сейчас»: все отчёты на проверке → в очередь агенту; итог — сводкой в бот и статусом в карточках
+const acOffline = (d) => !d.agent_seen || Date.now() - new Date(d.agent_seen) > 75 * 6e4;
+function acNowHtml(d) {
+  if (!d || !d.on) return '';
+  const off = acOffline(d), n = d.total - d.left;
+  return `<div class="col" style="gap:2px"><b>🔎 ${d.left ? `Проверяю отзывы: ${n} из ${d.total}` : 'Проверить все отзывы сейчас'}</b>
+    <span class="small muted" style="line-height:1.45">${d.left ? 'Можно закрыть приложение: итог придёт сообщением в бот.' : `Бот найдёт на картах отзывы из всех отчётов на проверке${state.me.is_admin ? ' (твоих и менеджеров)' : ''} и покажет, какой на месте, а какой нет. Сам ничего не примет.`}</span></div>
+    ${d.left ? `<div class="meter"><i style="width:${d.total ? Math.round(n / d.total * 100) : 0}%"></i></div>` : ''}
+    ${off ? `<span class="small" style="color:var(--warn);line-height:1.45">Компьютер с программой проверки сейчас не на связи${d.agent_seen ? ` (был ${when(d.agent_seen)})` : ''}. ${d.left ? 'Проверка продолжится' : 'Проверка начнётся'}, когда он включится.</span>` : ''}
+    ${d.left ? '' : '<button class="btn soft" data-action="ac-now">Проверить все</button>'}`;
+}
+function acNowPoll() {
+  const box = document.getElementById('acNow'); if (!box || !state.acNow || !state.acNow.left) return;
+  const id = setInterval(async () => {
+    const el = document.getElementById('acNow'); if (!el) { clearInterval(id); return; } if (document.hidden) return;
+    try { const was = state.acNow.left; state.acNow = await api('/api/staff/autocheck/now'); el.innerHTML = acNowHtml(state.acNow);
+      if (!state.acNow.left && was) { clearInterval(id); haptic('ok'); toast('Проверка закончена — статусы обновлены');
+        state.rlist = (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews; rvRedraw(); } } catch (e) {}
+  }, 10000);
+  state.timers.push(id);
+}
 async function autocheckCard() {
   const [d, a] = await Promise.all([api('/api/staff/autocheck'), api('/api/staff/autocheck/agent')]);
   const seen = d.agent_seen ? Math.round((Date.now() - new Date(d.agent_seen)) / 60000) : null;
@@ -1557,8 +1614,10 @@ async function staffReviews() {
     const vs = (rv ? `<div class="seg"><button class="${rv === 'mine' ? 'on' : ''}" data-action="rview" data-v="mine">Мои</button><button class="${rv === 'managers' ? 'on' : ''}" data-action="rview" data-v="managers">Менеджеров</button></div>` : '') + rkindSeg();
     return staffHolds(vs);
   }
-  const [{ reviews: all, workers }, gd] = await Promise.all([api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery()),
-    state.reviewsKind === 'submitted' ? api('/api/staff/gates') : Promise.resolve({ gates: [] })]);
+  const sbm = state.reviewsKind === 'submitted';
+  const [{ reviews: all, workers }, gd, acn] = await Promise.all([api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery()),
+    sbm ? api('/api/staff/gates') : Promise.resolve({ gates: [] }), sbm ? api('/api/staff/autocheck/now').catch(() => null) : null]);
+  state.acNow = acn;
   state.gates = gd.gates;
   state.rlist = all; state.rOpen = state.rOpen || new Set();
   const owners = [...new Map(all.filter((r) => r.owner).map((r) => [r.owner.id, r.owner.name])).entries()];
@@ -1572,7 +1631,8 @@ async function staffReviews() {
     ${sel ? `<div class="card row between small" style="padding:10px 14px"><span>${esc(sel.name)}${sel.username ? ' @' + esc(sel.username) : ''} · ${sel.count} ${plural(sel.count, 'отчёт', 'отчёта', 'отчётов')}</span><b class="mono">${rub(sel.sum)}</b></div>` : ''}
     <div class="row between"><button class="btn link" style="height:32px;padding:0" data-action="rgroup">${state.rgroup ? 'Списком' : 'По исполнителям'}</button>${all.length ? `<button class="btn link" style="height:32px;padding:0" data-action="rexp-all">${state.rOpen.size ? 'Свернуть все' : 'Раскрыть все'}</button>` : ''}</div></div>`;
   const quick = state.reviewsKind === 'submitted' && all.length ? `<a class="btn wide" href="#/staff/review">Проверять по одному · ${all.length}</a>` : '';
-  return seg + gatesHtml(state.gates) + quick + filters + `<div id="rvlist" class="col" style="gap:12px">${rvList()}</div>`;
+  const acCard = acn && acn.on && (all.length || acn.left || state.me.is_admin) ? `<div class="card col" id="acNow" style="gap:10px">${acNowHtml(acn)}</div>` : '';
+  return seg + gatesHtml(state.gates) + acCard + quick + filters + `<div id="rvlist" class="col" style="gap:12px">${rvList()}</div>`;
 }
 // Этапы, которые ждут проверки: исполнитель стоит, пока не решат — поэтому наверху, отдельно от отчётов
 function gatesHtml(gs) {
@@ -1667,6 +1727,7 @@ async function viewQuickReview() {
     <div class="wprog" style="grid-template-columns:repeat(${Math.min(q.list.length, 12)},minmax(0,1fr))">${q.list.slice(0, 12).map((_, k) => `<button disabled class="${k < q.i ? 'done' : k === q.i ? 'cur' : ''}" aria-hidden="true"></button>`).join('')}</div>
     <div class="dark col" style="gap:8px"><div class="row between" style="align-items:flex-start;gap:10px"><h2 style="font-size:19px;line-height:1.25">${esc(r.task.title)}</h2><span class="price">${rub(r.reward)}</span></div>${workerLine(r)}</div>
     <div class="card col" style="gap:10px">${r.steps.length ? stepsHtml(r, true) : taskInfoHtml(r) + '<span class="small muted">Отчёт без вложений: исполнитель прошёл этапы без скриншотов и текста</span>'}</div>
+    ${acBody(r)}
     <div class="card" style="padding:12px 14px">${qualRow(r.id)}</div>
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn link" data-action="ri-all">${state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции'}</button><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><button class="btn link" data-action="qr-skip">Пропустить</button></div>
   </div>
@@ -2083,11 +2144,11 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
       <div id="warns"></div>
       ${isNew ? '' : funnelHtml(t.funnel)}
       ${t.stats ? `<div class="card row wrap small" style="gap:14px"><span>Взяли <b>${t.stats.taken}</b></span><span>Ждут <b>${t.stats.pending}</b></span><span>Принято <b>${t.stats.approved}</b></span><span>Выполнение <b>${t.stats.completion}%</b></span></div>` : ''}
-      ${isNew ? '' : `<div class="card col" style="gap:8px"><h2>Статус</h2><div class="seg">${[['draft', 'Черновик'], ['active', 'Активно']].map(([k, l]) => `<button class="${(t.status === 'active') === (k === 'active') ? 'on' : ''}" data-action="status" data-s="${k}">${l}</button>`).join('')}</div>
-        <span class="hint">Черновик исполнители не видят. Опубликуешь, когда понадобится</span></div>`}
+      ${isNew ? '' : `<div class="card col" style="gap:8px"><h2>Статус</h2><div class="seg three">${[['draft', 'Черновик'], ['active', 'Активно'], ['archived', 'Архив']].map(([k, l]) => `<button class="${t.status === k ? 'on' : ''}" data-action="status" data-s="${k}">${l}</button>`).join('')}</div>
+        <span class="hint">Черновик и архив исполнители не видят. Архив ещё и убран из общего списка заданий</span></div>`}
       ${tplMode ? `<div class="card col" style="gap:8px"><h2>Шаблон</h2><label class="f">Название шаблона<input type="text" id="tplNameEd" maxlength="64" value="${esc(tplMode.name || '')}" placeholder="Например: тайный покупатель"></label>
         ${admin ? `<label class="row" style="gap:10px;align-items:center"><input type="checkbox" id="tplShared" ${tplMode.shared ? 'checked' : ''} style="width:22px;height:22px"><span class="small">Общий — видят все менеджеры</span></label>` : ''}</div>` : '<button class="btn link" data-action="save-tpl">Сохранить как шаблон</button>'}
-      ${isNew ? '' : '<button class="btn danger wide" data-action="task-del">Удалить задание</button><span class="tiny muted" style="text-align:center;margin-top:-6px">Если просто не нужно сейчас — поставь «Черновик»</span>'}
+      ${isNew ? '' : '<button class="btn danger wide" data-action="task-del">Удалить задание</button><span class="tiny muted" style="text-align:center;margin-top:-6px">Если просто не нужно сейчас — убери в «Архив»</span>'}
     </section>
   </div>
   <div class="wizbar" id="wizBar"></div>`, null, true);
@@ -2510,7 +2571,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'revise') { const r = (state.rlist || []).find((x) => String(x.id) === el.dataset.id) || (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('revise', r)) { clearTimers(); viewStaff(); } }
     else if (act === 'qr') { el.disabled = true; try { if (await reviewDecide(el.dataset.k, state.qrCur)) { state.qr.i += 1; state.qr.done += 1; viewQuickReview(); } else el.disabled = false; } catch (err) { el.disabled = false; if (err.message === 'already_reviewed') { state.qr.i += 1; viewQuickReview(); } } }
     else if (act === 'qr-skip') { state.qr.i += 1; viewQuickReview(); }
-    else if (act === 'rexp') { const id = +el.dataset.id; state.rOpen = state.rOpen || new Set(); state.rOpen.has(id) ? state.rOpen.delete(id) : state.rOpen.add(id); const card = el.closest('.rv'); const r = (state.rlist || []).find((x) => x.id === id); if (card && r) { const y = card.getBoundingClientRect().top; card.outerHTML = rvCard(r, state.me.is_admin ? (state.rview || 'mine') : null); const nc = document.querySelector(`[data-rv="${id}"]`); nc.querySelectorAll('img[data-photo]').forEach(loadPhoto); if (!state.rOpen.has(id) && y < 0) nc.scrollIntoView({ block: 'start' }); } haptic(); }
+    else if (act === 'rexp') { const id = +el.dataset.id; state.rOpen = state.rOpen || new Set(); state.rOpen.has(id) ? state.rOpen.delete(id) : state.rOpen.add(id); const card = el.closest('.rv'); const r = (state.rlist || []).find((x) => x.id === id); if (card && r) { const y = card.getBoundingClientRect().top; card.outerHTML = rvCard(r, state.me.is_admin ? (state.rview || 'mine') : null); const nc = document.querySelector(`[data-rv="${id}"]`); nc.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches(nc); if (!state.rOpen.has(id) && y < 0) nc.scrollIntoView({ block: 'start' }); } haptic(); }
     else if (act === 'rexp-all') { state.rOpen = state.rOpen && state.rOpen.size ? new Set() : new Set((state.rlist || []).map((r) => r.id)); rvRedraw(); el.textContent = state.rOpen.size ? 'Свернуть все' : 'Раскрыть все'; }
     else if (act === 'rworker') { state.rworker = el.dataset.v; state.rOpen = new Set(); clearTimers(); viewStaff(); }
     else if (act === 'rgroup') { state.rgroup = !state.rgroup; el.textContent = state.rgroup ? 'Списком' : 'По исполнителям'; rvRedraw(); }
@@ -2627,6 +2688,12 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tx-del') { syncTexts(); state.edit.texts.splice(+el.dataset.i, 1); drawTexts(); draftSave(); drawAcHint(); }
     else if (['ac-set', 'ac-wait', 'ac-limit', 'ac-sim'].includes(act)) { const key = { 'ac-set': 'mode', 'ac-wait': 'wait', 'ac-limit': 'limit', 'ac-sim': 'similarity' }[act];
       await api('/api/staff/autocheck/agent', { body: { [key]: el.dataset.v } }); state.acOpen = true; haptic('ok'); viewStaff(); }
+    else if (act === 'racf') { state.racf = el.dataset.v; haptic(); rvRedraw(); }
+    else if (act === 'ac-now') { el.disabled = true;
+      try { const r = await api('/api/staff/autocheck/now', { method: 'POST' }); state.acNow = r; const box = document.getElementById('acNow'); if (box) box.innerHTML = acNowHtml(r);
+        haptic(r.added ? 'ok' : undefined);
+        toast(r.added ? `В очереди ${r.left} ${plural(r.left, 'отзыв', 'отзыва', 'отзывов')}${r.skipped ? `, ещё ${r.skipped} без ссылки на карты или текста` : ''}` : r.skipped ? 'Проверять нечего: в заданиях нет ссылки на карты или текста отзыва' : 'Отчётов на проверке нет');
+        acNowPoll(); } catch (e2) { el.disabled = false; } }
     else if (act === 'ac-renew') { if (!(await confirmTg('Сделать новый токен? Старый перестанет работать — на компьютере нужно будет заново выполнить setup.'))) return; await api('/api/staff/autocheck/agent', { body: { renew: true } }); toast('Новый токен готов'); state.acOpen = true; viewStaff(); }
     else if (act === 'ex-days' || act === 'ex-view') { if (act === 'ex-days') state.exDays = +el.dataset.v; else state.exView = el.dataset.v; haptic(); viewStaff(); }
     else if (act === 'ex-send') { el.disabled = true; const t = el.textContent; el.textContent = 'Собираю файл…';
@@ -2668,6 +2735,8 @@ document.addEventListener('click', async (e) => {
         setTimeout(() => annPreview(), Math.min(60000, 4000 + a.users * 60)); }
       catch (err) { el.disabled = false; } }
     else if (act === 'st-owner') { state.stOwner = el.dataset.v; haptic(); annRedraw(); }
+    else if (act === 'tc-arch' || act === 'tc-del') { const t = (state.stAll || []).find((x) => x.id === +el.dataset.id); if (!t) return; el.disabled = true;
+      try { if (act === 'tc-del') await taskDelete(t); else await taskArchive(t, t.status !== 'archived'); } catch (e2) {} el.disabled = false; }
     else if (act === 'st-cat') { state.stCat = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) { box.innerHTML = staffTasksHtml(state.me); const on = box.querySelector('[data-action="st-cat"].on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' }); } }
     else if (act === 'st-group' || act === 'st-filter') { state[act === 'st-group' ? 'stGroup' : 'stFilter'] = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) box.innerHTML = staffTasksHtml(state.me); }
     else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], titles: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }

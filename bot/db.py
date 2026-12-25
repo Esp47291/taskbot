@@ -102,7 +102,7 @@ class Task(Base):
     gender: Mapped[str] = mapped_column(String(8), default="any")  # any / male / female
     city: Mapped[str | None] = mapped_column(String(64))  # None — любой город
     city_radius: Mapped[int] = mapped_column(Integer, default=200)  # км вокруг города; 0 — только сам город
-    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft (скрыто) / active / deleted
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)  # draft (скрыто) / active / archived (скрыто, убрано из списка) / deleted
     created_by: Mapped[int | None] = mapped_column(BigInteger)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
@@ -218,6 +218,19 @@ class ReviewCheck(Base):
     mode: Mapped[str] = mapped_column(String(8), default="link")
     score: Mapped[int | None] = mapped_column(Integer)  # сходство найденного текста, %
     text: Mapped[str | None] = mapped_column(Text)
+    batch_id: Mapped[int | None] = mapped_column(Integer, index=True)  # «Проверить все сейчас» (AutocheckBatch)
+
+
+class AutocheckBatch(Base):
+    """Нажатие «Проверить все отзывы сейчас»: когда проверки закончатся — одна сводка тому, кто нажал."""
+
+    __tablename__ = "autocheck_batches"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    owner_id: Mapped[int | None] = mapped_column(BigInteger)  # чьи задания: менеджер — свои, None — все (админ)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime, index=True)
 
 
 class CategoryRule(Base):
@@ -546,8 +559,8 @@ MIGRATIONS_PG = [
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS gate_note TEXT",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS gate_reminded BOOLEAN NOT NULL DEFAULT FALSE",
     "CREATE INDEX IF NOT EXISTS ix_submissions_gate_step ON submissions (gate_step)",
-    # архив и черновик — одно и то же (исполнители не видят): оставили только черновик
-    "UPDATE tasks SET status = 'draft' WHERE status = 'archived'",
+    "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS batch_id INTEGER",
+    "CREATE INDEX IF NOT EXISTS ix_review_checks_batch_id ON review_checks (batch_id)",
     "ALTER TABLE ticket_messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_at TIMESTAMP",
     "CREATE INDEX IF NOT EXISTS ix_submissions_rating_status ON submissions (rating_status)",

@@ -439,6 +439,17 @@ async def staff_autocheck(request: web.Request) -> web.Response:
     return web.json_response(await RC.stats(request["session"], days))
 
 
+async def staff_autocheck_now(request: web.Request) -> web.Response:
+    """«Проверить все отзывы сейчас»: менеджер — свои отчёты, админ — все. GET — как идёт, POST — начать."""
+    session = request["session"]
+    out = {}
+    if request.method == "POST":
+        if await RC.mode(session) <= 0:
+            raise ApiError("autocheck_off", 409)
+        out = await RC.check_all_now(session, request["user"].id, scope(request))
+    return web.json_response({**out, **await RC.now_state(session, scope(request))})
+
+
 async def staff_autocheck_agent(request: web.Request) -> web.Response:
     """Админу: настройки автопроверки и токен агента (программа на компьютере админа)."""
     require_admin(request)
@@ -493,7 +504,20 @@ async def agent_checks(request: web.Request) -> web.Response:
         limit = min(20, max(1, int(request.query.get("limit", 5))))
     except ValueError:
         limit = 5
-    return web.json_response({"checks": await RC.claim(request["session"], request["agent"], limit), "checker": "agent"})
+    session = request["session"]
+    checks = await RC.claim(session, request["agent"], limit)
+    await send_batches(request)
+    return web.json_response({"checks": checks, "checker": "agent"})
+
+
+async def send_batches(request: web.Request) -> None:
+    """Закончилась «проверка всех» — одна сводка тому, кто её запустил."""
+    session = request["session"]
+    done = await RC.finish_batches(session)
+    if done:
+        await session.commit()
+        for batch, rows in done:
+            await notify.autocheck_summary(request.app[BOT], session, request.app[SM], batch, rows)
 
 
 @agent_handler
@@ -518,6 +542,7 @@ async def agent_result(request: web.Request) -> web.Response:
     await session.commit()
     if kind:
         await notify.autocheck_report(request.app[BOT], session, request.app[SM], chk, kind)
+    await send_batches(request)
     return web.json_response({"ok": True, "result": chk.result})
 
 
@@ -1053,7 +1078,7 @@ async def staff_summary(request: web.Request) -> web.Response:
 
 async def staff_tasks(request: web.Request) -> web.Response:
     session = request["session"]
-    order = case({"active": 0, "draft": 1}, value=Task.status)
+    order = case({"active": 0, "draft": 1}, value=Task.status, else_=2)
     q = select(Task).where(Task.status != "deleted").order_by(order, Task.id.desc()).limit(200)
     owner = scope(request)
     if owner is not None:
@@ -1177,9 +1202,7 @@ def _validate_task(data: dict, partial: bool) -> dict:
             raise ApiError("bad_field", 400, field="cd_scope")
         out["cd_scope"] = data["cd_scope"]
     if "status" in data:
-        if data["status"] == "archived":  # архива больше нет — это черновик
-            data["status"] = "draft"
-        if data["status"] not in ("draft", "active"):
+        if data["status"] not in ("draft", "active", "archived"):
             raise ApiError("bad_field", 400, field="status")
         out["status"] = data["status"]
     if "steps" in data or not partial:
@@ -1292,6 +1315,18 @@ async def reviewer_name(session, sub: Submission) -> str | None:
     return (u.full_name if u else None) or "сотрудник"
 
 
+async def autocheck_json(session, sub: Submission, task: Task) -> dict | None:
+    """Что бот знает об отзыве: последний итог, когда, сходство, скрин; queued — ждёт внеочередной проверки.
+    None — задание без автопроверки (нет ссылки на карты или текста) и проверок не было."""
+    chk, queued = await RC.last_check(session, sub.id)
+    if not chk and not sub.autocheck and not RC.target_of(task, sub):
+        return None
+    return {"result": chk.result if chk else sub.autocheck, "gone": bool(sub.autocheck_gone_at), "queued": queued,
+            "at": iso(chk.checked_at) if chk else None, "score": chk.score if chk else None,
+            "note": (chk.note or "") if chk else "", "url": chk.url if chk else None,
+            "photo": photo_url(chk.photo_id) if chk else None}
+
+
 async def review_json(session, sub: Submission) -> dict:
     task = await session.get(Task, sub.task_id)
     worker = await session.get(User, sub.user_id)
@@ -1320,7 +1355,7 @@ async def review_json(session, sub: Submission) -> dict:
                    "quality": await S.user_quality(session, worker.id)},
         "quality": sub.quality,
         "review_text": sub.review_text,
-        "autocheck": {"result": sub.autocheck, "gone": bool(sub.autocheck_gone_at)} if sub.autocheck else None,
+        "autocheck": await autocheck_json(session, sub, task),
         "similar": similar,
         "owner": await owner_json(session, task),
         "revisions": sub.revisions, "revision_limit": S.REVISION_LIMIT,
@@ -2601,6 +2636,8 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post("/api/staff/export/link", staff_export_link)
     r.add_get(r"/export/reports.{fmt:csv|xlsx}", export_public)
     r.add_get("/api/staff/autocheck", staff_autocheck)
+    r.add_get("/api/staff/autocheck/now", staff_autocheck_now)
+    r.add_post("/api/staff/autocheck/now", staff_autocheck_now)
     r.add_get("/api/staff/autocheck/agent", staff_autocheck_agent)
     r.add_post("/api/staff/autocheck/agent", staff_autocheck_agent)
     r.add_get("/agent/ping", agent_ping)

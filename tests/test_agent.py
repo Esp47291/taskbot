@@ -280,3 +280,60 @@ async def test_agent_once_end_to_end(tmp_path):
         await client.close()
         await feed.close()
         await engine.dispose()
+
+
+@pytest.mark.skipif(not HAVE_PW or os.environ.get("SKIP_BROWSER") == "1", reason="нет playwright/браузера")
+async def test_check_all_now_with_watcher(tmp_path):
+    """Кнопка «Проверить все сейчас»: дежурный агент подхватывает проверки сам, итог — одна сводка, никто не принят."""
+    import json
+    settings.ADMIN_IDS = "1"
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    tg = FakeSession()
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=tg), sm, TOKEN)))
+    await client.start_server()
+    feed = await feed_site(mine_at=12)
+    other = "Совсем другой текст, которого среди отзывов заведения нет: парковка, детская комната и терраса"
+    try:
+        async with sm() as s:
+            s.add_all([User(id=1, full_name="Админ", role="admin"), User(id=50, full_name="Исп"), User(id=51, full_name="Исп 2")])
+            t = Task(title="Отзыв о кофейне", category="Отзывы", price=Decimal(10), status="active", instruction="",
+                     proof_type="any", ac_url="https://yandex.ru/maps/org/kofe/555/", ac_text=MINE)
+            s.add(t)
+            await s.flush()
+            for uid, text in ((50, MINE), (51, other)):
+                s.add(Submission(task_id=t.id, user_id=uid, reward=Decimal(10), status="submitted", review_text=text,
+                                 started_at=S.utcnow(), submitted_at=S.utcnow()))
+            token = await RC.agent_token(s)
+            await s.commit()
+        work = tmp_path / "agent"
+        work.mkdir()
+        (work / "review_agent.py").write_text(AGENT.read_text(encoding="utf-8"), encoding="utf-8")
+        (work / "review_agent.json").write_text(json.dumps({"server": str(client.make_url("")), "token": token, "name": "home",
+            "headless": True, "pause": [0, 0], "watch_every": 0.5, "watch_for": 60}), encoding="utf-8")
+        proc = await asyncio.create_subprocess_exec(sys.executable, str(work / "review_agent.py"), "watch",
+                                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            await asyncio.sleep(2)  # дежурит, проверок ещё нет
+            async with sm() as s:  # нажали кнопку (адрес подменяем на учебную страницу)
+                assert (await RC.check_all_now(s, 1))["added"] == 2
+                for c in (await s.execute(select(ReviewCheck))).scalars():
+                    c.url = f"http://127.0.0.1:{feed.port}/maps/org/kofe/555/reviews/"
+                await s.commit()
+            for _ in range(100):
+                await asyncio.sleep(0.5)
+                if any("Проверил все отзывы" in x for x in tg.texts_to(1)):
+                    break
+        finally:
+            proc.kill()
+            out, _ = await proc.communicate()
+        msgs = tg.texts_to(1)
+        assert len(msgs) == 1 and "На месте: <b>1</b>" in msgs[0] and "Не найдено: <b>1</b>" in msgs[0], (msgs, out.decode("utf-8", "ignore"))
+        assert "Исп 2" in msgs[0]
+        async with sm() as s:
+            subs = (await s.execute(select(Submission).order_by(Submission.user_id))).scalars().all()
+            assert [x.autocheck for x in subs] == ["found", "missing"] and all(x.status == "submitted" for x in subs)
+    finally:
+        await client.close()
+        await feed.close()
+        await engine.dispose()

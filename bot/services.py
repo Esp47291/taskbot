@@ -19,6 +19,7 @@ import re
 from . import geo
 from .db import (
     CooldownRule,
+    ReviewCheck,
     TaskTemplate,
     TicketMessage,
     Message,
@@ -2115,9 +2116,13 @@ async def delete_task(session: AsyncSession, task_id: int) -> tuple[str | None, 
     subs = (await session.execute(select(Submission).where(Submission.task_id == task.id))).scalars().all()
     keep = [s for s in subs if s.status in ("approved", "rejected")]
     drop = [s for s in subs if s.status not in ("approved", "rejected")]
-    for s in drop:
-        await session.execute(delete(SubmissionStep).where(SubmissionStep.submission_id == s.id))
-        await session.delete(s)
+    if drop:  # сначала всё, что ссылается на отчёт (этапы, автопроверки отзыва), потом сами отчёты
+        ids = [s.id for s in drop]
+        await session.execute(delete(SubmissionStep).where(SubmissionStep.submission_id.in_(ids)))
+        await session.execute(delete(ReviewCheck).where(ReviewCheck.submission_id.in_(ids)))
+        for s in drop:
+            await session.delete(s)
+        await session.flush()
     await session.execute(delete(Message).where(Message.task_id == task.id))
     await session.execute(delete(HiddenTask).where(HiddenTask.task_id == task.id))
     if keep:

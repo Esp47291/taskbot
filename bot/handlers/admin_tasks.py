@@ -22,8 +22,8 @@ router = Router(name="admin_tasks")
 router.message.filter(StaffFilter())
 router.callback_query.filter(StaffFilter())
 
-STATUS_ICONS = {"active": "🟢", "draft": "📝"}
-STATUS_NAMES = {"active": "опубликовано", "draft": "черновик"}
+STATUS_ICONS = {"active": "🟢", "draft": "📝", "archived": "🗄"}
+STATUS_NAMES = {"active": "опубликовано", "draft": "черновик", "archived": "архив"}
 PAGE = 10
 
 FIELDS = {
@@ -88,7 +88,7 @@ async def cb_panel(call: CallbackQuery, session, user, is_admin: bool, state: FS
 @router.callback_query(F.data.startswith("a:tasks:"))
 async def cb_tasks(call: CallbackQuery, session, user):
     page = int(call.data.split(":")[2])
-    order = case({"active": 0, "draft": 1}, value=Task.status)
+    order = case({"active": 0, "draft": 1}, value=Task.status, else_=2)
     q = select(Task).where(Task.status != "deleted")
     owner = S.owner_scope(user, settings.admin_ids)
     if owner is not None:
@@ -133,6 +133,8 @@ async def task_view(session, task: Task) -> tuple[str, object]:
         status_btns.append(kb.ib("🟢 Опубликовать", f"a:ts:{task.id}:active"))
     if task.status != "draft":
         status_btns.append(kb.ib("📝 В черновик", f"a:ts:{task.id}:draft"))
+    if task.status != "archived":
+        status_btns.append(kb.ib("🗄 В архив", f"a:ts:{task.id}:archived"))
     field_btns = [kb.ib(f"✏️ {name.split(',')[0].split(' (')[0]}", f"a:te:{task.id}:{key}") for key, (name, _) in FIELDS.items()]
     rows = [field_btns[i : i + 2] for i in range(0, len(field_btns), 2)]
     rows.append([kb.ib(f"📎 Отчёт: {T.PROOF_NAMES[task.proof_type]}", f"a:tp:{task.id}")])
@@ -158,7 +160,6 @@ async def cb_task(call: CallbackQuery, session, user):
 @router.callback_query(F.data.startswith("a:ts:"))
 async def cb_task_status(call: CallbackQuery, session, user):
     _, _, tid, status = call.data.split(":")
-    status = "draft" if status == "archived" else status  # старые кнопки «В архив»
     if status not in STATUS_NAMES:
         await call.answer()
         return
