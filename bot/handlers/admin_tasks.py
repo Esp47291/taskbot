@@ -418,12 +418,35 @@ async def cb_photos(call: CallbackQuery, bot: Bot, session, user):
         )
 
 
-async def mark_message(call: CallbackQuery, suffix: str) -> None:
+async def slot_kb(session, sub_id: int):
+    """После отказа: место вернулось в ленту — кнопкой можно его закрыть (и вернуть обратно)."""
+    sub = await session.get(Submission, sub_id)
+    task = await session.get(Task, sub.task_id) if sub else None
+    if not task or not task.total_limit or not (sub.no_refill or await S.refill_kind(session, task, sub) == "slot"):
+        return None
+    return kb.ikb([kb.ib("↩️ Вернуть место в ленту", f"m:nf:{sub_id}:0") if sub.no_refill
+                   else kb.ib("🚫 Не публиковать место заново", f"m:nf:{sub_id}:1")])
+
+
+@router.callback_query(F.data.startswith("m:nf:"))
+async def cb_close_slot(call: CallbackQuery, session, user):
+    _, _, sid, on = call.data.split(":")
+    if not await can_review(session, user, int(sid)):
+        await call.answer("Это отчёт по заданию другого менеджера", show_alert=True)
+        return
+    if not await S.close_slot(session, await session.get(Submission, int(sid)), on == "1"):
+        await call.answer("Отчёт уже не отклонён", show_alert=True)
+        return
+    await call.answer("Место закрыто: никто его больше не возьмёт" if on == "1" else "Место снова в ленте")
+    await call.message.edit_reply_markup(reply_markup=await slot_kb(session, int(sid)))
+
+
+async def mark_message(call: CallbackQuery, suffix: str, markup=None) -> None:
     try:
         if call.message.photo:
-            await call.message.edit_caption(caption=((call.message.html_text or "") + suffix)[:1024], reply_markup=None)
+            await call.message.edit_caption(caption=((call.message.html_text or "") + suffix)[:1024], reply_markup=markup)
         else:
-            await call.message.edit_text(((call.message.html_text or "") + suffix)[:4000], reply_markup=None)
+            await call.message.edit_text(((call.message.html_text or "") + suffix)[:4000], reply_markup=markup)
     except Exception:  # noqa: BLE001  сообщение могло быть уже изменено
         pass
 
@@ -476,7 +499,8 @@ async def cb_reject_quick(call: CallbackQuery, bot: Bot, session, sessionmaker, 
         await mark_message(call, "\n\n(уже обработан)")
         return
     await call.answer("❌ Отклонено")
-    await mark_message(call, f"\n\n❌ Отклонён: {h(user.full_name)}" + (f" · {h(reason)}" if reason else ""))
+    await mark_message(call, f"\n\n❌ Отклонён: {h(user.full_name)}" + (f" · {h(reason)}" if reason else ""),
+                       await slot_kb(session, int(sid)))
     if call.message.chat.type == "private":
         await send_next_review(call.message, session, user, int(sid))
 
@@ -495,7 +519,8 @@ async def reject_reason(message: Message, bot: Bot, session, sessionmaker, user,
     data = await state.get_data()
     await state.clear()
     ok = await do_reject(message, bot, session, sessionmaker, user, data["sub_id"], message.text.strip())
-    await message.answer("❌ Отклонено, исполнитель уведомлён." if ok else "Этот отчёт уже обработан.")
+    await message.answer("❌ Отклонено, исполнитель уведомлён." if ok else "Этот отчёт уже обработан.",
+                         reply_markup=await slot_kb(session, data["sub_id"]) if ok else None)
     if message.chat.type == "private":
         await send_next_review(message, session, user, data["sub_id"])
 

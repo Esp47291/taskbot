@@ -35,9 +35,7 @@ async def _owner_stats(session: AsyncSession, owner_id: int | None) -> dict:
         tq = tq.where(Task.created_by == owner_id)
     sold_out = []
     for t in (await session.execute(tq)).scalars():
-        used = (await session.execute(select(func.count(Submission.id)).where(
-            Submission.task_id == t.id, Submission.status.in_(S.ACTIVE_SUB)))).scalar_one()
-        if used >= t.total_limit:
+        if await S.taken_count(session, t) >= t.total_limit:
             sold_out.append(t.title)
     return {"pending": pending, "stale": stale, "approved": len(rewards), "paid": paid, "fee": fee, "sold_out": sold_out}
 

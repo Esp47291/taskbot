@@ -149,6 +149,7 @@ class Submission(Base):
     # автоперепроверка отзыва ботом: последний результат и когда бот решил, что отзыв удалён
     autocheck: Mapped[str | None] = mapped_column(String(12))
     autocheck_gone_at: Mapped[datetime | None] = mapped_column(DateTime)
+    no_refill: Mapped[bool] = mapped_column(Boolean, default=False)  # отклонён, и место в ленту не возвращаем
     revision_at: Mapped[datetime | None] = mapped_column(DateTime)
     revisions: Mapped[int] = mapped_column(Integer, default=0)
     # Зависшая проверка: 0 — ничего, 1 — напомнили менеджеру, 2 — сообщили админу
@@ -560,6 +561,7 @@ MIGRATIONS_PG = [
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS gate_reminded BOOLEAN NOT NULL DEFAULT FALSE",
     "CREATE INDEX IF NOT EXISTS ix_submissions_gate_step ON submissions (gate_step)",
     "ALTER TABLE review_checks ADD COLUMN IF NOT EXISTS batch_id INTEGER",
+    "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS no_refill BOOLEAN NOT NULL DEFAULT FALSE",
     "CREATE INDEX IF NOT EXISTS ix_review_checks_batch_id ON review_checks (batch_id)",
     "ALTER TABLE ticket_messages ADD COLUMN IF NOT EXISTS photo_id INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS rating_at TIMESTAMP",

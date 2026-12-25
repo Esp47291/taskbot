@@ -226,3 +226,53 @@ async def test_archive_and_delete_with_autocheck():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_reject_without_republishing():
+    """Отказ «не публиковать»: место не возвращается в ленту, но вернуть его можно; без лимита — снимается задание."""
+    engine, sm, tg, client, call = await make_env()
+    try:
+        base = {"category": "Опросы", "price": "50", "min_seconds": 0, "status": "active", "per_user_limit": 1,
+                "steps": [{"title": "Ответ", "instruction": "", "proof": "text"}]}
+
+        async def submit(tid):
+            await call(W1, "POST", f"/api/tasks/{tid}/start")
+            await call(W1, "POST", "/api/current/step", data=FormData({"text": "Ответ готов"}))
+            _, r = await call(MANAGER, "GET", "/api/staff/reviews?status=submitted")
+            return r["reviews"][0]
+
+        async def left(tid):
+            return (await call(MANAGER, "GET", f"/api/staff/tasks/{tid}"))[1]["task"]
+
+        _, r = await call(MANAGER, "POST", "/api/staff/tasks", json={**base, "title": "Одно место", "total_limit": 1})
+        tid = r["task"]["id"]
+        rv = await submit(tid)
+        assert rv["refill"] == "slot" and not rv["no_refill"]
+        await call(MANAGER, "POST", f"/api/staff/reviews/{rv['id']}/reject", json={"reason": "Нет отзыва", "close": True})
+        t = await left(tid)
+        assert t["left"] == 0 and t["view_status"] == "done"
+        assert (await call(W2, "POST", f"/api/tasks/{tid}/start"))[0] >= 400
+        # передумал — место снова в ленте
+        assert (await call(W2, "POST", f"/api/staff/reviews/{rv['id']}/slot", json={"closed": False}))[0] == 403
+        st, r = await call(MANAGER, "POST", f"/api/staff/reviews/{rv['id']}/slot", json={"closed": False})
+        assert st == 200 and (await left(tid))["left"] == 1
+        assert (await call(W2, "POST", f"/api/tasks/{tid}/start"))[0] == 200
+
+        # обычный отказ — как раньше: место возвращается
+        _, r = await call(MANAGER, "POST", "/api/staff/tasks", json={**base, "title": "Обычное", "total_limit": 1})
+        tid2 = r["task"]["id"]
+        rv = await submit(tid2)
+        await call(MANAGER, "POST", f"/api/staff/reviews/{rv['id']}/reject", json={"reason": "Нет"})
+        assert (await left(tid2))["left"] == 1
+
+        # без лимита закрывать нечего — снимается само задание
+        _, r = await call(MANAGER, "POST", "/api/staff/tasks", json={**base, "title": "Без лимита"})
+        tid3 = r["task"]["id"]
+        rv = await submit(tid3)
+        assert rv["refill"] == "open"
+        assert (await call(MANAGER, "POST", f"/api/staff/reviews/{rv['id']}/slot", json={"closed": True}))[0] == 400
+        await call(MANAGER, "POST", f"/api/staff/reviews/{rv['id']}/reject", json={"reason": "Нет", "close": True})
+        assert (await left(tid3))["status"] == "draft"
+    finally:
+        await client.close()
+        await engine.dispose()

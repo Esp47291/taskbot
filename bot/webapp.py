@@ -1009,7 +1009,7 @@ def left_slots(t: Task, st: dict) -> int | None:
     """Сколько выполнений ещё можно взять (None — без общего лимита)."""
     if not t.total_limit:
         return None
-    return max(0, t.total_limit - st["in_work"] - st["pending"] - st["approved"])
+    return max(0, t.total_limit - st["slots"])
 
 
 def view_status(t: Task, st: dict) -> str:
@@ -1359,6 +1359,8 @@ async def review_json(session, sub: Submission) -> dict:
         "autocheck": await autocheck_json(session, sub, task),
         "similar": similar,
         "hold": sub.hold_status, "gate": sub.gate_step,
+        # что будет с местом после отказа и закрыто ли оно
+        "refill": await S.refill_kind(session, task, sub), "limit": task.total_limit or 0, "no_refill": bool(sub.no_refill),
         "owner": await owner_json(session, task),
         "revisions": sub.revisions, "revision_limit": S.REVISION_LIMIT,
         "started_at": iso(sub.started_at), "submitted_at": iso(sub.submitted_at), "reviewed_at": iso(sub.reviewed_at),
@@ -1506,13 +1508,29 @@ async def staff_review_action(request: web.Request) -> web.Response:
         q = (await body(request)).get("quality") if request.can_read_body else None
         result = await S.approve_submission(session, sub.id, user.id, int(q) if str(q) in ("0", "1", "2") else None)
     else:
-        reason = str((await body(request)).get("reason", "")).strip()
+        data = await body(request)
+        reason = str(data.get("reason", "")).strip()
+        task = await session.get(Task, sub.task_id)
+        kind = await S.refill_kind(session, task, sub)
         result = await S.reject_submission(session, sub.id, user.id, reason)
+        if result.ok and data.get("close"):  # «не публиковать заново»
+            if task.total_limit:
+                await S.close_slot(session, result.submission, True)
+            elif kind == "open":  # без лимита закрывать нечего — снимаем само задание
+                task.status = "draft"
     if not result.ok:
         raise ApiError("already_reviewed", 409)
     await session.commit()
     await notify.review_result(bot, session, request.app[SM], result, approved=action == "approve")
     return web.json_response({"ok": True})
+
+
+async def staff_review_slot(request: web.Request) -> web.Response:
+    """У уже отклонённого отчёта: не публиковать место заново или вернуть его в ленту."""
+    sub = await _own_submission(request)
+    if not await S.close_slot(request["session"], sub, bool((await body(request)).get("closed"))):
+        raise ApiError("bad_field", 400, field="status")
+    return web.json_response({"ok": True, "no_refill": sub.no_refill})
 
 
 async def staff_review_revise(request: web.Request) -> web.Response:
@@ -2764,6 +2782,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/revise", staff_review_revise)
     r.add_get(r"/api/staff/reviews/{sub_id:\d+}", staff_review_get)
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/recheck", staff_review_recheck)
+    r.add_post(r"/api/staff/reviews/{sub_id:\d+}/slot", staff_review_slot)
     r.add_get(r"/api/staff/people/{user_id:\d+}", staff_person)
     r.add_get("/api/staff/search", staff_search)
     r.add_get(r"/api/staff/tasks/{task_id:\d+}/reports", staff_task_reports)

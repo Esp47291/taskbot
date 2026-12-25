@@ -415,3 +415,33 @@ async def test_gate_in_bot_chat(env):
     await feed(msg(WORKER, "Профиль заполнил"))
     async with sm() as s:
         assert (await s.get(Submission, sid)).status == "submitted"
+
+
+async def test_close_slot_from_bot_chat(env):
+    """Отклонил в чате бота → кнопка «Не публиковать место заново» → место закрыто, и его можно вернуть."""
+    from bot import services as S
+
+    feed, tg, sm = env
+    await feed(msg(ADMIN, "/start"))
+    await feed(msg(WORKER, "/start"))
+    async with sm() as s:
+        t = Task(title="Отзыв", category="Отзывы", description="", price=Decimal(90), status="active", created_by=ADMIN,
+                 min_seconds=0, instruction="", proof_type="any", total_limit=1)
+        s.add(t)
+        await s.flush()
+        sub = Submission(task_id=t.id, user_id=WORKER, reward=Decimal(90), status="submitted", submitted_at=S.utcnow())
+        s.add(sub)
+        await s.commit()
+        tid, sid = t.id, sub.id
+
+    async def taken():
+        async with sm() as s:
+            return await S.taken_count(s, await s.get(Task, tid))
+    await feed(cb(ADMIN, f"m:rr:{sid}:0"))
+    assert await taken() == 0 and f"m:nf:{sid}:1" in str([getattr(c, "reply_markup", None) for c in tg.calls])
+    await feed(cb(WORKER, f"m:nf:{sid}:1"))  # исполнитель чужой кнопкой ничего не закроет
+    assert await taken() == 0
+    await feed(cb(ADMIN, f"m:nf:{sid}:1"))
+    assert await taken() == 1
+    await feed(cb(ADMIN, f"m:nf:{sid}:0"))
+    assert await taken() == 0

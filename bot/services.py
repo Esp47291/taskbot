@@ -982,10 +982,38 @@ def in_pool(text: str, pool: list[str]) -> bool:
     return bool(n) and any(_tnorm(t) == n for t in pool)
 
 
+def _slot_kept():
+    """Отчёт занимает место. Отклонённый и удалённый после приёмки место освобождают — если его не закрыли вручную."""
+    return or_(and_(Submission.status.in_(ACTIVE_SUB), or_(Submission.hold_status.is_(None), Submission.hold_status != "failed")),
+               and_(Submission.no_refill.is_(True), or_(Submission.status == "rejected", Submission.hold_status == "failed")))
+
+
 async def taken_count(session: AsyncSession, task: Task) -> int:
-    """Сколько мест задания занято. Принятый отзыв, который потом удалили (удержание не прошло), место освобождает."""
-    return await _count(session, Submission.task_id == task.id, Submission.status.in_(ACTIVE_SUB),
-                        or_(Submission.hold_status.is_(None), Submission.hold_status != "failed"))
+    """Сколько мест задания занято."""
+    return await _count(session, Submission.task_id == task.id, _slot_kept())
+
+
+async def refill_kind(session: AsyncSession, task: Task, sub: Submission) -> str:
+    """Что будет с местом после отказа: slot — вернётся в ленту (можно не возвращать); text — не вернётся,
+    потому что текст сгорел, а других свободных нет; more — без лимита, но каждый берёт свой текст;
+    open — задание без лимита и так висит в ленте; off — задание не опубликовано."""
+    if task.status != "active":
+        return "off"
+    pool = text_pool(task)
+    if pool and await free_text(session, task) is None:
+        return "text"
+    if task.total_limit:
+        return "slot"
+    return "more" if pool else "open"
+
+
+async def close_slot(session: AsyncSession, sub: Submission, closed: bool) -> bool:
+    """Не публиковать место отклонённого (или удалённого после приёмки) отзыва заново — или вернуть его в ленту."""
+    if not (sub.status == "rejected" or sub.hold_status == "failed"):
+        return False
+    sub.no_refill = closed
+    await session.flush()
+    return True
 
 
 async def hide_task(session: AsyncSession, user_id: int, task_id: int) -> None:
@@ -1914,6 +1942,7 @@ async def task_stats(session: AsyncSession, task_id: int) -> dict:
         "rejected": rows.get("rejected", 0),
         "pending": rows.get("submitted", 0),
         "in_work": rows.get("in_progress", 0),
+        "slots": await _count(session, Submission.task_id == task_id, _slot_kept()),
         "completion": round(sent / taken * 100) if taken else 0,
         "today": await _count(session, Submission.task_id == task_id, Submission.started_at >= local_day_start_utc()),
     }

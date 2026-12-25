@@ -1372,6 +1372,7 @@ async function viewReport(id) {
       <span class="tiny muted">взял ${fmtDT(r.started_at)}${r.submitted_at ? ` · сдал ${fmtDT(r.submitted_at)} (${spent(r.started_at, r.submitted_at)})` : ''}${r.reviewed_at ? ` · ${r.status === 'approved' ? 'принял' : 'проверил'} ${esc(r.reviewer || '—')} ${fmtDT(r.reviewed_at)}` : ''}</span>
       <a class="btn link" style="height:30px;padding:0;align-self:flex-start" href="#/staff/reports/${r.task.id}">Кто ещё брал это задание →</a></div>
     ${r.reason ? `<div class="warnbox"><b>Причина отказа</b><span>${esc(r.reason)}</span></div>` : ''}
+    ${slotCard(r)}
     ${r.hold === 'check' ? '<a class="banner" href="#/staff/holds" style="text-decoration:none"><b>Удержание: исполнитель прислал свежий скрин</b><span class="small" style="color:var(--accent);font-weight:600">Решить, выплачивать ли →</span></a>' : ''}
     ${r.gate != null && r.status === 'in_progress' ? '<a class="banner" href="#/staff/gates" style="text-decoration:none"><b>Этап ждёт твоего решения</b><span class="small" style="color:var(--accent);font-weight:600">Принять или вернуть →</span></a>' : ''}
     ${acBody(r)}
@@ -1769,11 +1770,27 @@ function templateSheet(isAdmin) {
     document.body.appendChild(el); el.querySelector('#tplName').focus();
   });
 }
+// при отказе: вернуть место в ленту или не публиковать заново
+function slotHtml(r) {
+  if (r.refill === 'slot' || r.refill === 'open') {
+    const [t, a, b] = r.refill === 'slot' ? ['Место после отказа', 'Вернуть в ленту', 'Не публиковать'] : ['Задание без лимита', 'Оставить в ленте', 'Снять с публикации'];
+    return `<div class="col" style="gap:6px"><span class="small" style="font-weight:600">${t}</span><div class="seg"><button type="button" class="on" data-slot="0" aria-pressed="true">${a}</button><button type="button" data-slot="1" aria-pressed="false">${b}</button></div>
+      <span class="tiny muted" style="line-height:1.45">${r.refill === 'slot' ? 'Вернуть — задание возьмёт кто-то другой. Не публиковать — это место больше никто не возьмёт.' : 'Снять — задание уйдёт в черновики, новых исполнителей не будет.'}${r.review_text ? ' Текст отзыва в любом случае больше никому не выдадим.' : ''}</span></div>`;
+  }
+  return r.refill === 'text' ? '<span class="tiny muted" style="line-height:1.45">Место в ленту не вернётся: этот текст отзыва сгорит, а других свободных текстов нет.</span>'
+    : r.refill === 'more' ? '<span class="tiny muted" style="line-height:1.45">Этот текст отзыва больше никому не выдадим. Остальные свободные тексты останутся в ленте.</span>' : '';
+}
+// уже отклонён (или отзыв удалили после приёмки): что с местом — и передумать
+function slotCard(r) {
+  if (!r.limit || !(r.status === 'rejected' || r.hold === 'failed') || !(r.no_refill || r.refill === 'slot')) return '';
+  return `<div class="card row between" style="gap:10px;padding:12px 14px"><span class="col" style="gap:2px;min-width:0"><b class="small">${r.no_refill ? 'Место закрыто' : 'Место вернулось в ленту'}</b><span class="tiny muted">${r.no_refill ? 'никто его больше не возьмёт' : 'задание может взять другой'}</span></span><button class="btn ghost sm" style="flex:0 0 auto" data-action="rep-slot" data-c="${r.no_refill ? '' : '1'}">${r.no_refill ? 'Вернуть в ленту' : 'Не публиковать'}</button></div>`;
+}
 function decisionSheet(kind, r) {
   return new Promise((resolve) => {
     const revise = kind === 'revise', reasons = revise ? REVISE_REASONS : REJECT_REASONS;
     const withProof = r.steps.filter((x) => x.has_photo || x.text);
     let step = revise ? (withProof.length ? withProof[withProof.length - 1].position : 0) : null;
+    let close = false;
     const el = document.createElement('div'); el.className = 'isheet';
     el.innerHTML = `<div role="dialog" aria-modal="true" aria-label="${revise ? 'Вернуть на доработку' : 'Отклонить отчёт'}"><span class="grip" aria-hidden="true"></span>
       <h2 style="font-size:20px">${revise ? 'Что переделать?' : 'Почему отклоняешь?'}</h2>
@@ -1782,17 +1799,19 @@ function decisionSheet(kind, r) {
         <div class="col" style="gap:6px" id="dsSteps">${r.steps.map((x) => `<button class="method${x.position === step ? ' on' : ''}" data-step="${x.position}" style="padding:10px 12px"><span class="mono small" style="color:var(--accent)">${String(x.position + 1).padStart(2, '0')}</span><b class="small" style="flex:1">${esc(x.title)}</b></button>`).join('')}</div>` : ''}
       <div class="chips wrap">${reasons.map((x) => `<button class="chip sm" data-reason="${esc(x)}">${esc(x)}</button>`).join('')}</div>
       <textarea id="dsNote" rows="3" maxlength="1000" placeholder="${revise ? 'Что поправить — можно без комментария' : 'Причина увидит исполнитель'}" aria-label="Комментарий"></textarea>
+      ${!revise && !r.gate ? slotHtml(r) : ''}
       <div class="kpi"><button class="btn ghost" data-x="cancel">Отмена</button><button class="btn${revise ? '' : ' danger'}" data-x="ok">${revise ? 'Вернуть' : 'Отклонить'}</button></div></div>`;
     const done = (v) => { el.remove(); resolve(v); };
     el.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (ev.target === el) return done(null);
       const st = ev.target.closest('[data-step]'); if (st) { step = +st.dataset.step; el.querySelectorAll('[data-step]').forEach((b) => b.classList.toggle('on', b === st)); haptic(); return; }
+      const sl = ev.target.closest('[data-slot]'); if (sl) { close = sl.dataset.slot === '1'; el.querySelectorAll('[data-slot]').forEach((b) => { b.classList.toggle('on', b === sl); b.setAttribute('aria-pressed', b === sl); }); haptic(); return; }
       const rs = ev.target.closest('[data-reason]'); if (rs) { const ta = el.querySelector('#dsNote'); ta.value = rs.dataset.reason; el.querySelectorAll('[data-reason]').forEach((b) => b.classList.toggle('on', b === rs)); haptic(); return; }
       const x = ev.target.closest('[data-x]'); if (!x) return;
       if (x.dataset.x === 'cancel') return done(null);
       const note = el.querySelector('#dsNote').value.trim();
-      done({ step, note });
+      done({ step, note, close });
     });
     document.body.appendChild(el); haptic();
   });
@@ -1800,7 +1819,7 @@ function decisionSheet(kind, r) {
 async function reviewDecide(kind, r) {
   if (kind === 'approve') { await api(`/api/staff/reviews/${r.id}/approve`, { body: state.qual[r.id] != null ? { quality: state.qual[r.id] } : {} }); haptic('ok'); toast('Принято, деньги начислены'); return true; }
   const v = await decisionSheet(kind, r); if (!v) return false;
-  if (kind === 'reject') { await api(`/api/staff/reviews/${r.id}/reject`, { body: { reason: v.note } }); toast('Отклонено, исполнитель уведомлён'); }
+  if (kind === 'reject') { await api(`/api/staff/reviews/${r.id}/reject`, { body: { reason: v.note, close: !!v.close } }); toast(!v.close ? 'Отклонено, исполнитель уведомлён' : r.refill === 'open' ? 'Отклонено, задание снято с публикации' : 'Отклонено, место закрыто'); }
   else { await api(`/api/staff/reviews/${r.id}/revise`, { body: { step: v.step, note: v.note } }); haptic('ok'); toast('Вернули на доработку'); }
   return true;
 }
@@ -2806,6 +2825,8 @@ document.addEventListener('click', async (e) => {
     else if (act === 'rep-f') { state.repL.f = el.dataset.v; haptic(); document.getElementById('repbox').innerHTML = repInner(); }
     else if (act === 'rep-do') { el.disabled = true; const r = state.report;
       try { if (await reviewDecide(el.dataset.k, r)) { state.sumAt = 0; await viewReport(String(r.id)); } else el.disabled = false; } catch (e2) { el.disabled = false; if (e2.message === 'already_reviewed') viewReport(String(r.id)); } }
+    else if (act === 'rep-slot') { el.disabled = true; const r = state.report;
+      try { await api(`/api/staff/reviews/${r.id}/slot`, { body: { closed: !!el.dataset.c } }); haptic('ok'); toast(el.dataset.c ? 'Место закрыто' : 'Место снова в ленте'); const y = window.scrollY; await viewReport(String(r.id)); window.scrollTo(0, y); } catch (e2) { el.disabled = false; } }
     else if (act === 'mgr-go') { if (el.dataset.k === 'tasks') { state.stOwner = el.dataset.id; location.hash = '#/staff/tasks'; } else { state.rview = 'managers'; state.rmgr = el.dataset.id; state.rworker = ''; state.reviewsKind = 'submitted'; location.hash = '#/staff/reviews'; } }
     else if (act === 'ac-now') { el.disabled = true;
       try { const r = await api('/api/staff/autocheck/now', { method: 'POST' }); state.acNow = r; const box = document.getElementById('acNow'); if (box) box.innerHTML = acNowHtml(r);
