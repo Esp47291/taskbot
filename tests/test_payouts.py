@@ -276,3 +276,29 @@ async def test_reject_without_republishing():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_delete_does_not_hang_on_busy_task():
+    """Задание занято другим запросом: удаление отвечает «занято», а не висит; потом удаляется, повтор — «не найдено»."""
+    import asyncio
+
+    import pytest
+    from sqlalchemy import select
+
+    engine, sm, tg, client, call = await make_env()
+    try:
+        if engine.dialect.name != "postgresql":
+            pytest.skip("блокировки строк есть только в PostgreSQL")
+        _, r = await call(MANAGER, "POST", "/api/staff/tasks", json={
+            "title": "Занято", "category": "Опросы", "price": "50", "min_seconds": 0, "status": "active",
+            "steps": [{"title": "Ответ", "instruction": "", "proof": "text"}]})
+        tid = r["task"]["id"]
+        async with sm() as s:
+            await s.execute(select(Task).where(Task.id == tid).with_for_update())
+            st, r = await asyncio.wait_for(call(MANAGER, "POST", f"/api/staff/tasks/{tid}/delete"), 12)
+            assert st == 409 and r["error"] == "busy"
+        assert (await call(MANAGER, "POST", f"/api/staff/tasks/{tid}/delete"))[0] == 200
+        assert (await call(MANAGER, "POST", f"/api/staff/tasks/{tid}/delete"))[0] == 404
+    finally:
+        await client.close()
+        await engine.dispose()

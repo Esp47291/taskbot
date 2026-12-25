@@ -24,7 +24,8 @@ from aiogram.types import BufferedInputFile
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 import aiohttp
 from aiohttp import web
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from . import analytics as A
@@ -90,6 +91,9 @@ async def api_middleware(request: web.Request, handler):
         )
         if created:
             await S.log_event(session, user.id, "start")
+        # отметку «был в сети» сохраняем сразу: иначе строка пользователя заперта до конца запроса,
+        # и пока один запрос долгий, остальные его нажатия ждут в очереди
+        await session.commit()
         if user.is_banned and not S.is_staff(user, settings.admin_ids):
             await session.commit()
             return web.json_response({"error": "banned"}, status=403)
@@ -1279,8 +1283,18 @@ async def staff_task_get(request: web.Request) -> web.Response:
 
 
 async def staff_task_delete(request: web.Request) -> web.Response:
+    if await request["session"].get(Task, int(request.match_info["task_id"])) is None:
+        raise ApiError("not_found", 404)  # уже удалили прошлым нажатием
     task = await _own_task(request, int(request.match_info["task_id"]))
-    err, info = await S.delete_task(request["session"], task.id)
+    session = request["session"]
+    if session.bind.dialect.name == "postgresql":  # задание занято другим запросом — не висим, а честно говорим
+        await session.execute(text("SET LOCAL lock_timeout = '6s'"))
+    try:
+        err, info = await S.delete_task(session, task.id)
+    except DBAPIError as e:
+        if getattr(e.orig, "sqlstate", None) not in ("55P03", "40P01"):
+            raise
+        raise ApiError("busy", 409) from e
     if err:
         raise ApiError(err, 409 if err == "task_has_pending" else 404, **info)
     return web.json_response({"ok": True, **info})

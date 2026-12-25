@@ -276,7 +276,7 @@ function toast(msg) { const el = document.getElementById('toast'); el.textConten
 const GENDER = { any: 'Все', female: 'Девушки', male: 'Мужчины' };
 const PROOF = { photo: 'скриншот', text: 'текст', any: 'скриншот или текст', none: 'без отчёта' };
 const STATUS = { in_progress: ['в работе', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['отменён', ''], expired: ['просрочен', ''] };
-const ERR = { nothing_to_check: 'Проверить нельзя: в задании нет ссылки на карты или текста отзыва', autocheck_off: 'Автопроверка выключена. Включить её может админ: «Проверка» → «Автопроверка»', step_check: 'Этап на проверке — следующий откроется после решения менеджера', busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
+const ERR = { busy: 'Задание сейчас занято: кто-то его берёт или сдаёт. Попробуй ещё раз через минуту', nothing_to_check: 'Проверить нельзя: в задании нет ссылки на карты или текста отзыва', autocheck_off: 'Автопроверка выключена. Включить её может админ: «Проверка» → «Автопроверка»', step_check: 'Этап на проверке — следующий откроется после решения менеджера', busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
   announce_running: 'Рассылка уже идёт', announce_empty: 'Новых заданий для рассылки нет', no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
@@ -347,7 +347,7 @@ async function api(path, opts = {}) {
   let res;
   for (let k = 0; k < tries; k++) {
     try {
-      res = await fetchT(path, { method, headers, body: bodyData }, method === 'GET' ? 15000 : 45000);
+      res = await fetchT(path, { method, headers, body: bodyData }, opts.ms || (method === 'GET' ? 15000 : 45000));
       if (res.status >= 502 && res.status <= 504 && k < tries - 1) { await sleep(1500 * (k + 1)); continue; }
       break;
     } catch (e) {
@@ -1454,14 +1454,20 @@ async function taskArchive(t, on) {
   const r = await api('/api/staff/tasks/' + t.id, { body: { status: on ? 'archived' : 'draft' } });
   Object.assign(t, r.task); haptic('ok'); toast(on ? 'В архиве. Найти: фильтр «Архив»' : 'Вернули в черновики'); stRedraw();
 }
-async function taskDelete(t) {
+async function taskDelete(t, el) {
   const n = t.stats.pending, w = t.stats.in_work, toArch = async () => {
-    if (t.status === 'archived') { await confirmTg('На проверке есть отчёты. Сначала прими или отклони их, потом задание можно будет удалить.'); return; }
-    if (await confirmTg(`Удалить нельзя: на проверке ${t.stats.pending} ${plural(t.stats.pending, 'отчёт', 'отчёта', 'отчётов')}. Убрать задание в архив? Из ленты оно пропадёт, а отчёты останутся в «Проверке».`)) await taskArchive(t, true); };
+    if (t.status === 'archived') { await confirmTg('На проверке есть отчёты. Сначала прими или отклони их, потом задание можно будет удалить.', 'Понятно'); return; }
+    if (await confirmTg(`Удалить нельзя: на проверке ${t.stats.pending} ${plural(t.stats.pending, 'отчёт', 'отчёта', 'отчётов')}. Убрать задание в архив? Из ленты оно пропадёт, а отчёты останутся в «Проверке».`, 'В архив')) await taskArchive(t, true); };
   if (n) return toArch();
   if (!(await confirmTg(`Удалить «${t.title}» (№ ${t.id})? Вернуть будет нельзя.${w ? ` Сейчас его выполняют: ${w} — их работа пропадёт.` : ''}${t.stats.approved ? ' История выплат сохранится.' : ''}`))) return;
-  try { const r = await api(`/api/staff/tasks/${t.id}/delete`, { method: 'POST' }); state.stAll = state.stAll.filter((x) => x.id !== t.id); haptic('ok'); toast(r.full ? 'Задание удалено' : 'Задание удалено, история выплат сохранена'); stRedraw(); }
-  catch (err) { if (err.data && err.data.error === 'task_has_pending') { t.stats.pending = err.data.count; await toArch(); } }
+  const gone = () => { state.stAll = state.stAll.filter((x) => x.id !== t.id); stRedraw(); };
+  if (el) { el.disabled = true; el.textContent = 'Удаляю…'; }
+  try { const r = await api(`/api/staff/tasks/${t.id}/delete`, { method: 'POST', ms: 20000 }); haptic('ok'); toast(r.full ? 'Задание удалено' : 'Задание удалено, история выплат сохранена'); gone(); }
+  catch (err) {
+    if (el) { el.disabled = false; el.textContent = 'Удалить'; }
+    if (err.data && err.data.error === 'not_found') gone(); // уже удалено прошлым нажатием
+    if (err.data && err.data.error === 'task_has_pending') { t.stats.pending = err.data.count; await toArch(); }
+  }
 }
 // оповещения исполнителей о новых заданиях: авто / вручную / выкл (только админ)
 function annCard() {
@@ -2874,8 +2880,9 @@ document.addEventListener('click', async (e) => {
         setTimeout(() => annPreview(), Math.min(60000, 4000 + a.users * 60)); }
       catch (err) { el.disabled = false; } }
     else if (act === 'st-owner') { state.stOwner = el.dataset.v; haptic(); annRedraw(); }
-    else if (act === 'tc-arch' || act === 'tc-del') { const t = (state.stAll || []).find((x) => x.id === +el.dataset.id); if (!t) return; el.disabled = true;
-      try { if (act === 'tc-del') await taskDelete(t); else await taskArchive(t, t.status !== 'archived'); } catch (e2) {} el.disabled = false; }
+    else if (act === 'tc-arch' || act === 'tc-del') { const t = (state.stAll || []).find((x) => x.id === +el.dataset.id); if (!t) return;
+      if (act === 'tc-del') await taskDelete(t, el);
+      else { el.disabled = true; try { await taskArchive(t, t.status !== 'archived'); } finally { el.disabled = false; } } }
     else if (act === 'st-cat') { state.stCat = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) { box.innerHTML = staffTasksHtml(state.me); const on = box.querySelector('[data-action="st-cat"].on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' }); } }
     else if (act === 'st-group' || act === 'st-filter') { state[act === 'st-group' ? 'stGroup' : 'stFilter'] = el.dataset.v; haptic(); const box = document.getElementById('staffbody'); if (box) box.innerHTML = staffTasksHtml(state.me); }
     else if (act === 'cd-new') { state.cdEdit = { title: '', categories: [], titles: [], hours: 48, mode: 'warn', text: '', active: true }; cdRedraw(); }
@@ -2984,7 +2991,24 @@ function promptInput(title, placeholder) {
     document.body.appendChild(lb); setTimeout(() => lb.querySelector('#pi').focus(), 50);
   });
 }
-function confirmTg(text) { return new Promise((res) => { if (tg && tg.showConfirm) tg.showConfirm(text, res); else res(window.confirm(text)); }); }
+// Подтверждение своим окном, а не окном Telegram: то на компьютере иногда не возвращает ответ, и кнопка зависала навсегда
+let confirmClose = null;
+function confirmTg(text, ok) {
+  if (confirmClose) confirmClose(false);
+  return new Promise((res) => {
+    const verb = (/^(Удалить|Отклонить|Заблокировать|Выплатить|Принять|Создать)(?! нельзя)/.exec(text) || [])[1];
+    const danger = /^(Удалить|Отклонить|Заблокировать)$/.test(ok || verb || ''), back = document.activeElement;
+    const el = document.createElement('div'); el.className = 'isheet'; el.style.zIndex = 90;
+    el.innerHTML = `<div role="alertdialog" aria-modal="true" aria-label="Подтверждение" style="max-width:520px;margin:0 auto"><span class="grip" aria-hidden="true"></span>
+      <p style="margin:4px 0 6px;font-size:16px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere">${esc(text)}</p>
+      <div class="kpi"><button class="btn ghost" data-x="cancel">Отмена</button><button class="btn${danger ? ' danger' : ''}" data-x="ok">${esc(ok || verb || 'Да')}</button></div></div>`;
+    const done = (v) => { confirmClose = null; el.remove(); if (back && back.isConnected) back.focus({ preventScroll: true }); res(v); };
+    confirmClose = done;
+    el.addEventListener('click', (ev) => { ev.stopPropagation(); if (ev.target === el) return done(false); const x = ev.target.closest('[data-x]'); if (x) done(x.dataset.x === 'ok'); });
+    el.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); done(false); } });
+    document.body.appendChild(el); haptic(); el.querySelector('[data-x="cancel"]').focus({ preventScroll: true });
+  });
+}
 function promptReason() {
   return new Promise((res) => {
     const quick = ['Не по инструкции', 'Скриншот не подходит', 'Неполный ответ', 'Дубликат отчёта'];
@@ -3007,6 +3031,7 @@ function promptReason() {
 async function route() {
   draftFlush();
   clearTimers();
+  if (confirmClose) confirmClose(false);
   document.querySelectorAll('.isheet').forEach((x) => x.remove()); // шторки не переживают переход
   document.body.classList.remove('has-wizbar');
   // «Назад» возвращает туда, где был: запоминаем прокрутку каждого экрана
