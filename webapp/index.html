@@ -220,6 +220,12 @@ details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.
 @media (prefers-reduced-motion:reduce){.sw,.sw::after{transition:none}}
 .gatebox.on{border-color:rgba(196,74,110,.45);background:rgba(196,74,110,.05)}
 .gatebox input{width:20px;height:20px;margin:1px 0 0;flex:0 0 auto;accent-color:var(--accent)}
+.btn.sm{height:40px;font-size:13.5px;padding:0 10px}
+.lnk{color:inherit;font-weight:700;text-decoration:underline;text-decoration-color:rgba(196,74,110,.45);text-underline-offset:3px;overflow-wrap:anywhere}
+.rrow{text-decoration:none;gap:10px;align-items:flex-start;min-height:44px}
+.seg.grpnav button{position:relative;overflow:visible;font-size:12px;padding:0;letter-spacing:-.1px}.grpnav .n{position:absolute;top:-10px;right:-1px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--accent);color:#fff;font:700 11px/18px inherit;text-align:center}
+.iconbtn{width:44px;height:44px;border-radius:22px;border:1px solid var(--line);background:#fff;display:inline-flex;align-items:center;justify-content:center;color:var(--ink);flex:0 0 auto}
+.todo{text-decoration:none;gap:12px;min-height:52px}.todo .cnt{min-width:34px;height:34px;padding:0 8px;border-radius:17px;background:var(--gradsoft);color:var(--accent);font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
 .idchip{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 9px;border:1px dashed rgba(196,74,110,.35);border-radius:8px;background:transparent;color:var(--ink2);font:500 12.5px/1 'JetBrains Mono',ui-monospace,monospace;cursor:pointer}
 .idchip::after{content:'';width:11px;height:11px;background:currentColor;opacity:.55;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4'%3E%3Crect x='9' y='9' width='12' height='12' rx='2'/%3E%3Cpath d='M5 15V5a2 2 0 0 1 2-2h10'/%3E%3C/svg%3E") center/contain no-repeat}
 .meter{height:8px;border-radius:4px;background:rgba(196,74,110,.10);overflow:hidden}.meter i{display:block;height:100%;background:var(--grad);border-radius:4px}
@@ -270,7 +276,7 @@ function toast(msg) { const el = document.getElementById('toast'); el.textConten
 const GENDER = { any: 'Все', female: 'Девушки', male: 'Мужчины' };
 const PROOF = { photo: 'скриншот', text: 'текст', any: 'скриншот или текст', none: 'без отчёта' };
 const STATUS = { in_progress: ['в работе', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['отменён', ''], expired: ['просрочен', ''] };
-const ERR = { autocheck_off: 'Автопроверка выключена. Включить её может админ: «Проверка» → «Автопроверка»', step_check: 'Этап на проверке — следующий откроется после решения менеджера', busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
+const ERR = { nothing_to_check: 'Проверить нельзя: в задании нет ссылки на карты или текста отзыва', autocheck_off: 'Автопроверка выключена. Включить её может админ: «Проверка» → «Автопроверка»', step_check: 'Этап на проверке — следующий откроется после решения менеджера', busy: 'У тебя уже есть задание в работе', unavailable: 'Задание больше недоступно', too_small: 'Сумма меньше минимальной', too_big: 'Недостаточно средств',
   announce_running: 'Рассылка уже идёт', announce_empty: 'Новых заданий для рассылки нет', no_categories: 'Выбери хотя бы одну категорию', bad_hours: 'Срок — от 1 часа до 60 дней', has_pending: 'Уже есть заявка в обработке', no_details: 'Сначала укажи реквизиты', wrong_type: 'Нужен другой тип подтверждения', bad_image: 'Не получилось прочитать картинку',
   too_big_file: 'Файл больше 10 МБ', no_username: 'Укажи @username, на который отправить звёзды', crypto_off: 'CryptoBot не подключён', task_has_pending: 'Сначала проверь отчёты по этому заданию', not_found: 'Не найдено', too_many_revisions: 'Этот отчёт уже возвращали 3 раза: прими или отклони его', cannot_rate: 'Оценка уже стоит', forbidden: 'Нет доступа', already_reviewed: 'Отчёт уже проверен', user_not_found: 'Пользователь не найден, пусть сначала запустит бота',
   bad_field: 'Проверь поля формы', bonus_locked: 'Приветственный бонус выводится после первого принятого задания', method_soon: 'Этот способ вывода пока в разработке',
@@ -938,6 +944,15 @@ const unTxt = (u) => u ? `<a href="https://t.me/${esc(u)}" data-link="https://t.
 const whoLine = (p) => `<span class="row wrap small" style="gap:4px 8px;align-items:center">${unTxt(p.username)}${p.id ? idBtn(p.id) : ''}</span>`;
 // ссылка на карточку заведения, которую умеет проверять агент (как valid_org_link на сервере)
 const acLinkOk = (u) => /^https?:\/\/(www\.)?((yandex\.[a-z]{2,3}|ya\.ru)\/maps\/(org\/[^\s]*\d|-\/)|2gis\.[a-z]{2,3}\/([^\s\/]+\/)?firm\/\d|go\.2gis\.com\/\w|maps\.app\.goo\.gl\/\w|goo\.gl\/maps\/\w|(maps\.)?google\.[a-z.]{2,6}\/maps\/place\/)/i.test(u || '') || /^https?:\/\/(www\.|maps\.)?google\.[a-z.]{2,6}\/(maps)?.*[?&]cid=\d/i.test(u || '');
+// из любого места панели — сразу к человеку, заданию или отчёту (без копирования ID)
+const pLink = (p, cls = '') => p && p.id ? `<a href="#/staff/worker/${p.id}" class="lnk ${cls}">${esc(p.name || 'Исполнитель')}</a>` : '—';
+const tLink = (t) => t && t.id ? `<a href="#/staff/task/${t.id}" class="lnk">${esc(t.title)}</a>` : '—';
+const REP_ST = { in_progress: ['выполняет', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принят', 'ok'], rejected: ['отклонён', 'bad'], cancelled: ['бросил', ''], expired: ['время вышло', ''] };
+const AC_SHORT = { found: '🔎 на месте', missing: '🔎 не найден' };
+// отчёт строкой: by = task (в карточке исполнителя) или worker (у задания)
+const repRow = (r, by) => { const [l, c] = r.gate ? ['этап ждёт', 'wait'] : REP_ST[r.status] || [r.status, ''];
+  return `<a class="row between rrow" href="#/staff/report/${r.id}"><span class="col" style="gap:2px;min-width:0"><b class="small" style="overflow-wrap:anywhere">${esc(by === 'worker' ? (r.worker ? r.worker.name : '—') : r.task.title)}</b>
+    <span class="tiny muted">отчёт № ${r.id} · ${when(r.date)} · ${rub(r.reward)}</span></span><span class="col" style="gap:4px;align-items:flex-end;flex:0 0 auto"><span class="tag ${c}">${l}</span>${AC_SHORT[r.ac] ? `<span class="tiny" style="color:${r.ac === 'found' ? '#1F5A1C' : '#9F1C1C'}">${AC_SHORT[r.ac]}</span>` : ''}</span></a>`; };
 const nickId = (p) => nick(p) + (p && p.id ? ` · <span class="mono">ID ${p.id}</span>` : '');
 // шапка чата: по какому заданию пишет исполнитель и что с ним сейчас
 const SUB_STATE = { in_progress: ['выполняет', 'wait'], submitted: ['на проверке', 'wait'], approved: ['принято', 'ok'], rejected: ['отклонено', 'bad'], cancelled: ['отказался', ''], expired: ['время вышло', ''] };
@@ -951,8 +966,8 @@ function chatTaskCard(d, asStaff, workerId) {
     <span class="tiny muted">${esc(t.category || '')}${t.city ? ' · ' + esc(t.city) : ''}${t.active ? '' : ' · снято с публикации'}</span>
     <div class="row wrap" style="gap:8px;align-items:center"><span class="tag ${cls}">${lbl}</span>${when2 ? `<span class="tiny muted">${when2}</span>` : ''}</div>
     ${s && s.reason && s.status === 'rejected' ? `<span class="tiny" style="color:var(--warn)">Причина: ${esc(s.reason)}</span>` : ''}
-    <div class="row" style="gap:6px;flex-wrap:wrap">${asStaff || (t.active && !s) ? `<a class="btn link" style="height:30px;padding:0" href="${open}">Открыть задание →</a>` : ''}
-      ${asStaff && s && s.status === 'submitted' ? `<button class="btn link" style="height:30px;padding:0 0 0 10px" data-action="go-review" data-w="${workerId}">Проверить отчёт →</button>` : ''}</div></div>`;
+    ${asStaff ? `<div class="kpi" style="${s ? '' : 'grid-template-columns:1fr'}">${s ? `<a class="btn ${s.status === 'submitted' ? 'soft' : 'ghost'} sm" href="#/staff/report/${s.id}">${s.status === 'submitted' ? 'Проверить отчёт' : 'Открыть отчёт'}</a>` : ''}<a class="btn ghost sm" href="${open}">Открыть задание</a></div>`
+      : t.active && !s ? `<a class="btn link" style="height:30px;padding:0;align-self:flex-start" href="${open}">Открыть задание →</a>` : ''}</div>`;
 }
 async function viewChat(taskId, workerId, asStaff) {
   render(skeleton(), null, true);
@@ -965,10 +980,10 @@ async function viewChat(taskId, workerId, asStaff) {
       render(`<div style="padding:12px 12px 150px;display:flex;flex-direction:column;gap:10px">
         ${watch ? `<div class="banner"><b>Переписка менеджера ${esc(d.manager.name)}${d.manager.username ? ' · @' + esc(d.manager.username) : ''}</b><span class="small" style="color:var(--ink2);line-height:1.45">Ты смотришь как админ: менеджер и исполнитель этого не видят, непрочитанное у менеджера не сбрасывается.</span></div>` : ''}
         ${d.worker ? `<div class="card col" style="gap:8px;padding:12px 14px"><div class="row" style="gap:12px"><div class="avatar" style="background:${glyphFor(d.worker.name)[1]}">${esc((d.worker.name || '?')[0])}</div>
-            <div class="col" style="gap:4px;min-width:0"><b style="overflow-wrap:anywhere">${esc(d.worker.name)} · исполнитель${d.worker.banned ? ' <span class="tag bad">заблокирован</span>' : ''}</b>${whoLine(d.worker)}</div></div>
+            <div class="col" style="gap:4px;min-width:0"><b style="overflow-wrap:anywhere">${pLink(d.worker)} · исполнитель${d.worker.banned ? ' <span class="tag bad">заблокирован</span>' : ''}</b>${whoLine(d.worker)}</div></div>
           <span class="tiny muted">${d.worker.city ? esc(d.worker.city) + ' · ' : ''}принято ${d.worker.approved}, отклонено ${d.worker.rejected}${d.worker.quality != null ? ' · качество ' + d.worker.quality + '%' : ''} · с нами с ${dshort(d.worker.joined)}</span>
           ${!d.worker.username ? '<span class="tiny muted" style="line-height:1.4">Юзернейма нет — в Telegram его не найти. Пиши здесь: бот перешлёт сообщение. Найти его снова: «Чаты» → «Написать исполнителю» → ID.</span>' : ''}
-          ${state.me.is_admin ? `<a class="btn link" style="height:26px;padding:0;align-self:flex-start" href="#/staff/worker/${d.worker.id}">Карточка исполнителя →</a>` : ''}</div>`
+          <a class="btn link" style="height:26px;padding:0;align-self:flex-start" href="#/staff/worker/${d.worker.id}">Карточка и все его отчёты →</a></div>`
         : `<div class="card row" style="gap:12px;padding:12px 14px"><div class="avatar" style="background:${glyphFor(p.name || '?')[1]}">${esc((p.name || '?')[0])}</div>
           <div class="col" style="gap:2px;min-width:0"><b>${esc(p.name)} · ${esc(p.role)}</b><span class="small muted" style="overflow-wrap:anywhere">${p.username ? '@' + esc(p.username) : ''}${p.rating ? (p.username ? ' · ' : '') + '★ ' + p.rating.toFixed(1) : ''}</span></div></div>`}
         ${chatTaskCard(d, asStaff, workerId)}
@@ -1012,37 +1027,47 @@ async function viewSupport(cat, taskId, target) {
   loadAttaches();
 }
 // ---------------------------------------------------------------- панель менеджера / админа
+const SEARCH_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>';
+// разделы панели: пять крупных, внутри — подразделы
+const staffGroups = (me) => me.is_admin ? [
+  ['home', 'Главная', [['overview', 'Что сделать'], ['analytics', 'Аналитика'], ['settings', 'Настройки']]],
+  ['reviews', 'Проверка', [['reviews', 'Отчёты']]],
+  ['tasks', 'Задания', [['tasks', 'Все задания'], ['templates', 'Шаблоны'], ['cooldowns', 'Отлёжка'], ['rules', 'Правила сфер']]],
+  ['people', 'Люди', [['users', 'Исполнители'], ['managers', 'Менеджеры'], ['ratings', 'Оценки'], ['support', 'Поддержка']]],
+  ['money', 'Деньги', [['payouts', 'Выводы'], ['finance', 'Комиссия']]],
+] : [['home', 'Главная', [['overview', 'Что сделать']]], ['reviews', 'Проверка', [['reviews', 'Отчёты']]],
+  ['tasks', 'Задания', [['tasks', 'Все задания'], ['templates', 'Шаблоны']]], ['money', 'Выплаты', [['payouts', 'Выплаты']]]];
+// цифры на разделах: сколько ждёт решения. Грузим после экрана, чтобы не тормозить
+async function navCounts(fresh) {
+  if (!fresh && (!state.sum || Date.now() - state.sumAt > 20000)) { try { state.sum = await api('/api/staff/summary'); state.sumAt = Date.now(); } catch (e) { return; } }
+  const c = state.sum; if (!c) return;
+  const n = { reviews: c.pending_reviews + (c.pending_reviews_managers || 0) + c.gates + c.holds_check, people: (c.open_tickets || 0) + (c.pending_ratings || 0), money: c.pending_withdrawals || 0 };
+  document.querySelectorAll('[data-gn]').forEach((el) => { const v = n[el.dataset.gn] || 0; el.hidden = !v; el.textContent = v > 99 ? '99+' : v; });
+}
 async function viewStaff() {
   render(skeleton(), 'staff');
   const me = await loadMe();
   if (!me.is_staff) { location.hash = '#/'; return; }
-  const tabs = [['overview', 'Обзор'], ['tasks', 'Задания'], ['reviews', 'Проверка']];
-  if (me.is_admin) tabs.splice(1, 0, ['analytics', 'Аналитика']);
-  tabs.splice(tabs.findIndex((x) => x[0] === 'tasks') + 1, 0, ['templates', 'Шаблоны']);
-  if (!me.is_admin) tabs.push(['payouts', 'Выплаты']);
-  if (me.is_admin) tabs.push(['managers', 'Менеджеры'], ['ratings', 'Оценки'], ['users', 'Пользователи'], ['payouts', 'Выводы'], ['support', 'Поддержка'], ['finance', 'Комиссия'], ['cooldowns', 'Отлёжка'], ['rules', 'Правила'], ['settings', 'Настройки']);
-  if (!tabs.some(([k]) => k === state.staffTab)) state.staffTab = 'overview';
-  const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:14px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="tag">${me.is_admin ? 'админ' : 'менеджер'}</span></div>
-    <div class="chips" id="stabs" role="tablist" aria-label="Разделы панели">${tabs.map(([k, l]) => `<button class="chip ${state.staffTab === k ? 'on' : ''}" role="tab" aria-selected="${state.staffTab === k}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div></div>`;
+  const groups = staffGroups(me);
+  if (!groups.some(([, , subs]) => subs.some(([k]) => k === state.staffTab))) state.staffTab = 'overview';
+  const cur = groups.find(([, , subs]) => subs.some(([k]) => k === state.staffTab));
+  const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:12px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><a class="iconbtn" href="#/staff/search" aria-label="Поиск по панели">${SEARCH_ICON}</a></div>
+    <div class="seg grpnav ${groups.length === 5 ? 'five' : 'four'} tight" role="tablist" aria-label="Разделы панели">${groups.map(([g, l, subs]) => `<button class="${g === cur[0] ? 'on' : ''}" role="tab" aria-selected="${g === cur[0]}" data-action="stab" data-tab="${subs[0][0]}">${l}<span class="n" data-gn="${g}" hidden></span></button>`).join('')}</div>
+    ${cur[2].length > 1 ? `<div class="chips" id="stabs" role="tablist" aria-label="${cur[1]}">${cur[2].map(([k, l]) => `<button class="chip sm ${state.staffTab === k ? 'on' : ''}" role="tab" aria-selected="${state.staffTab === k}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div>` : ''}</div>`;
   const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, ratings: staffRatings, templates: staffTemplates, payouts: me.is_admin ? staffPayouts : staffMyPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, rules: staffRules, settings: staffSettings }[state.staffTab];
   const body = await fn();
   render(head + `<div id="staffbody" style="padding:14px 16px;display:flex;flex-direction:column;gap:12px">${body}</div>`, 'staff');
   const on = document.querySelector('#stabs .chip.on'); if (on) { const row = on.parentElement; row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2); }
-  document.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches(); acNowPoll();
+  document.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches(); acNowPoll(); navCounts(state.staffTab === 'overview');
   const chips = document.querySelector('.chips .on'); if (chips) chips.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 async function staffUsers() {
   const q = state.userQuery || '';
   const { users } = await api('/api/staff/users' + (q ? '?q=' + encodeURIComponent(q) : ''));
   return `<div class="row"><input type="text" id="uq" value="${esc(q)}" placeholder="@username, имя или ID" aria-label="Поиск пользователя"><button class="btn" style="height:44px" data-action="user-search">Найти</button></div>
-    <span class="tiny muted">${q ? 'Результаты поиска' : 'Последние зарегистрированные'}</span>` + (users.length ? users.map((u) => `<div class="card col" style="gap:10px">
-      <div class="row"><div class="avatar" style="background:${glyphFor(u.name || '?')[1]}">${esc((u.name || '?')[0])}</div><div class="col" style="gap:2px;min-width:0;flex:1"><b>${esc(u.name || 'Без имени')}</b>${u.role === 'user' ? `<a class="tiny" href="#/staff/worker/${u.id}" style="color:var(--accent);font-weight:600;text-decoration:none">Аналитика →</a>` : ''}
-        <span class="tiny muted" style="overflow-wrap:anywhere">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${u.id}${u.gender ? ' · ' + (u.gender === 'female' ? 'девушка' : 'мужчина') : ''}${u.is_banned ? ' · заблокирован' : ''}${u.bot_blocked ? ' · бот заблокирован' : ''}</span></div></div>
-      ${u.take_block_until ? `<div class="row between" style="gap:10px;background:var(--gradsoft);border-radius:14px;padding:8px 12px"><span class="small">Пауза после отказов до ${esc(untilTxt(u.take_block_until))}</span><button class="btn soft" style="height:36px;padding:0 12px;flex-shrink:0" data-action="uunblock" data-id="${u.id}">Снять</button></div>` : ''}
-      <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))"><div class="col" style="gap:0"><span class="tiny muted">Баланс</span><b>${rub(u.balance)}</b></div><div class="col" style="gap:0"><span class="tiny muted">Принято</span><b>${u.approved}</b></div><div class="col" style="gap:0"><span class="tiny muted">Жалоб</span><b>${u.complaints}</b></div></div>
-      ${u.is_root_admin ? '<span class="tag">главный админ</span>' : `<div class="seg"><button class="${u.role === 'user' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="user">Исполнитель</button><button class="${u.role === 'manager' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="manager">Менеджер</button></div>`}
-      <div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" style="height:44px;padding:0 8px" data-action="ubal" data-id="${u.id}">Баланс ±</button><button class="btn ghost" style="height:44px;padding:0 8px" data-action="umsg" data-id="${u.id}">Написать</button>
-        ${u.is_root_admin ? '' : `<button class="btn ${u.is_banned ? 'soft' : 'danger'}" style="height:44px;padding:0 8px" data-action="uban" data-id="${u.id}" data-ban="${u.is_banned ? '' : '1'}">${u.is_banned ? 'Разбан' : 'Бан'}</button>`}</div></div>`).join('') : '<div class="card empty">Никого не нашли</div>');
+    <span class="tiny muted">${q ? 'Результаты поиска' : 'Последние зарегистрированные'}. Нажми на человека — отчёты, баланс, бан и роль внутри</span>` + (users.length ? `<div class="card col" style="padding:4px 16px"><div class="list">${users.map((u) => `<a class="row between rrow" href="#/staff/worker/${u.id}" style="align-items:center"><span class="col" style="gap:2px;min-width:0"><b class="small" style="overflow-wrap:anywhere">${esc(u.name || 'Без имени')}</b>
+      <span class="tiny muted" style="overflow-wrap:anywhere">${u.username ? '@' + esc(u.username) : 'без юзернейма'} · ID ${u.id}${u.bot_blocked ? ' · закрыл бота' : ''}</span><span class="tiny muted">принято ${u.approved}${u.pending ? ` · ждут ${u.pending}` : ''} · баланс ${rub(u.balance)}${u.complaints ? ` · жалоб ${u.complaints}` : ''}</span></span>
+      ${u.is_root_admin ? '<span class="tag">главный админ</span>' : u.is_banned ? '<span class="tag bad">бан</span>' : u.role !== 'user' ? '<span class="tag">менеджер</span>' : ICON.next}</a>`).join('')}</div></div>` : '<div class="card empty">Никого не нашли</div>');
 }
 const fmtCoins = (v, asset) => asset === 'XTR' ? `${Math.round(v)} ⭐` : `${Number(v).toFixed(2)} ${asset}`;
 function payoutWhat(w) {
@@ -1110,8 +1135,8 @@ async function viewDossier(wid) {
     const plus = x.amount > 0;
     let title = esc(x.kind_name), sub = '';
     if (x.task) {
-      title = `«${esc(x.task.title)}»`;
       const s = x.submission;
+      title = s ? `<a class="lnk" href="#/staff/report/${s.id}">«${esc(x.task.title)}»</a>` : `«${esc(x.task.title)}»`;
       sub = [esc(x.task.category) + (x.task.city ? ' · ' + esc(x.task.city) : ''), x.task.manager ? 'менеджер ' + esc(x.task.manager) : 'твоё задание',
         s ? `взял ${fmt(s.started)}, сдал ${fmt(s.submitted)}${s.submitted ? ' (' + dur(s.started, s.submitted) + ')' : ''}` : '',
         s && s.reviewed ? `принял ${esc(s.reviewer)} ${fmt(s.reviewed)}` : '', s && s.revisions ? `дорабатывал ${s.revisions} раз` : '', s && s.rating ? `оценил менеджера ★${s.rating}` : '']
@@ -1124,7 +1149,7 @@ async function viewDossier(wid) {
   };
   render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px">
     <div class="row" style="gap:12px"><div class="avatar" style="background:${glyphFor(u.name)[1]};color:var(--ink)">${esc(u.name[0] || '?')}</div>
-      <div class="col" style="gap:2px;min-width:0"><h1 style="font-size:22px;overflow-wrap:anywhere">${esc(u.name)}</h1><span class="tiny muted">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${u.id}${u.city ? ' · ' + esc(u.city) : ''} · с нами с ${dshort(u.created_at)}${u.banned ? ' · заблокирован' : ''}</span></div></div>
+      <div class="col" style="gap:2px;min-width:0"><h1 style="font-size:22px;overflow-wrap:anywhere">${pLink(u)}</h1><span class="tiny muted">${u.username ? '@' + esc(u.username) + ' · ' : ''}ID ${u.id}${u.city ? ' · ' + esc(u.city) : ''} · с нами с ${dshort(u.created_at)}${u.banned ? ' · заблокирован' : ''}</span></div></div>
     <div class="dark col" style="gap:4px"><span class="small" style="color:var(--mute)">Вывод #${w.id} · ${esc(w.method_name)} · ${fmt(w.date)}</span><span style="font-size:30px;font-weight:800">${rub(w.amount)}</span><span class="small mono" style="color:var(--mute);overflow-wrap:anywhere">${esc(w.details)}</span></div>
     ${flagHtml(d.flags, 'Стоит присмотреться')}
     ${partsHtml(w)}
@@ -1178,8 +1203,8 @@ async function staffRatings() {
   const card = (r) => `<div class="card col" style="gap:8px">
     <div class="row between"><span class="stars" style="font-size:20px;letter-spacing:2px">${'★'.repeat(r.stars)}<span style="opacity:.25">${'★'.repeat(5 - r.stars)}</span></span><span class="tiny muted">${when(r.date)}</span></div>
     <span class="small">${r.worker ? `<a href="#/staff/worker/${r.worker.id}" style="color:inherit;font-weight:600">${esc(r.worker.name)}</a>${r.worker.username ? ' @' + esc(r.worker.username) : ''}` : '—'} → ${r.manager ? (r.manager.is_me ? '<b>тебе</b>' : `менеджеру <b>${esc(r.manager.name)}</b>${r.manager.username ? ' @' + esc(r.manager.username) : ''}`) : '<b>команде</b>'}</span>
-    <div class="col" style="gap:3px;background:rgba(196,74,110,.05);border-radius:14px;padding:10px 12px"><b class="small">${r.task ? esc(r.task.title) : '—'}</b>
-      <span class="tiny muted">отчёт ${r.result === 'approved' ? 'принят' : 'отклонён'}${r.reviewer ? ' · ' + esc(r.reviewer) : ''}${r.reviewed_at ? ' · ' + fmtDT(r.reviewed_at) : ''}</span>
+    <div class="col" style="gap:3px;background:rgba(196,74,110,.05);border-radius:14px;padding:10px 12px"><span class="small">${r.task ? tLink(r.task) : '—'}</span>
+      <span class="tiny muted"><a class="lnk" style="font-weight:600" href="#/staff/report/${r.id}">отчёт № ${r.id}</a> ${r.result === 'approved' ? 'принят' : 'отклонён'}${r.reviewer ? ' · ' + esc(r.reviewer) : ''}${r.reviewed_at ? ' · ' + fmtDT(r.reviewed_at) : ''}</span>
       ${r.reason ? `<span class="tiny" style="color:var(--warn)">Причина отказа: ${esc(r.reason)}</span>` : ''}</div>
     <div class="row" style="gap:8px">${r.status !== 'rejected' ? `<button class="btn danger" style="flex:1" data-action="rtact" data-a="reject" data-id="${r.id}">Отклонить</button>` : ''}${r.status !== 'approved' ? `<button class="btn soft" style="flex:1" data-action="rtact" data-a="approve" data-id="${r.id}">Принять</button>` : ''}</div>
     ${r.task && r.worker ? `<a class="btn link" style="height:30px;align-self:center" href="#/chat/${r.task.id}/${r.worker.id}/staff">Переписка по заданию</a>` : ''}</div>`;
@@ -1190,8 +1215,8 @@ async function staffSupport() {
   const { tickets } = await api('/api/staff/support?status=' + k);
   return `<div class="seg three">${[['open', 'Открытые'], ['answered', 'Отвечено'], ['closed', 'Закрыто']].map(([v, l]) => `<button class="${k === v ? 'on' : ''}" data-action="tkind" data-k="${v}">${l}</button>`).join('')}</div>` +
     (tickets.length ? tickets.map((t) => `<div class="card col" style="gap:8px"><div class="row between"><b>${esc(t.category_name)} #${t.id}</b><span class="tiny muted">${when(t.date)}</span></div>
-      <span class="small">От: ${t.author ? nickId(t.author) : '—'}${t.target ? ` · на: <b>${nickId(t.target)}</b>` : ''}</span>
-      ${t.task ? `<span class="tiny muted">Задание: ${esc(t.task.title)}</span>` : ''}
+      <span class="small">От: ${t.author ? pLink(t.author) + ' ' + whoLine(t.author) : '—'}${t.target ? `<br>На: ${pLink(t.target)} ${whoLine(t.target)}` : ''}</span>
+      ${t.task ? `<span class="small muted">Задание: ${tLink(t.task)}</span>` : ''}
       ${t.messages.map((m) => `<div class="msgwrap ${m.from_admin ? 'me' : 'them'}" style="max-width:100%"><span class="sender">${m.from_admin ? 'Поддержка' : 'Пользователь'} · ${when(m.date)}</span>${photoHtml(m.photo)}${m.text ? `<div class="bubble ${m.from_admin ? 'me' : 'them'}">${linkify(m.text)}</div>` : ''}</div>`).join('')}
       ${t.status !== 'closed' ? `<textarea id="ta${t.id}" rows="2" placeholder="Ответ пользователю" aria-label="Ответ"></textarea>${attPrev('ta' + t.id)}<div class="row" style="gap:8px">${attachBtn('ta' + t.id)}<div class="kpi" style="flex:1"><button class="btn" data-action="treply" data-id="${t.id}">Ответить</button><button class="btn ghost" data-action="tclose" data-id="${t.id}">Закрыть</button></div></div>` : ''}</div>`).join('') : '<div class="card empty">Обращений нет</div>');
 }
@@ -1289,27 +1314,95 @@ function exportCard(me) {
       </div></details></div>`;
 }
 async function staffOverview(me) {
-  const s = await api('/api/staff/summary'); const m = s.me; state.holdsCheck = s.holds_check || 0;
-  return `<div class="kpi">
-    <a class="dark" style="border-radius:22px;padding:16px;text-decoration:none" href="#/staff" data-action="stab" data-tab="reviews"><span class="small" style="color:var(--mute)">${me.is_admin ? 'Мои на проверке' : 'Ждут проверки'}</span><b style="font-size:30px;display:block">${s.pending_reviews}</b>${me.is_admin && s.pending_reviews_managers ? `<span class="tiny" style="color:var(--mute)">ещё ${s.pending_reviews_managers} у менеджеров</span>` : ''}</a>
-    <div class="card"><span class="small muted">Активных заданий</span><b>${s.active_tasks}</b></div>
-    <a class="card" href="#/chats" style="text-decoration:none"><span class="small muted">Непрочитанных</span><b>${s.unread}</b></a>
-    ${me.is_admin ? `<a class="card" href="#/staff" data-action="stab" data-tab="payouts" style="text-decoration:none"><span class="small muted">Заявок на вывод</span><b>${s.pending_withdrawals}</b></a>` : `<div class="card"><span class="small muted">Мой рейтинг</span><b class="stars">${m.rating ? '★ ' + m.rating.toFixed(1) : '—'}</b></div>`}
-  </div>
-  ${s.gates ? `<a class="banner" href="#/staff/gates" style="text-decoration:none"><b>🧩 ${s.gates} ${plural(s.gates, 'этап ждёт', 'этапа ждут', 'этапов ждут')} проверки</b><span class="small" style="color:var(--ink2)">Исполнители стоят, пока ты не пустишь их к следующему этапу</span></a>` : ''}
-  ${s.holds_check ? `<a class="banner" href="#/staff/holds" style="text-decoration:none"><b>🔎 ${s.holds_check} ${plural(s.holds_check, 'отзыв ждёт', 'отзыва ждут', 'отзывов ждут')} проверки «на месте?»</b><span class="small" style="color:var(--ink2)">Исполнители прислали свежие скрины — реши, выплачивать ли</span></a>` : ''}
-  ${me.is_admin && s.pending_ratings ? `<a class="banner" href="#/staff" data-action="stab" data-tab="ratings" style="text-decoration:none"><b>${s.pending_ratings} ${plural(s.pending_ratings, 'оценка ждёт', 'оценки ждут', 'оценок ждут')} проверки</b><span class="small" style="color:var(--ink2)">Исполнители оценили менеджеров — прими или отклони</span></a>` : ''}
-  ${me.is_admin && s.open_tickets ? `<a class="banner" href="#/staff" data-action="stab" data-tab="support" style="text-decoration:none"><b>${s.open_tickets} ${plural(s.open_tickets, 'обращение ждёт', 'обращения ждут', 'обращений ждут')} ответа</b><span class="small" style="color:var(--ink2)">Баги, вопросы и жалобы</span></a>` : ''}
-  <div class="card col" style="gap:8px"><h2>${me.is_admin ? 'Мои задания (как автора)' : 'Мои показатели'}</h2>
-    <div class="row between small"><span class="muted">Принято / отклонено</span><b>${m.approved} / ${m.rejected}</b></div>
+  const s = state.sum = await api('/api/staff/summary'); state.sumAt = Date.now(); const m = s.me; state.holdsCheck = s.holds_check || 0;
+  const ad = me.is_admin;
+  const todo = [
+    [s.gates, 'Этапы ждут проверки', 'исполнители стоят, пока не решишь', '#/staff/gates'],
+    [s.pending_reviews, ad ? 'Мои отчёты на проверке' : 'Отчёты на проверке', 'принять, вернуть или отклонить', '#/staff/reviews', 'mine'],
+    [ad && s.pending_reviews_managers, 'Отчёты у менеджеров', 'проверяют они, можешь помочь', '#/staff/reviews', 'managers'],
+    [s.holds_check, 'Удержание: отзыв на месте?', 'исполнители прислали свежие скрины', '#/staff/holds'],
+    [ad && s.pending_withdrawals, 'Заявки на вывод', 'отправить деньги', '#/staff/payouts'],
+    [s.unread, 'Новые сообщения', 'чаты с исполнителями', '#/chats'],
+    [ad && s.open_tickets, 'Обращения в поддержку', 'баги, вопросы и жалобы', '#/staff/support'],
+    [ad && s.pending_ratings, 'Оценки менеджеров', 'принять или отклонить', '#/staff/ratings'],
+  ].filter((x) => x[0]);
+  return `<a class="card row" href="#/staff/search" style="text-decoration:none;gap:10px;padding:12px 16px;color:var(--mute)">${SEARCH_ICON}<span class="small">Найти: имя, @ник, ID, № задания или отчёта</span></a>
+  <div class="card col" style="gap:0;padding:14px 16px 6px"><h2 style="padding-bottom:4px">${todo.length ? 'Ждёт твоего решения' : 'Всё разобрано'}</h2>${todo.length ? `<div class="list">${todo.map(([n, l, sub, h, rv]) => `<a class="row todo" href="${h}"${rv ? ` data-action="todo-rv" data-v="${rv}"` : ''}><span class="cnt">${n}</span><span class="col" style="gap:1px;flex:1;min-width:0"><b>${l}</b><span class="tiny muted">${sub}</span></span>${ICON.next}</a>`).join('')}</div>` : '<span class="small muted" style="padding-bottom:10px">Новых отчётов, заявок и сообщений нет</span>'}</div>
+  <a class="btn wide" href="#/staff/task/new">Создать задание</a>
+  <details class="grp"><summary><span class="col" style="gap:2px"><b>${ad ? 'Мои показатели как автора' : 'Мои показатели'}</b><span class="tiny muted">принято ${m.approved} · отклонено ${m.rejected}${m.rating ? ' · ★ ' + m.rating.toFixed(1) : ''} · активных заданий ${s.active_tasks}</span></span><span class="chev">${ICON.down}</span></summary><div class="col" style="gap:8px;padding-top:12px">
     <div class="row between small"><span class="muted">Доля принятых</span><b>${m.approve_rate != null ? m.approve_rate + '%' : '—'}</b></div>
     <div class="row between small"><span class="muted">Оценки исполнителей</span><b>${m.rating ? '★ ' + m.rating.toFixed(2) + ' (' + m.rating_count + ')' : 'пока нет'}</b></div>
     <div class="row between small"><span class="muted">Среднее время проверки</span><b>${m.avg_review_hours != null ? m.avg_review_hours + ' ч' : '—'}</b></div>
     <div class="row between small"><span class="muted">Выплачено по заданиям</span><b>${rub(m.paid)}</b></div>
-    <div class="row between small"><span class="muted">Комиссия платформы</span><b>${rub(m.fee)}</b></div></div>
-  <a class="btn wide" href="#/staff/task/new">Создать задание</a>
-  ${exportCard(me)}
-  ${me.is_admin ? '<span class="small muted center" style="display:block">Рассылки и напоминалки пока в боте: команда /admin.</span>' : ''}`;
+    <div class="row between small"><span class="muted">Комиссия платформы</span><b>${rub(m.fee)}</b></div></div></details>
+  <details class="grp" ${state.exBox ? 'open' : ''} ontoggle="if (event.target === this) state.exBox = this.open"><summary><span class="col" style="gap:2px"><b>📊 Выгрузить отчёты в таблицу</b><span class="tiny muted">Excel или Google Таблица</span></span><span class="chev">${ICON.down}</span></summary><div style="padding-top:12px">${exportCard(me)}</div></details>
+  ${ad ? '<span class="tiny muted center" style="display:block">Рассылки и напоминалки — в боте: команда /admin</span>' : ''}`;
+}
+// ---- поиск по всей панели
+async function viewStaffSearch() {
+  if (!state.me.is_staff) { location.hash = '#/'; return; }
+  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px"><h1 style="font-size:24px">Поиск</h1>
+    <input type="text" id="gsq" inputmode="search" enterkeyhint="search" value="${esc(state.gsq || '')}" placeholder="Имя, @ник, ID, № или название" aria-label="Поиск по панели" autocomplete="off">
+    <div id="gsres" class="col" style="gap:12px"></div></div>`, null, true);
+  const inp = document.getElementById('gsq'); if (!state.gsq) inp.focus();
+  await gsRun();
+}
+async function gsRun() {
+  const box = document.getElementById('gsres'), q = (state.gsq || '').trim(); if (!box) return;
+  if (q.length < 1) { box.innerHTML = '<span class="small muted" style="line-height:1.5">Например: «Марина», «@nick», ID из Telegram, номер задания или номер отчёта из сообщения бота.</span>'; return; }
+  const seq = state.gsSeq = (state.gsSeq || 0) + 1, d = await api('/api/staff/search?q=' + encodeURIComponent(q));
+  if (seq !== state.gsSeq || !document.getElementById('gsres')) return;
+  const sec = (t, rows) => rows.length ? `<div class="card col" style="gap:0;padding:12px 16px 4px"><span class="tiny muted">${t}</span><div class="list">${rows.join('')}</div></div>` : '';
+  box.innerHTML = sec('Отчёт', d.reports.map((r) => repRow(r, 'task')))
+    + sec('Люди', d.people.map((u) => `<a class="row between rrow" href="#/staff/worker/${u.id}"><span class="col" style="gap:2px;min-width:0"><b class="small" style="overflow-wrap:anywhere">${esc(u.name)}</b><span class="tiny muted">${u.username ? '@' + esc(u.username) : 'без юзернейма'} · ID ${u.id}</span></span>${u.banned ? '<span class="tag bad">бан</span>' : u.role !== 'user' ? '<span class="tag">менеджер</span>' : ICON.next}</a>`))
+    + sec('Задания', d.tasks.map((t) => { const [l, c] = VSTATUS[t.status] || [t.status, '']; return `<a class="row between rrow" href="#/staff/task/${t.id}"><span class="col" style="gap:2px;min-width:0"><b class="small" style="overflow-wrap:anywhere">${esc(t.title)}</b><span class="tiny muted">№ ${t.id} · ${rub(t.price)}</span></span><span class="tag ${c}">${l}</span></a>`; }))
+    || '<div class="card empty">Ничего не нашли</div>';
+}
+// ---- один отчёт: всё о нём и действия. Сюда ведут ссылки отовсюду
+async function viewReport(id) {
+  if (state.repId !== id) render(skeleton(), null, true);
+  const { review: r } = await api('/api/staff/reviews/' + id); state.repId = id; state.report = r;
+  const [lbl, cls] = r.gate != null && r.status === 'in_progress' ? ['этап ждёт проверки', 'wait'] : REP_ST[r.status] || [r.status, ''], sent = r.status === 'submitted';
+  render(`<div class="${sent ? 'wiz' : 'col'}" style="${sent ? '' : 'padding:16px;gap:12px'}">
+    <div class="row between" style="gap:10px"><div class="col" style="gap:4px"><h1 style="font-size:22px">Отчёт № ${r.id}</h1><span><span class="tag ${cls}">${lbl}</span></span></div><span class="price">${rub(r.reward)}</span></div>
+    <div class="card col" style="gap:10px"><div class="row" style="gap:12px"><div class="avatar" style="background:${glyphFor(r.worker.name || '?')[1]};color:var(--ink)">${esc((r.worker.name || '?')[0])}</div><div class="col" style="gap:4px;min-width:0">${pLink(r.worker)}${whoLine(r.worker)}</div></div>
+      <span class="tiny muted">${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}</span>
+      <div class="kpi"><a class="btn ghost sm" href="#/staff/worker/${r.worker.id}">Все его отчёты</a><a class="btn ghost sm" href="#/chat/${r.task.id}/${r.worker.id}/staff">Чат</a></div></div>
+    <div class="card col" style="gap:8px"><span class="tiny muted">Задание № ${r.task.id} · ${esc(r.task.category || '')}${r.owner && state.me.is_admin ? ' · ' + esc(r.owner.name) : ''}</span>${tLink(r.task)}
+      <span class="tiny muted">взял ${fmtDT(r.started_at)}${r.submitted_at ? ` · сдал ${fmtDT(r.submitted_at)} (${spent(r.started_at, r.submitted_at)})` : ''}${r.reviewed_at ? ` · ${r.status === 'approved' ? 'принял' : 'проверил'} ${esc(r.reviewer || '—')} ${fmtDT(r.reviewed_at)}` : ''}</span>
+      <a class="btn link" style="height:30px;padding:0;align-self:flex-start" href="#/staff/reports/${r.task.id}">Кто ещё брал это задание →</a></div>
+    ${r.reason ? `<div class="warnbox"><b>Причина отказа</b><span>${esc(r.reason)}</span></div>` : ''}
+    ${r.hold === 'check' ? '<a class="banner" href="#/staff/holds" style="text-decoration:none"><b>Удержание: исполнитель прислал свежий скрин</b><span class="small" style="color:var(--accent);font-weight:600">Решить, выплачивать ли →</span></a>' : ''}
+    ${r.gate != null && r.status === 'in_progress' ? '<a class="banner" href="#/staff/gates" style="text-decoration:none"><b>Этап ждёт твоего решения</b><span class="small" style="color:var(--accent);font-weight:600">Принять или вернуть →</span></a>' : ''}
+    ${acBody(r)}
+    ${workerFlags(r)}
+    <div class="card col" style="gap:10px">${r.steps.length ? stepsHtml(r, true) : taskInfoHtml(r) + '<span class="small muted">Отчёт пока без скриншотов и текста</span>'}
+      ${r.review_text ? `<details class="tiny"><summary style="cursor:pointer;color:var(--ink2)">✍️ Текст, выданный исполнителю</summary><div class="pre small" style="margin-top:6px;color:var(--ink)">${esc(r.review_text)}</div></details>` : ''}</div>
+    ${sent ? `<div class="card" style="padding:12px 14px">${qualRow(r.id)}</div>` : ''}
+  </div>${sent ? `<div class="wizbar" style="grid-template-columns:repeat(3,minmax(0,1fr))"><button class="btn ghost" data-action="rep-do" data-k="revise">Доработка</button><button class="btn danger" data-action="rep-do" data-k="reject">Отклонить</button><button class="btn soft" data-action="rep-do" data-k="approve">Принять</button></div>` : ''}`, null, true);
+  document.body.classList.toggle('has-wizbar', sent);
+  document.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches();
+  if (r.autocheck && r.autocheck.queued) state.timers.push(setInterval(async () => {
+    if (document.hidden || location.hash !== '#/staff/report/' + id) return;
+    try { const x = await api('/api/staff/reviews/' + id); if (!x.review.autocheck || !x.review.autocheck.queued) { clearTimers(); haptic('ok'); toast('Отзыв перепроверен'); const y = window.scrollY; await viewReport(id); window.scrollTo(0, y); } } catch (e) {}
+  }, 10000));
+}
+// ---- все, кто брал задание
+async function viewTaskReports(id) {
+  render(skeleton(), null, true);
+  const d = await api(`/api/staff/tasks/${id}/reports`);
+  render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px"><div class="col" style="gap:4px"><span class="tiny muted">Задание № ${d.task.id}</span><h1 style="font-size:22px;overflow-wrap:anywhere">${esc(d.task.title)}</h1><a class="btn link" style="height:30px;padding:0;align-self:flex-start" href="#/staff/task/${d.task.id}">Открыть задание →</a></div>
+    ${repList(d.reports, 'worker', 'Его ещё никто не брал')}</div>`, null, true);
+}
+const REP_F = [['', 'Все', () => true], ['wait', 'Ждут', (r) => r.status === 'submitted' || r.gate], ['ok', 'Приняты', (r) => r.status === 'approved'], ['bad', 'Отклонены', (r) => r.status === 'rejected'], ['work', 'Выполняют', (r) => r.status === 'in_progress' && !r.gate], ['drop', 'Не закончили', (r) => r.status === 'cancelled' || r.status === 'expired']];
+function repList(list, by, empty) {
+  state.repL = { list, by, f: '' };
+  return `<div class="card col" style="gap:8px" id="repbox">${repInner(empty)}</div>`;
+}
+function repInner(empty) {
+  const { list, by, f } = state.repL, on = REP_F.find((x) => x[0] === f) || REP_F[0], rows = list.filter(on[2]);
+  if (!list.length) return `<div class="empty">${empty || 'Пусто'}</div>`;
+  return `<h2>Отчёты · ${list.length}</h2><div class="chips wrap">${REP_F.filter(([k, , fnc]) => !k || list.some(fnc)).map(([k, l, fnc]) => `<button class="chip sm ${k === f ? 'on' : ''}" data-action="rep-f" data-v="${k}" aria-pressed="${k === f}">${l}${k ? ' · ' + list.filter(fnc).length : ''}</button>`).join('')}</div><div class="list">${rows.map((r) => repRow(r, by)).join('')}</div>`;
 }
 function funnelDrop(f) {
   if (!f || f.length < 2 || f[0].reached < 5) return '';
@@ -1352,7 +1445,7 @@ function staffTaskCard(t, me, inTitleGroup) {
     ${links.length ? `<div class="row" style="gap:8px;align-items:center;min-width:0"><span class="tiny" style="flex:0 0 auto">🔗</span><span class="small" data-link="${esc(links[0])}" style="color:var(--accent);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(shortUrl(links[0]))}${links.length > 1 ? ` <span class="muted">+${links.length - 1}</span>` : ''}</span>${copyBtn(links[0], 'Скопировать ссылку')}</div>` : ''}
     ${texts.length ? `<div class="row" style="gap:8px;align-items:flex-start;min-width:0"><span class="tiny" style="flex:0 0 auto;padding-top:2px">✍️</span><span class="small" style="color:var(--ink2);min-width:0;flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${t.texts ? `<b>Тексты ${t.texts.free} из ${t.texts.total}</b> · ` : texts.length > 1 ? `<b>${texts.length} ${plural(texts.length, 'текст', 'текста', 'текстов')}</b> · ` : ''}${esc(texts[0])}</span>${copyBtn(texts[0], 'Скопировать текст')}</div>` : ''}
     <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span>${t.cd_hours ? `<span>Отлёжка ${cdPeriod(t.cd_hours)}</span>` : ''}</div>${funnelDrop(t.funnel)}
-    <div class="row" style="gap:8px;border-top:1px solid var(--line);padding-top:8px"><button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="tc-arch" data-id="${t.id}">${t.status === 'archived' ? 'Вернуть из архива' : 'В архив'}</button><button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px;color:var(--warn)" data-action="tc-del" data-id="${t.id}">Удалить</button></div></a>`;
+    <div class="row" style="gap:8px;border-top:1px solid var(--line);padding-top:8px">${t.stats.taken ? `<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="goto" data-h="#/staff/reports/${t.id}">Отчёты · ${t.stats.taken}</button>` : ''}<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="tc-arch" data-id="${t.id}">${t.status === 'archived' ? 'Вернуть' : 'В архив'}</button><button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px;color:var(--warn)" data-action="tc-del" data-id="${t.id}">Удалить</button></div></a>`;
 }
 // в архив / удалить прямо из списка. Отчёты на проверке не дают удалить — тогда предлагаем архив
 const stRedraw = () => { const box = document.getElementById('staffbody'); if (box && state.staffTab === 'tasks') box.innerHTML = staffTasksHtml(state.me); };
@@ -1452,7 +1545,7 @@ const dupHtml = (s) => s.dups && s.dups.length ? flagHtml(s.dups.map((d) => `${d
 state.qual = state.qual || {};
 const qualPct = (q) => q && q.pct != null ? ` · качество ${q.pct}%` : '';
 const qualRow = (id) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap" data-qual="${id}"><span class="tiny muted">Качество:</span>${[[2, '👍 Отлично'], [1, '👌 Норм'], [0, '👎 Слабо']].map(([v, l]) => `<button class="chip sm ${state.qual[id] === v ? 'on' : ''}" data-action="qual" data-id="${id}" data-v="${v}" aria-pressed="${state.qual[id] === v}">${l}</button>`).join('')}</div>`;
-const workerLine = (r) => `<span class="small muted">${esc(r.worker.name)}${r.worker.username ? ' @' + esc(r.worker.username) : ' (без юзернейма)'}${r.worker.id ? ' · ID ' + r.worker.id : ''} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
+const workerLine = (r) => `<span class="small muted">${pLink(r.worker)}${r.worker.username ? ' @' + esc(r.worker.username) : ' (без юзернейма)'}${r.worker.id ? ' · ID ' + r.worker.id : ''} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
   ${r.similar ? `<div class="warnbox"><b>⚠ Похожее задание недавно</b><span>${esc(r.similar)}</span></div>` : ''}
   ${r.worker.flag ? flagHtml(r.worker.flag.reasons, r.worker.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}`;
 // на проверке: что за задание и что исполнитель должен был сделать на каждом этапе
@@ -1490,11 +1583,11 @@ function rvCard(r, rv) {
   return `<div class="card col rv" style="gap:8px" data-rv="${r.id}">
     <div class="row" style="gap:10px;align-items:flex-start">
       <div class="avatar" style="width:40px;height:40px;flex:0 0 auto;background:${glyphFor(r.worker.name || '?')[1]};color:var(--ink)">${esc((r.worker.name || '?')[0])}</div>
-      <div class="col" style="gap:2px;flex:1;min-width:0"><div class="row between" style="gap:8px"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.worker.name || 'Исполнитель')}</b><span class="price" style="flex:0 0 auto">${rub(r.reward)}</span></div>
+      <div class="col" style="gap:2px;flex:1;min-width:0"><div class="row between" style="gap:8px"><span style="min-width:0">${pLink(r.worker)}</span><span class="price" style="flex:0 0 auto">${rub(r.reward)}</span></div>
         <span class="tiny muted" style="overflow-wrap:anywhere">${r.worker.username ? '@' + esc(r.worker.username) : 'без юзернейма'} · ID ${r.worker.id} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · ✓${r.worker.approved} ✕${r.worker.rejected}</span></div></div>
     <div class="col" style="gap:3px;background:rgba(196,74,110,.05);border-radius:14px;padding:10px 12px">
-      <b class="small" style="overflow-wrap:anywhere">${esc(r.task.title)}</b>
-      <span class="tiny muted">${esc(r.task.category || '')}${r.task.city ? ' · ' + esc(r.task.city) : ''} · ${r.task.steps ? r.task.steps.length : r.steps.length} ${plural(r.task.steps ? r.task.steps.length : r.steps.length, 'этап', 'этапа', 'этапов')}${photos ? ' · ' + photos + ' фото' : ''}${r.owner && rv === 'managers' ? ' · менеджер ' + esc(r.owner.name) : ''}</span>
+      <span class="small">${tLink(r.task)}</span>
+      <span class="tiny muted"><a class="lnk" style="font-weight:600" href="#/staff/report/${r.id}">отчёт № ${r.id}</a> · ${esc(r.task.category || '')}${r.task.city ? ' · ' + esc(r.task.city) : ''} · ${r.task.steps ? r.task.steps.length : r.steps.length} ${plural(r.task.steps ? r.task.steps.length : r.steps.length, 'этап', 'этапа', 'этапов')}${photos ? ' · ' + photos + ' фото' : ''}${r.owner && rv === 'managers' ? ' · менеджер ' + esc(r.owner.name) : ''}</span>
       <span class="tiny muted">взял ${fmtDT(r.started_at)} · сдал ${fmtDT(r.submitted_at)}${r.submitted_at ? ' (' + spent(r.started_at, r.submitted_at) + ')' : ''}</span>
       ${r.status !== 'submitted' && r.reviewed_at ? `<span class="tiny" style="color:var(--ink2)">${r.status === 'approved' ? 'принял' : 'отклонил'} ${esc(r.reviewer || '—')} · ${fmtDT(r.reviewed_at)}${r.rating ? ' · оценка ' + '★'.repeat(r.rating) : ''}</span>` : ''}
     </div>
@@ -1544,20 +1637,20 @@ const acTag = (r) => { const a = r.autocheck; if (!a) return '';
   const wait = a.queued ? '<span class="tag wait">🔎 в очереди</span>' : '';
   return a.result === 'found' ? `<span class="tag ok">🔎 отзыв на месте${a.score ? ' ' + a.score + '%' : ''}</span>${wait}` : a.result === 'missing' ? `<span class="tag bad">🔎 отзыв не найден</span>${wait}`
     : wait || (a.result ? `<span class="tag">🔎 ${AC_NAMES[a.result] || a.result}</span>` : '<span class="tag">🔎 ещё не проверяли</span>'); };
-const acBody = (r) => { const a = r.autocheck; if (!a || !a.result) return '';
-  return `<div class="col" style="gap:8px;background:${a.result === 'missing' ? '#FDE4E4' : 'rgba(196,74,110,.05)'};border-radius:14px;padding:10px 12px"><b class="small">🔎 Автопроверка: ${AC_NAMES[a.result] || a.result}${a.score ? ` · сходство ${a.score}%` : ''}</b>
-    <span class="tiny muted">${a.at ? when(a.at) : ''}${a.note ? ' · ' + esc(a.note) : ''}</span>${a.result === 'missing' ? '<span class="tiny" style="line-height:1.45">Отзыв может быть ещё на модерации. Открой карточку и проверь сам, прежде чем отклонять.</span>' : ''}
-    ${a.photo ? `<img data-att="${esc(a.photo)}" data-action="zoom" alt="Скрин отзывов заведения" style="width:100%;border-radius:12px;min-height:100px;background:var(--line)">` : ''}${a.url ? `<a class="small" href="${esc(a.url)}" data-link="${esc(a.url)}" style="color:var(--accent);font-weight:600">Открыть отзывы заведения</a>` : ''}</div>`; };
+const acBody = (r) => { const a = r.autocheck; if (!a) return '';
+  return `<div class="col" style="gap:8px;background:${a.result === 'missing' ? '#FDE4E4' : 'rgba(196,74,110,.05)'};border-radius:14px;padding:10px 12px"><b class="small">🔎 ${a.result ? `Отзыв: ${AC_NAMES[a.result] || a.result}${a.score ? ` · сходство ${a.score}%` : ''}` : 'Отзыв ещё не проверяли'}</b>
+    ${a.at ? `<span class="tiny muted">${when(a.at)}${a.note ? ' · ' + esc(a.note) : ''}</span>` : ''}${a.result === 'missing' && r.status === 'submitted' ? '<span class="tiny" style="line-height:1.45">Отзыв может быть ещё на модерации. Открой карточку и проверь сам, прежде чем отклонять.</span>' : ''}
+    ${a.photo ? `<img data-att="${esc(a.photo)}" data-action="zoom" alt="Скрин отзывов заведения" style="width:100%;border-radius:12px;min-height:100px;background:var(--line)">` : ''}
+    <div class="row wrap" style="gap:8px;align-items:center">${a.queued ? '<span class="tag wait">перепроверяем…</span>' : a.can ? `<button class="btn soft sm" style="padding:0 14px" data-action="ac-one" data-id="${r.id}">${a.result ? 'Перепроверить' : 'Проверить сейчас'}</button>` : ''}${a.url ? `<a class="small" href="${esc(a.url)}" data-link="${esc(a.url)}" style="color:var(--accent);font-weight:600">Открыть на картах</a>` : ''}</div></div>`; };
 // «Проверить все сейчас»: все отчёты на проверке → в очередь агенту; итог — сводкой в бот и статусом в карточках
 const acOffline = (d) => !d.agent_seen || Date.now() - new Date(d.agent_seen) > 75 * 6e4;
 function acNowHtml(d) {
   if (!d || !d.on) return '';
   const off = acOffline(d), n = d.total - d.left;
-  return `<div class="col" style="gap:2px"><b>🔎 ${d.left ? `Проверяю отзывы: ${n} из ${d.total}` : 'Проверить все отзывы сейчас'}</b>
-    <span class="small muted" style="line-height:1.45">${d.left ? 'Можно закрыть приложение: итог придёт сообщением в бот.' : `Бот найдёт на картах отзывы из всех отчётов на проверке${state.me.is_admin ? ' (твоих и менеджеров)' : ''} и покажет, какой на месте, а какой нет. Сам ничего не примет.`}</span></div>
+  return `<div class="row between" style="gap:10px"><div class="col" style="gap:2px;min-width:0"><b class="small">🔎 ${d.left ? `Проверяю отзывы: ${n} из ${d.total}` : 'Отзывы на картах'}</b>
+    <span class="tiny ${off && !d.left ? '' : 'muted'}" style="line-height:1.4${off && !d.left ? ';color:var(--warn)' : ''}">${d.left ? 'Приложение можно закрыть: итог придёт в бот' : off ? 'компьютер с проверкой не на связи' : `какие на месте, а какие нет${state.me.is_admin ? ' — у всех сразу' : ''}`}</span></div>${d.left ? '' : '<button class="btn soft sm" style="padding:0 14px;flex:0 0 auto" data-action="ac-now">Проверить все</button>'}</div>
     ${d.left ? `<div class="meter"><i style="width:${d.total ? Math.round(n / d.total * 100) : 0}%"></i></div>` : ''}
-    ${off ? `<span class="small" style="color:var(--warn);line-height:1.45">Компьютер с программой проверки сейчас не на связи${d.agent_seen ? ` (был ${when(d.agent_seen)})` : ''}. ${d.left ? 'Проверка продолжится' : 'Проверка начнётся'}, когда он включится.</span>` : ''}
-    ${d.left ? '' : '<button class="btn soft" data-action="ac-now">Проверить все</button>'}`;
+    ${off && d.left ? `<span class="tiny" style="color:var(--warn);line-height:1.45">Компьютер с программой проверки сейчас не на связи${d.agent_seen ? ` (был ${when(d.agent_seen)})` : ''}. Проверка пойдёт, когда он включится.</span>` : ''}`;
 }
 function acNowPoll() {
   const box = document.getElementById('acNow'); if (!box || !state.acNow || !state.acNow.left) return;
@@ -1576,8 +1669,8 @@ async function autocheckCard() {
   const seg = (act, cur, opts) => `<div class="seg${opts.length === 3 ? ' three' : ''}">${opts.map(([v, l]) => `<button class="${cur === v ? 'on' : ''}" data-action="${act}" data-v="${v}" aria-pressed="${cur === v}">${l}</button>`).join('')}</div>`;
   const row = (label, ctl) => `<div class="col" style="gap:6px"><span class="small" style="font-weight:600">${label}</span>${ctl}</div>`;
   const c = d.counts, pct = (n) => d.total ? Math.round(n / d.total * 100) + '%' : '—';
-  const last = d.last.slice(0, 10).map((x) => `<div class="row between tiny" style="gap:8px;align-items:center">${x.photo ? `<img data-att="${esc(x.photo)}" data-action="zoom" alt="Скрин" style="width:44px;height:32px;object-fit:cover;border-radius:6px;background:var(--line);flex:0 0 auto">` : ''}<a href="${esc(x.url)}" data-link="${esc(x.url)}" style="color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1">${esc(x.task)}</a><span style="flex:0 0 auto">${AC_LABEL[x.label] || ''} · ${AC_NAMES[x.result] || x.result}${x.score ? ' ' + x.score + '%' : ''}</span></div>`).join('');
-  return `<details class="card col grp" ${state.acOpen ? 'open' : ''} id="acBox" style="gap:10px" ontoggle="state.acOpen = this.open"><summary><b>🔎 Автопроверка отзывов</b><span class="tiny muted">${d.mode ? (d.due_now ? d.due_now + ' ждут агента' : d.pending ? d.pending + ' в очереди' : 'включена') : 'выключена'}</span></summary>
+  const last = d.last.slice(0, 15).map((x) => `<div class="row between" style="gap:10px;align-items:center">${x.photo ? `<img data-att="${esc(x.photo)}" data-action="zoom" alt="Скрин" style="width:44px;height:32px;object-fit:cover;border-radius:6px;background:var(--line);flex:0 0 auto">` : ''}<div class="col" style="gap:2px;min-width:0;flex:1"><a class="lnk small" href="#/staff/report/${x.sub}">${esc(x.task)}</a><span class="tiny muted">${pLink(x.worker)} · ${when(x.at)}</span></div><span class="col" style="gap:4px;align-items:flex-end;flex:0 0 auto"><span class="tag ${x.result === 'found' ? 'ok' : x.result === 'missing' ? 'bad' : ''}">${AC_NAMES[x.result] || x.result}</span><a class="tiny" href="${esc(x.url)}" data-link="${esc(x.url)}" style="color:var(--accent)">на картах</a></span></div>`).join('');
+  return `<details class="card col grp" ${state.acOpen ? 'open' : ''} id="acBox" style="gap:10px" ontoggle="state.acOpen = this.open"><summary><b>⚙️ Настройки автопроверки</b><span class="tiny muted">${d.mode ? (d.pending ? 'в очереди: ' + d.pending : 'включена') : 'выключена'}</span></summary>
     <span class="small muted" style="line-height:1.45;margin-top:8px;display:block">Через ${d.wait_hours} ч после сдачи отчёта агент на твоём компьютере открывает отзывы заведения, ставит «По новизне» и ищет текст по сходству. Нашёл — менеджеру (или тебе) приходит скрин и кнопка «Принять». Сам бот ничего не принимает. Проверяются только задания, где заполнен блок «Автопроверка отзыва».</span>
     ${row('Автопроверка', seg('ac-set', d.mode ? 1 : 0, [[1, 'Вкл'], [0, 'Выкл']]))}
     ${row('Проверять через', seg('ac-wait', d.wait_hours, [[48, '48 ч'], [72, '72 ч'], [96, '96 ч']]))}
@@ -1586,18 +1679,19 @@ async function autocheckCard() {
     <span class="tiny muted" style="line-height:1.45">80% прощает опечатки и пару изменённых слов. Чужие отзывы обычно похожи на 20–50%.</span>
     <div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:8px"><div class="row between"><b class="small">За ${d.days} дней</b><span class="small">${d.total} ${plural(d.total, 'проверка', 'проверки', 'проверок')}</span></div>
       <div class="row wrap tiny" style="gap:4px 12px;color:var(--ink2)"><span>на месте ${pct(c.found)}</span><span>не найден ${pct(c.missing)}</span><span style="color:${c.captcha ? 'var(--warn)' : 'inherit'}">капча ${pct(c.captcha)}</span><span>не загрузилось ${pct(c.unclear)}</span><span>ошибки ${pct(c.error)}</span></div></div>
-    ${last ? `<div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:8px"><span class="tiny muted">Последние проверки — нажми на скрин, чтобы увеличить</span>${last}</div>` : ''}
     <div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:10px">
       <div class="row between"><b class="small">Агент</b><span class="tiny" style="color:${seen != null && seen < 120 ? 'inherit' : 'var(--warn)'}">${esc(d.agent_name || '')} ${seenTxt}</span></div>
       <span class="tiny muted">Токен агента — как пароль, никому не показывай</span>
       <div class="row" style="gap:6px;align-items:flex-start"><code class="mono tiny" style="flex:1;min-width:0;overflow-wrap:anywhere;background:rgba(0,0,0,.04);border-radius:10px;padding:8px 10px;user-select:all">${esc(a.token)}</code><button type="button" class="copy" data-action="copy" data-v="${esc(a.token)}" aria-label="Скопировать токен">${COPY_ICON}</button></div>
-      <button class="btn link" style="align-self:flex-start;padding:0" data-action="ac-renew">Сделать новый токен</button></div></details>`;
+      <button class="btn link" style="align-self:flex-start;padding:0" data-action="ac-renew">Сделать новый токен</button></div></details>
+    ${last ? `<div class="card col" style="gap:4px"><h2>Последние проверки</h2><span class="tiny muted">Нажми на задание — откроется отчёт, там же «Перепроверить»</span><div class="list">${last}</div></div>` : ''}`;
 }
 async function staffHolds(vseg) {
   const ac = state.me.is_admin ? await autocheckCard() : '';
   const { holds } = await api('/api/staff/holds?status=check' + (state.me.is_admin ? '&view=' + (state.rview || 'mine') : ''));
   const card = (x) => `<div class="card col" style="gap:10px">
-    <div class="row between" style="gap:8px"><b style="overflow-wrap:anywhere">${x.task ? esc(x.task.title) : '—'}</b><span class="price" style="flex:0 0 auto">${rub(x.reward)}</span></div>
+    <div class="row between" style="gap:8px">${x.task ? tLink(x.task) : '—'}<span class="price" style="flex:0 0 auto">${rub(x.reward)}</span></div>
+    <a class="lnk small" style="align-self:flex-start;font-weight:600" href="#/staff/report/${x.id}">Отчёт № ${x.id}: открыть и перепроверить</a>
     <span class="small">${x.worker ? `<a href="#/staff/worker/${x.worker.id}" style="color:inherit;font-weight:600">${esc(x.worker.name)}</a>${x.worker.username ? ' @' + esc(x.worker.username) : ' (без юзернейма)'} · ID ${x.worker.id}` : ''} · принято ${fmtDT(x.reviewed_at)}${x.owner ? ' · менеджер ' + esc(x.owner.name) : ''}</span>
     ${x.auto === 'gone' ? '<div class="warnbox"><b>⚠ Бот не нашёл отзыв по ссылке</b><span>Страница отзыва не открылась или отзыв помечен удалённым</span></div>' : ''}
     ${x.link ? `<a class="small mono" href="${esc(x.link)}" data-link="${esc(x.link)}" style="color:var(--accent);overflow-wrap:anywhere">${esc(x.link)}</a>` : '<span class="tiny muted">Ссылки на отзыв в отчёте нет</span>'}
@@ -1626,12 +1720,13 @@ async function staffReviews() {
   const seg = vseg + rkindSeg();
   const sel = workers.find((w) => String(w.id) === String(state.rworker));
   const filters = `<div class="col" style="gap:8px">
-    <input type="text" inputmode="search" enterkeyhint="search" id="rvq" placeholder="Поиск: имя, @ник, ID или задание" value="${esc(state.rq || '')}" aria-label="Поиск по отчётам" autocomplete="off">
-    ${workers.length > 1 || sel ? `<div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px"><button class="chip sm ${!state.rworker ? 'on' : ''}" data-action="rworker" data-v="">Все исполнители</button>${workers.map((w) => `<button class="chip sm ${String(state.rworker) === String(w.id) ? 'on' : ''}" data-action="rworker" data-v="${w.id}" style="white-space:nowrap">${esc(w.name)} · ${w.count}</button>`).join('')}</div>` : ''}
-    ${sel ? `<div class="card row between small" style="padding:10px 14px"><span>${esc(sel.name)}${sel.username ? ' @' + esc(sel.username) : ''} · ${sel.count} ${plural(sel.count, 'отчёт', 'отчёта', 'отчётов')}</span><b class="mono">${rub(sel.sum)}</b></div>` : ''}
-    <div class="row between"><button class="btn link" style="height:32px;padding:0" data-action="rgroup">${state.rgroup ? 'Списком' : 'По исполнителям'}</button>${all.length ? `<button class="btn link" style="height:32px;padding:0" data-action="rexp-all">${state.rOpen.size ? 'Свернуть все' : 'Раскрыть все'}</button>` : ''}</div></div>`;
+    <details class="grp" ${state.rfOpen ? 'open' : ''} ontoggle="state.rfOpen = this.open"><summary><span class="small"><b>Поиск и фильтр</b> <span class="muted">${state.rq ? '«' + esc(state.rq) + '» · ' : ''}${sel ? esc(sel.name) : 'все исполнители'}</span></span><span class="chev">${ICON.down}</span></summary><div class="col" style="gap:10px;padding-top:10px">
+    <input type="text" inputmode="search" enterkeyhint="search" id="rvq" placeholder="Имя, @ник, ID или задание" value="${esc(state.rq || '')}" aria-label="Поиск по отчётам" autocomplete="off">
+    ${workers.length > 1 || sel ? `<div class="chips wrap"><button class="chip sm ${!state.rworker ? 'on' : ''}" data-action="rworker" data-v="">Все исполнители</button>${workers.map((w) => `<button class="chip sm ${String(state.rworker) === String(w.id) ? 'on' : ''}" data-action="rworker" data-v="${w.id}" style="white-space:nowrap">${esc(w.name)} · ${w.count}</button>`).join('')}</div>` : ''}
+    ${sel ? `<div class="row between small"><span>${pLink(sel)} · ${sel.count} ${plural(sel.count, 'отчёт', 'отчёта', 'отчётов')}</span><b class="mono">${rub(sel.sum)}</b></div>` : ''}
+    <div class="row between"><button class="btn link" style="height:32px;padding:0" data-action="rgroup">${state.rgroup ? 'Списком' : 'По исполнителям'}</button>${all.length ? `<button class="btn link" style="height:32px;padding:0" data-action="rexp-all">${state.rOpen.size ? 'Свернуть все' : 'Раскрыть все'}</button>` : ''}</div></div></details></div>`;
   const quick = state.reviewsKind === 'submitted' && all.length ? `<a class="btn wide" href="#/staff/review">Проверять по одному · ${all.length}</a>` : '';
-  const acCard = acn && acn.on && (all.length || acn.left || state.me.is_admin) ? `<div class="card col" id="acNow" style="gap:10px">${acNowHtml(acn)}</div>` : '';
+  const acCard = acn && acn.on && (all.length || acn.left || state.me.is_admin) ? `<div class="card col" id="acNow" style="gap:10px;padding:12px 14px">${acNowHtml(acn)}</div>` : '';
   return seg + gatesHtml(state.gates) + acCard + quick + filters + `<div id="rvlist" class="col" style="gap:12px">${rvList()}</div>`;
 }
 // Этапы, которые ждут проверки: исполнитель стоит, пока не решат — поэтому наверху, отдельно от отчётов
@@ -1641,9 +1736,9 @@ function gatesHtml(gs) {
     <span class="small muted" style="line-height:1.45">Исполнители ждут: следующий этап откроется, когда ты решишь. Таймер у них стоит.</span></div>
     ${gs.map((g) => { const last = g.steps.filter((x) => x.position === g.step);
       return `<div class="col" style="gap:8px;border-top:1px solid var(--line);padding-top:12px">
-      <div class="row between" style="align-items:flex-start;gap:10px"><div class="col" style="gap:3px;min-width:0"><b style="overflow-wrap:anywhere">${esc(g.task.title)}</b>
+      <div class="row between" style="align-items:flex-start;gap:10px"><div class="col" style="gap:3px;min-width:0">${tLink(g.task)}
         <span class="small" style="color:var(--accent);font-weight:600">Этап ${g.step + 1} из ${g.total}: ${esc(g.step_title)}</span></div><span class="tiny muted" style="flex:0 0 auto">${when(g.since)}</span></div>
-      ${g.worker ? `<div class="col" style="gap:4px"><span class="small"><b>${esc(g.worker.name)}</b> · принято ${g.worker.approved}, отклонено ${g.worker.rejected}</span>${whoLine(g.worker)}</div>` : ''}
+      ${g.worker ? `<div class="col" style="gap:4px"><span class="small">${pLink(g.worker)} · принято ${g.worker.approved}, отклонено ${g.worker.rejected}</span>${whoLine(g.worker)}</div>` : ''}
       ${g.owner && state.me.is_admin ? `<span class="tiny muted">Задание менеджера: ${esc(g.owner.name || '')}</span>` : ''}
       ${g.instruction ? `<details class="ri"><summary><span>Что нужно было сделать</span><span class="chev">${ICON.down}</span></summary><div class="ri-body"><div class="pre small">${richText(g.instruction)}</div></div></details>` : ''}
       ${last.map((x) => `${x.has_photo ? `<img data-photo="${x.id}" alt="Скриншот этапа ${g.step + 1}" data-action="zoom" style="width:100%;border-radius:14px;min-height:200px;background:rgba(196,74,110,.06);object-fit:contain">` : ''}
@@ -1767,6 +1862,7 @@ async function staffManagers() {
         <div class="col" style="gap:0"><span class="tiny muted">Жалоб</span><b style="color:${m.complaints ? 'var(--warn)' : 'inherit'}">${m.complaints}</b></div>
         ${kp('Висят &gt;2 сут', m.stale, m.stale)}${kp('Исполнителей', m.workers)}${kp('Отзывов удалено', m.holds_failed, m.holds_failed)}</div>
       ${m.role === 'manager' && (m.owed || m.card_pending) ? `<div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${kp('Должен тебе', rub(m.owed), m.owed)}${kp('Платит на карту', rub(m.card_pending))}${kp('Просрочено', rub(m.card_overdue), m.card_overdue)}</div>` : ''}
+      <div class="kpi"><button class="btn ghost sm" data-action="mgr-go" data-k="tasks" data-id="${m.id}">Его задания</button><button class="btn ghost sm" data-action="mgr-go" data-k="reviews" data-id="${m.id}">На проверке · ${m.pending}</button></div>
       ${m.role === 'manager' ? `<button class="btn link" data-action="set-role" data-role="user" data-user="${m.id}">Снять роль менеджера</button>` : ''}</div>`).join('') : '<div class="card empty">Менеджеров пока нет</div>');
 }
 // ---- фото в чатах и обращениях: кнопка «прикрепить», превью, загрузка с авторизацией (кэш на сессию)
@@ -1951,12 +2047,20 @@ function anRow(w) {
 
 async function viewWorker(id) {
   render(skeleton(), null, true);
-  const { worker: w } = await api('/api/staff/analytics/workers/' + id);
-  const st = { approved: ['принято', 'ok'], rejected: ['отклонено', 'bad'], submitted: ['на проверке', 'wait'], in_progress: ['выполняет', 'wait'], cancelled: ['бросил', ''], expired: ['время вышло', ''] };
+  const d = await api('/api/staff/people/' + id), p = d.person, ad = d.admin, u = ad && ad.user, w = ad && ad.detail;
+  const last = d.reports[0];
+  const WD = { pending: ['ждёт', 'wait'], paid: ['выплачено', 'ok'], rejected: ['отклонён', 'bad'] };
   render(`<div style="padding:16px;display:flex;flex-direction:column;gap:12px">
-    <div class="row" style="gap:12px"><div class="avatar" style="background:${glyphFor(w.name)[1]};color:var(--ink)">${esc(w.name[0] || '?')}</div>
-      <div class="col" style="gap:2px;min-width:0"><h1 style="font-size:22px;overflow-wrap:anywhere">${esc(w.name)}</h1><span class="tiny muted">${w.username ? '@' + esc(w.username) + ' · ' : ''}ID ${w.id}${w.banned ? ' · заблокирован' : ''}</span></div></div>
-    ${w.flag ? flagHtml(w.flag.reasons, w.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}
+    <div class="card col" style="gap:10px"><div class="row" style="gap:12px"><div class="avatar" style="background:${glyphFor(p.name || '?')[1]};color:var(--ink)">${esc((p.name || '?')[0])}</div>
+      <div class="col" style="gap:4px;min-width:0"><h1 style="font-size:22px;overflow-wrap:anywhere">${esc(p.name)}</h1>${whoLine(p)}</div></div>
+      <span class="small muted">${p.role !== 'user' ? 'сотрудник · ' : ''}${p.city ? esc(p.city) + ' · ' : ''}принято ${p.approved}, отклонено ${p.rejected}${p.quality != null ? ' · качество ' + p.quality + '%' : ''} · с нами с ${dshort(p.joined)}${p.banned ? ' · <b style="color:var(--warn)">заблокирован</b>' : ''}</span>
+      ${u && u.take_block_until ? `<div class="row between" style="gap:10px;background:var(--gradsoft);border-radius:14px;padding:8px 12px"><span class="small">Пауза после отказов до ${esc(untilTxt(u.take_block_until))}</span><button class="btn soft" style="height:36px;padding:0 12px;flex-shrink:0" data-action="uunblock" data-id="${u.id}">Снять</button></div>` : ''}
+      ${ad ? `<div class="kpi" style="grid-template-columns:repeat(${u.is_root_admin ? 2 : 3},minmax(0,1fr))"><button class="btn soft sm" data-action="umsg" data-id="${p.id}">Написать</button><button class="btn ghost sm" data-action="ubal" data-id="${p.id}">Баланс ±</button>${u.is_root_admin ? '' : `<button class="btn ghost sm" style="color:var(--warn)" data-action="uban" data-id="${p.id}" data-ban="${p.banned ? '' : '1'}">${p.banned ? 'Разбан' : 'Бан'}</button>`}</div>`
+        : last ? `<a class="btn soft sm" href="#/chat/${last.task.id}/${p.id}/staff">Написать</a>` : ''}</div>
+    ${repList(d.reports, 'task', 'Заданий ещё не брал')}
+    ${ad ? `<div class="card col" style="gap:8px"><h2>Деньги</h2><div class="kpi" style="grid-template-columns:repeat(3,minmax(0,1fr))">${stat('На балансе', rub(u.balance))}${stat('Заработал', rub(u.earned))}${stat('Вывел', rub(u.withdrawn))}</div>
+      ${ad.withdrawals.length ? `<div class="list">${ad.withdrawals.map((x) => { const [l, c] = WD[x.status] || [x.status, '']; return `<a class="row between rrow" href="#/staff/dossier/${x.id}"><span class="col" style="gap:2px"><b class="small">${rub(x.amount)}</b><span class="tiny muted">вывод № ${x.id} · ${when(x.date)}</span></span><span class="tag ${c}">${l}</span></a>`; }).join('')}</div>` : '<span class="small muted">Выводов ещё не было</span>'}</div>` : ''}
+    ${w ? `${w.flag ? flagHtml(w.flag.reasons, w.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}<details class="grp"><summary><span class="col" style="gap:2px"><b>Аналитика</b><span class="tiny muted">откуда пришёл, как часто заходит, прибыль</span></span><span class="chev">${ICON.down}</span></summary><div class="col" style="gap:12px;padding-top:12px">
     <div class="card col" style="gap:10px"><h2>Откуда</h2><div class="list small">
       <div class="row between"><span>Источник</span><b style="text-align:right">${esc(w.source_name)}</b></div>
       ${w.referrer ? `<div class="row between"><span>Пригласил</span><a href="#/staff/worker/${w.referrer.id}" style="color:var(--accent);font-weight:600">${esc(w.referrer.name)}</a></div>` : ''}
@@ -1977,10 +2081,12 @@ async function viewWorker(id) {
       <div class="row between"><span>Комиссия с его заданий</span><b>${rub(w.fee)}</b></div>
       <div class="row between"><span>Бонусы и реферальные</span><b>−${rub(w.cost)}</b></div>
       <div class="row between"><span>Прибыль платформы</span>${signed(w.profit)}</div></div></div>
-    ${w.history.length ? `<div class="card col" style="gap:4px"><h2>Последние задания</h2><div class="list small">${w.history.map((h) => { const [l, c] = st[h.status] || [h.status, '']; return `<div class="row between" style="gap:10px"><div class="col" style="gap:2px;min-width:0"><span style="overflow-wrap:anywhere">${esc(h.task)}</span><span class="tiny muted">${dshort(h.date)} · ${rub(h.reward)}</span></div><span class="tag ${c}">${l}</span></div>`; }).join('')}</div></div>` : ''}
-    <button class="btn ghost" data-action="umsg" data-id="${w.id}">Написать в бот</button>
+    </div></details>` : ''}
+    ${u && !u.is_root_admin ? `<details class="grp"><summary><span class="col" style="gap:2px"><b>Роль</b><span class="tiny muted">${u.role === 'manager' ? 'менеджер' : 'исполнитель'}</span></span><span class="chev">${ICON.down}</span></summary><div class="seg" style="margin-top:12px"><button class="${u.role === 'user' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="user">Исполнитель</button><button class="${u.role === 'manager' ? 'on' : ''}" data-action="urole" data-id="${u.id}" data-role="manager">Менеджер</button></div></details>` : ''}
   </div>`, null, true);
 }
+// после действия — обновить тот экран, на котором нажали
+const staffRefresh = () => { const m = location.hash.match(/^#\/staff\/worker\/(\d+)/); return m ? viewWorker(m[1]) : viewStaff(); };
 
 // ---------------------------------------------------------------- мастер задания
 // Новое задание: 0 «С чего начнём» → 1 О задании → 2 Этапы → 3 Оплата и доступ → 4 Проверка.
@@ -2487,7 +2593,7 @@ document.addEventListener('click', async (e) => {
     if (/^https:\/\/t\.me\//.test(L) && tg && tg.openTelegramLink) tg.openTelegramLink(L); else if (tg && tg.openLink) tg.openLink(L); else window.open(L, '_blank'); return; }
   const el = e.target.closest('[data-action]'); if (!el) return;
   const act = el.dataset.action;
-  if (el.tagName === 'A' && act !== 'stab') return;
+  if (el.tagName === 'A' && act !== 'stab' && act !== 'todo-rv') return;
   e.preventDefault();
   try {
     if (act === 'cat') { state.cat = el.dataset.cat; haptic(); drawTaskList(); }
@@ -2559,7 +2665,6 @@ document.addEventListener('click', async (e) => {
     else if (act === 'rtstars') { state.ratingStars = el.dataset.v; clearTimers(); viewStaff(); }
     else if (act === 'rtact') { el.disabled = true; await api(`/api/staff/ratings/${el.dataset.id}/${el.dataset.a}`, { method: 'POST' }); haptic('ok'); toast(el.dataset.a === 'approve' ? 'Оценка учтена в рейтинге' : 'Оценка отклонена'); clearTimers(); viewStaff(); }
     else if (act === 'rtall') { if (!(await confirmTg('Принять все ждущие оценки 4–5★?'))) return; const r = await api('/api/staff/ratings/approve_all', { body: { min_stars: 4 } }); haptic('ok'); toast(`Принято: ${r.approved}`); clearTimers(); viewStaff(); }
-    else if (act === 'go-review') { state.reviewsKind = 'submitted'; state.rworker = el.dataset.w; state.rOpen = new Set(); location.hash = '#/staff/reviews'; }
     else if (act === 'chatview') { state.chatView = el.dataset.v; clearTimers(); viewChats(); }
     else if (act === 'intervene') { document.getElementById('watchbar').hidden = true; const c = document.getElementById('composer'); c.hidden = false; document.getElementById('msg').focus(); toast('Сообщение увидят исполнитель и менеджер'); }
     else if (act === 'rview') { state.rview = el.dataset.v; state.rmgr = ''; state.rworker = ''; state.rOpen = new Set(); clearTimers(); viewStaff(); }
@@ -2567,7 +2672,9 @@ document.addEventListener('click', async (e) => {
     else if (act === 'pubnick') { const inp = document.getElementById('pub' + el.dataset.user); const r = await api('/api/staff/public_username', { body: { user: el.dataset.user, value: inp.value } }); haptic('ok'); toast(r.public_username ? (r.public_username === '-' ? 'Ник скрыт от исполнителей' : 'Исполнители видят @' + r.public_username) : 'Показываем настоящий ник'); clearTimers(); viewStaff(); }
     else if (act === 'open-tg') { tg && tg.openTelegramLink ? tg.openTelegramLink(el.dataset.url) : window.open(el.dataset.url); }
     else if (act === 'check-sub') { const r = await api('/api/check-sub', { method: 'POST' }); if (r.subscribed) { haptic('ok'); viewHome(); } else toast('Подписка пока не видна'); }
-    else if (act === 'stab') { state.staffTab = el.dataset.tab; clearTimers(); viewStaff(); }
+    else if (act === 'stab') { state.staffTab = el.dataset.tab; clearTimers(); const h = '#/staff/' + el.dataset.tab;
+      if (/^#\/staff(\/|$)/.test(location.hash)) { history.replaceState(null, '', h); state.curHash = h; viewStaff(); } else location.hash = h; }
+    else if (act === 'goto') location.hash = el.dataset.h;
     else if (act === 'revise') { const r = (state.rlist || []).find((x) => String(x.id) === el.dataset.id) || (await api('/api/staff/reviews?status=submitted' + rvQuery())).reviews.find((x) => String(x.id) === el.dataset.id); if (r && await reviewDecide('revise', r)) { clearTimers(); viewStaff(); } }
     else if (act === 'qr') { el.disabled = true; try { if (await reviewDecide(el.dataset.k, state.qrCur)) { state.qr.i += 1; state.qr.done += 1; viewQuickReview(); } else el.disabled = false; } catch (err) { el.disabled = false; if (err.message === 'already_reviewed') { state.qr.i += 1; viewQuickReview(); } } }
     else if (act === 'qr-skip') { state.qr.i += 1; viewQuickReview(); }
@@ -2688,7 +2795,18 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tx-del') { syncTexts(); state.edit.texts.splice(+el.dataset.i, 1); drawTexts(); draftSave(); drawAcHint(); }
     else if (['ac-set', 'ac-wait', 'ac-limit', 'ac-sim'].includes(act)) { const key = { 'ac-set': 'mode', 'ac-wait': 'wait', 'ac-limit': 'limit', 'ac-sim': 'similarity' }[act];
       await api('/api/staff/autocheck/agent', { body: { [key]: el.dataset.v } }); state.acOpen = true; haptic('ok'); viewStaff(); }
+    else if (act === 'todo-rv') { state.rview = el.dataset.v; state.rmgr = ''; state.rworker = ''; state.reviewsKind = 'submitted'; location.hash = el.getAttribute('href'); }
     else if (act === 'racf') { state.racf = el.dataset.v; haptic(); rvRedraw(); }
+    else if (act === 'ac-one') { el.disabled = true;
+      try { const d = await api(`/api/staff/reviews/${el.dataset.id}/recheck`, { method: 'POST' }); haptic('ok');
+        toast(acOffline(d) ? 'Поставил в очередь. Компьютер с проверкой не на связи — проверит, когда включится' : 'Перепроверяю. Итог со скрином придёт в бот');
+        for (const r of [state.report, state.qrCur, ...(state.rlist || [])]) if (r && r.id === +el.dataset.id && r.autocheck) r.autocheck.queued = true;
+        if (location.hash === '#/staff/report/' + el.dataset.id) { const y = window.scrollY; clearTimers(); await viewReport(el.dataset.id); window.scrollTo(0, y); } else el.outerHTML = '<span class="tag wait">перепроверяем…</span>'; }
+      catch (e2) { el.disabled = false; } }
+    else if (act === 'rep-f') { state.repL.f = el.dataset.v; haptic(); document.getElementById('repbox').innerHTML = repInner(); }
+    else if (act === 'rep-do') { el.disabled = true; const r = state.report;
+      try { if (await reviewDecide(el.dataset.k, r)) { state.sumAt = 0; await viewReport(String(r.id)); } else el.disabled = false; } catch (e2) { el.disabled = false; if (e2.message === 'already_reviewed') viewReport(String(r.id)); } }
+    else if (act === 'mgr-go') { if (el.dataset.k === 'tasks') { state.stOwner = el.dataset.id; location.hash = '#/staff/tasks'; } else { state.rview = 'managers'; state.rmgr = el.dataset.id; state.rworker = ''; state.reviewsKind = 'submitted'; location.hash = '#/staff/reviews'; } }
     else if (act === 'ac-now') { el.disabled = true;
       try { const r = await api('/api/staff/autocheck/now', { method: 'POST' }); state.acNow = r; const box = document.getElementById('acNow'); if (box) box.innerHTML = acNowHtml(r);
         haptic(r.added ? 'ok' : undefined);
@@ -2710,10 +2828,10 @@ document.addEventListener('click', async (e) => {
     else if (act === 'cdw-scope') { state.edit.cdScope = el.dataset.s; drawCdWiz(); haptic(); draftSave(); }
     else if (act === 'per') { state.edit.per = Math.max(0, state.edit.per + +el.dataset.d); drawPer(); haptic(); draftSave(); }
     else if (act === 'user-search') { state.userQuery = document.getElementById('uq').value.trim(); viewStaff(); }
-    else if (act === 'urole') { await api(`/api/staff/users/${el.dataset.id}/role`, { body: { role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Теперь менеджер' : 'Теперь исполнитель'); viewStaff(); }
-    else if (act === 'uunblock') { await api(`/api/staff/users/${el.dataset.id}/unblock`, { body: {} }); toast('Пауза снята'); viewStaff(); }
-    else if (act === 'uban') { await api(`/api/staff/users/${el.dataset.id}/ban`, { body: { banned: !!el.dataset.ban } }); toast(el.dataset.ban ? 'Заблокирован' : 'Разблокирован'); viewStaff(); }
-    else if (act === 'ubal') { const v = await promptInput('Сумма (минус, чтобы списать) и комментарий', 'Например: 50 бонус за активность'); if (!v) return; const [amount, ...rest] = v.split(' '); await api(`/api/staff/users/${el.dataset.id}/balance`, { body: { amount, comment: rest.join(' ') } }); toast('Баланс изменён'); viewStaff(); }
+    else if (act === 'urole') { await api(`/api/staff/users/${el.dataset.id}/role`, { body: { role: el.dataset.role } }); toast(el.dataset.role === 'manager' ? 'Теперь менеджер' : 'Теперь исполнитель'); staffRefresh(); }
+    else if (act === 'uunblock') { await api(`/api/staff/users/${el.dataset.id}/unblock`, { body: {} }); toast('Пауза снята'); staffRefresh(); }
+    else if (act === 'uban') { if (el.dataset.ban && !(await confirmTg('Заблокировать? Человек не сможет брать задания и выводить деньги.'))) return; await api(`/api/staff/users/${el.dataset.id}/ban`, { body: { banned: !!el.dataset.ban } }); toast(el.dataset.ban ? 'Заблокирован' : 'Разблокирован'); staffRefresh(); }
+    else if (act === 'ubal') { const v = await promptInput('Сумма (минус, чтобы списать) и комментарий', 'Например: 50 бонус за активность'); if (!v) return; const [amount, ...rest] = v.split(' '); await api(`/api/staff/users/${el.dataset.id}/balance`, { body: { amount, comment: rest.join(' ') } }); toast('Баланс изменён'); staffRefresh(); }
     else if (act === 'umsg') { const v = await promptInput('Сообщение пользователю', 'Текст придёт в бот'); if (!v) return; await api(`/api/staff/users/${el.dataset.id}/message`, { body: { text: v } }); toast('Отправлено'); }
     else if (act === 'ppay') { const mgr = el.dataset.mgr; if (mgr && !(await confirmTg(`Выплатить за менеджера ${mgr}? Он будет должен тебе эту сумму.`))) return; el.disabled = true; try { const r = await api(`/api/staff/payouts/${el.dataset.id}/paid`, { method: 'POST' }); haptic('ok'); toast(r.done ? 'Заявка выплачена полностью' : r.status === 'owed' ? 'Отмечено — менеджер должен тебе' : 'Отмечено, исполнитель уведомлён'); clearTimers(); viewStaff(); } finally { el.disabled = false; } }
     else if (act === 'psettle') { if (!(await confirmTg(`${el.dataset.name} скинул тебе ${rub(+el.dataset.sum)}?`))) return; await api('/api/staff/payouts/settle', { body: { manager: el.dataset.mgr } }); haptic('ok'); toast('Долг закрыт'); clearTimers(); viewStaff(); }
@@ -2777,6 +2895,7 @@ document.addEventListener('keydown', (e) => {
 });
 document.addEventListener('input', (e) => {
   const t = e.target;
+  if (t.id === 'gsq') { state.gsq = t.value; clearTimeout(state.gsT); state.gsT = setTimeout(() => gsRun().catch(() => {}), 300); return; }
   if (t.id === 'stq') { state.stQ = t.value; clearTimeout(state.stqT); state.stqT = setTimeout(() => { const box = document.getElementById('staffbody'); if (!box) return;
       const pos = t.selectionStart; box.innerHTML = staffTasksHtml(state.me); const n = document.getElementById('stq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }, 200); return; }
   if (t.id === 'rvq') { state.rq = t.value; clearTimeout(state.rvqT); state.rvqT = setTimeout(rvRedraw, 150); return; }
@@ -2869,6 +2988,14 @@ async function route() {
   clearTimers();
   document.querySelectorAll('.isheet').forEach((x) => x.remove()); // шторки не переживают переход
   document.body.classList.remove('has-wizbar');
+  // «Назад» возвращает туда, где был: запоминаем прокрутку каждого экрана
+  state.stack = state.stack || []; state.scrolls = state.scrolls || {};
+  if (state.curHash != null) state.scrolls[state.curHash] = window.scrollY;
+  const back = state.stack.length > 1 && state.stack[state.stack.length - 2] === location.hash;
+  if (state.curHash != null && state.stack.length) state.stack[state.stack.length - 1] = state.curHash; // вкладка панели могла смениться без перехода
+  if (back) state.stack.pop(); else if (state.stack[state.stack.length - 1] !== location.hash) state.stack.push(location.hash);
+  if (state.stack.length > 50) state.stack.shift();
+  state.curHash = location.hash; if (!/^#\/staff\/report\//.test(location.hash)) state.repId = null;
   const h = location.hash.replace(/^#\/?/, '');
   const p = h.split('/');
   const seq = state.seq = (state.seq || 0) + 1;
@@ -2894,11 +3021,15 @@ async function route() {
     else if (p[0] === 'staff' && p[1] === 'tpl') await viewTplEditor(p[2]);
     else if (p[0] === 'staff' && p[1] === 'worker') await viewWorker(p[2]);
     else if (p[0] === 'staff' && p[1] === 'dossier') await viewDossier(p[2]);
-    else if (p[0] === 'staff' && p[1] === 'review') { state.qr = null; await viewQuickReview(); }
+    else if (p[0] === 'staff' && p[1] === 'review') { if (!back) state.qr = null; await viewQuickReview(); }
+    else if (p[0] === 'staff' && p[1] === 'report') await viewReport(p[2]);
+    else if (p[0] === 'staff' && p[1] === 'reports') await viewTaskReports(p[2]);
+    else if (p[0] === 'staff' && p[1] === 'search') await viewStaffSearch();
     else if (p[0] === 'staff' && p[1] === 'gates') { state.staffTab = 'reviews'; state.reviewsKind = 'submitted'; await viewStaff(); const g = document.getElementById('gates'); if (g) g.scrollIntoView({ block: 'start' }); }
     else if (p[0] === 'staff' && p[1] === 'holds') { state.staffTab = 'reviews'; state.reviewsKind = 'holds'; await viewStaff(); }
     else if (p[0] === 'staff') { if (p[1]) state.staffTab = p[1]; await viewStaff(); }
     else await viewHome();
+    if (back && seq === state.seq && p[0] !== 'chat' && p[1] !== 'gates') window.scrollTo(0, state.scrolls[location.hash] || 0);
   } catch (e) {
     if (e.network) { // нет связи: экран остаётся, через 4 секунды пробуем снова (и сразу — когда сеть вернётся)
       clearTimeout(slow); if ($app.querySelector('.skel') && !$app.querySelector('#slowhint')) $app.insertAdjacentHTML('beforeend', SLOW_HINT);
@@ -2914,6 +3045,7 @@ const SLOW_HINT = `<div class="card col" id="slowhint" style="gap:10px;margin:0 
 // сеть вернулась — сразу пробуем ещё раз, не дожидаясь таймера
 window.addEventListener('online', () => { if (NET.down) { clearTimeout(NET.retry); route(); } });
 window.addEventListener('hashchange', route);
+try { history.scrollRestoration = 'manual'; } catch (e) {}
 if (tg) {
   tg.ready(); tg.expand();
   try { tg.setHeaderColor('#F7DCE2'); tg.setBackgroundColor('#FBF7F3'); } catch (e) {}

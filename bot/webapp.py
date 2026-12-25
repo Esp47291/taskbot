@@ -1322,6 +1322,7 @@ async def autocheck_json(session, sub: Submission, task: Task) -> dict | None:
     if not chk and not sub.autocheck and not RC.target_of(task, sub):
         return None
     return {"result": chk.result if chk else sub.autocheck, "gone": bool(sub.autocheck_gone_at), "queued": queued,
+            "can": bool(RC.target_of(task, sub)) and sub.status in ("submitted", "approved"),
             "at": iso(chk.checked_at) if chk else None, "score": chk.score if chk else None,
             "note": (chk.note or "") if chk else "", "url": chk.url if chk else None,
             "photo": photo_url(chk.photo_id) if chk else None}
@@ -1357,6 +1358,7 @@ async def review_json(session, sub: Submission) -> dict:
         "review_text": sub.review_text,
         "autocheck": await autocheck_json(session, sub, task),
         "similar": similar,
+        "hold": sub.hold_status, "gate": sub.gate_step,
         "owner": await owner_json(session, task),
         "revisions": sub.revisions, "revision_limit": S.REVISION_LIMIT,
         "started_at": iso(sub.started_at), "submitted_at": iso(sub.submitted_at), "reviewed_at": iso(sub.reviewed_at),
@@ -1389,6 +1391,102 @@ async def staff_reviews(request: web.Request) -> web.Response:
         workers.append({"id": uid, "name": (u.full_name if u else "") or "Исполнитель", "username": u.username if u else None,
                         "count": cnt, "sum": money(total)})
     return web.json_response({"reviews": [await review_json(session, s) for s in subs], "workers": workers})
+
+
+async def staff_review_get(request: web.Request) -> web.Response:
+    """Один отчёт целиком, в любом статусе: сюда ведут ссылки из карточек, чатов, выводов и сообщений бота."""
+    sub = await _own_submission(request)
+    return web.json_response({"review": await review_json(request["session"], sub)})
+
+
+async def staff_review_recheck(request: web.Request) -> web.Response:
+    """«Перепроверить отзыв» у одного отчёта — в очередь агенту, итог придёт нажавшему."""
+    session = request["session"]
+    sub = await _own_submission(request)
+    err = await RC.check_one(session, sub, request["user"].id)
+    if err:
+        raise ApiError(err, 409)
+    return web.json_response({"ok": True, **await RC.now_state(session, scope(request))})
+
+
+def report_row(sub: Submission, task: Task, worker: User | None) -> dict:
+    """Отчёт строкой списка: в карточке исполнителя, у задания, в поиске."""
+    return {"id": sub.id, "status": sub.status, "gate": sub.gate_step is not None and sub.status == "in_progress",
+            "hold": sub.hold_status, "ac": sub.autocheck, "reward": money(sub.reward),
+            "date": iso(sub.reviewed_at or sub.submitted_at or sub.started_at),
+            "task": {"id": task.id, "title": task.title},
+            "worker": {"id": worker.id, "name": worker.full_name or "Исполнитель", "username": worker.username} if worker else None}
+
+
+async def report_rows(session, owner_id, *where, limit: int = 100) -> list[dict]:
+    q = select(Submission, Task, User).join(Task, Task.id == Submission.task_id).join(User, User.id == Submission.user_id)
+    cond = S.view_cond(owner_id)
+    if cond is not None:
+        q = q.where(cond)
+    # сначала то, что ждёт решения, потом свежие
+    first = case((Submission.status == "submitted", 0), else_=1)
+    rows = (await session.execute(q.where(*where).order_by(first, Submission.id.desc()).limit(limit))).all()
+    return [report_row(*r) for r in rows]
+
+
+async def staff_task_reports(request: web.Request) -> web.Response:
+    """Все, кто брал задание, и их отчёты."""
+    session = request["session"]
+    task = await _own_task(request, int(request.match_info["task_id"]))
+    return web.json_response({"task": {"id": task.id, "title": task.title},
+                              "reports": await report_rows(session, None, Submission.task_id == task.id, limit=200)})
+
+
+async def staff_person(request: web.Request) -> web.Response:
+    """Карточка исполнителя: кто это, его отчёты и (админу) деньги, роль, выводы, аналитика.
+    Менеджер видит только тех, кто брал его задания, и только отчёты по ним."""
+    session, admin = request["session"], request["is_admin"]
+    u = await session.get(User, int(request.match_info["user_id"]))
+    if not u:
+        raise ApiError("user_not_found", 404)
+    reports = await report_rows(session, scope(request), Submission.user_id == u.id)
+    if not admin and not reports:
+        raise ApiError("forbidden", 403)
+    out = {"person": {**await worker_brief(session, u), "role": u.role}, "reports": reports, "admin": None}
+    if admin:
+        wds = (await session.execute(select(Withdrawal).where(Withdrawal.user_id == u.id)
+                                     .order_by(Withdrawal.id.desc()).limit(10))).scalars().all()
+        out["admin"] = {"user": await admin_user_json(session, u), "detail": await A.worker_detail(session, u.id),
+                        "withdrawals": [{"id": w.id, "amount": money(w.amount), "status": w.status, "date": iso(w.created_at)}
+                                        for w in wds]}
+    return web.json_response(out)
+
+
+async def staff_search(request: web.Request) -> web.Response:
+    """Одна строка поиска на всю панель: человек (имя, @ник, ID), задание (№, название), отчёт (№)."""
+    session, own = request["session"], scope(request)
+    q = request.query.get("q", "").strip()[:80]
+    bare = q.lstrip("@#№ ").strip()
+    if len(bare) < 1:
+        return web.json_response({"people": [], "tasks": [], "reports": []})
+    num = int(bare) if bare.isdigit() and len(bare) < 19 else None
+    small = num is not None and num < 2 ** 31  # № задания и отчёта — обычные числа, ID в Telegram — длинные
+    like = f"%{bare}%"
+    # свои — те, кто брал задания этого менеджера
+    pq = select(User)
+    if own is not None:
+        pq = pq.where(User.id.in_(select(Submission.user_id).join(Task, Task.id == Submission.task_id).where(Task.created_by == own)))
+    pq = pq.where(User.id == num) if num is not None else pq.where(User.full_name.ilike(like) | User.username.ilike(like))
+    people = (await session.execute(pq.order_by(User.last_active_at.desc()).limit(10))).scalars().all()
+    tq = select(Task).where(Task.status != "deleted")
+    if own is not None:
+        tq = tq.where(Task.created_by == own)
+    if num is not None:
+        tq = tq.where(Task.id == (num if small else -1))
+    else:
+        tq = tq.where(Task.title.ilike(like) | Task.category.ilike(like) | Task.ac_url.ilike(like))
+    tasks = (await session.execute(tq.order_by(Task.id.desc()).limit(10))).scalars().all()
+    reports = await report_rows(session, own, Submission.id == num) if small else []
+    return web.json_response({
+        "people": [{"id": u.id, "name": u.full_name or "Без имени", "username": u.username, "role": u.role, "banned": u.is_banned}
+                   for u in people],
+        "tasks": [{"id": t.id, "title": t.title, "status": t.status, "price": money(t.price)} for t in tasks],
+        "reports": reports})
 
 
 async def _own_submission(request) -> Submission:
@@ -2664,6 +2762,11 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
     r.add_post(r"/api/staff/gates/{sub_id:\d+}", staff_gate_decide)
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/{action:approve|reject}", staff_review_action)
     r.add_post(r"/api/staff/reviews/{sub_id:\d+}/revise", staff_review_revise)
+    r.add_get(r"/api/staff/reviews/{sub_id:\d+}", staff_review_get)
+    r.add_post(r"/api/staff/reviews/{sub_id:\d+}/recheck", staff_review_recheck)
+    r.add_get(r"/api/staff/people/{user_id:\d+}", staff_person)
+    r.add_get("/api/staff/search", staff_search)
+    r.add_get(r"/api/staff/tasks/{task_id:\d+}/reports", staff_task_reports)
     r.add_get(r"/api/staff/photo/{step_id:\d+}", staff_step_photo)
     r.add_get("/api/staff/managers", staff_managers)
     r.add_get("/api/staff/ratings", staff_ratings)

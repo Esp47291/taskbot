@@ -628,3 +628,89 @@ async def test_gender_variants_same_title():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_report_person_search_and_recheck_links():
+    """Переходы по панели: отчёт, карточка исполнителя, отчёты задания, поиск — менеджер видит только своё."""
+    from bot import reviewcheck as RC
+    from bot import services as S
+    from bot.db import Submission, Task, User
+    from decimal import Decimal
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    tg = FakeSession()
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=tg), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+    man, other = 7301, 7302
+    text = "Уютное место, капучино отличный, круассаны свежие, персонал вежливый"
+    try:
+        for u in (ADMIN, man, other, WORKER, 7400):
+            await call(u, "GET", "/api/me")
+        for m in (man, other):
+            await call(ADMIN, "POST", "/api/staff/role", json={"user": str(m), "role": "manager"})
+        async with sm() as s:
+            ids = []
+            for owner, url in ((man, "https://yandex.ru/maps/org/kofe/555/"), (other, None)):
+                t = Task(title=f"Отзыв {owner}", category="Отзывы", price=Decimal(10), status="active", instruction="",
+                         proof_type="any", created_by=owner, ac_url=url or "", ac_text=text if url else "")
+                s.add(t)
+                await s.flush()
+                sub = Submission(task_id=t.id, user_id=WORKER, reward=Decimal(10), status="approved" if url else "submitted",
+                                 submitted_at=S.utcnow())
+                s.add(sub)
+                await s.flush()
+                ids.append((t.id, sub.id))
+            token = await RC.agent_token(s)
+            await s.commit()
+        (t1, s1), (t2, s2) = ids
+        # отчёт целиком: свой — да, чужой — нет, админ — любой
+        st, r = await call(man, "GET", f"/api/staff/reviews/{s1}")
+        assert st == 200 and r["review"]["worker"]["id"] == WORKER and r["review"]["autocheck"]["can"]
+        assert (await call(man, "GET", f"/api/staff/reviews/{s2}"))[0] == 403
+        assert (await call(ADMIN, "GET", f"/api/staff/reviews/{s2}"))[0] == 200
+        # карточка человека
+        st, r = await call(man, "GET", f"/api/staff/people/{WORKER}")
+        assert st == 200 and [x["id"] for x in r["reports"]] == [s1] and r["admin"] is None
+        assert (await call(man, "GET", "/api/staff/people/7400"))[0] == 403
+        st, r = await call(ADMIN, "GET", f"/api/staff/people/{WORKER}")
+        assert [x["id"] for x in r["reports"]] == [s2, s1] and r["admin"]["user"]["id"] == WORKER  # ждущий — первым
+        assert (await call(ADMIN, "GET", f"/api/staff/people/{man}"))[0] == 200  # карточка сотрудника не падает
+        assert (await call(WORKER, "GET", f"/api/staff/people/{WORKER}"))[0] == 403
+        # кто брал задание
+        st, r = await call(man, "GET", f"/api/staff/tasks/{t1}/reports")
+        assert st == 200 and r["reports"][0]["worker"]["id"] == WORKER
+        assert (await call(man, "GET", f"/api/staff/tasks/{t2}/reports"))[0] == 403
+        # поиск: по ID, по номерам, по названию; длинный ID из Telegram не роняет
+        _, r = await call(man, "GET", f"/api/staff/search?q={WORKER}")
+        assert [x["id"] for x in r["people"]] == [WORKER]
+        _, r = await call(man, "GET", f"/api/staff/search?q=%23{s2}")
+        assert all(x["id"] != s2 for x in r["reports"]) and all(x["id"] != t2 for x in r["tasks"])
+        _, r = await call(ADMIN, "GET", f"/api/staff/search?q={s2}")
+        assert [x["id"] for x in r["reports"]] == [s2]
+        _, r = await call(ADMIN, "GET", "/api/staff/search?q=Отзыв")
+        assert {x["id"] for x in r["tasks"]} == {t1, t2}
+        assert (await call(ADMIN, "GET", "/api/staff/search?q=8078794373555"))[0] == 200
+        # «Перепроверить» — и у принятого отчёта; итог приходит нажавшему, повтор не плодит проверки
+        assert (await call(man, "POST", f"/api/staff/reviews/{s2}/recheck"))[0] == 403
+        st, r = await call(ADMIN, "POST", f"/api/staff/reviews/{s2}/recheck")
+        assert st == 409 and r["error"] == "nothing_to_check"
+        for _ in range(2):
+            assert (await call(man, "POST", f"/api/staff/reviews/{s1}/recheck"))[0] == 200
+        hdr = {"X-Agent-Token": token, "X-Agent-Name": "home"}
+        got = (await (await client.get("/agent/checks", headers=hdr)).json())["checks"]
+        assert len(got) == 1
+        n = len(tg.texts_to(man))
+        await client.post(f"/agent/checks/{got[0]['id']}", headers=hdr, json={"result": "missing", "note": "просмотрено 60"})
+        msgs = tg.texts_to(man)[n:]
+        assert len(msgs) == 1 and "отзыв не найден на Яндекс Картах" in msgs[0] and f"Отчёт №{s1}" in msgs[0]
+        async with sm() as s:
+            sub = await s.get(Submission, s1)
+            assert sub.status == "approved" and sub.autocheck == "missing"
+    finally:
+        await client.close()
+        await engine.dispose()

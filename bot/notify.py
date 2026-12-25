@@ -66,6 +66,7 @@ async def new_report(bot: Bot, session, sub: Submission, task: Task, user: User)
         [kb.ib("↩️ На доработку", f"m:rv:{sub.id}")],
         [kb.ib(f"📷 Все скриншоты ({len(photos)})", f"m:ph:{sub.id}") if len(photos) > 1 else None,
          kb.ib("✉️ Исполнителю", f"msg:r:{task.id}:{user.id}")],
+        [webapp_button("📋 Открыть отчёт", f"staff/report/{sub.id}")],
     )
     for chat_id in await report_recipients(session, task):
         try:
@@ -191,7 +192,7 @@ async def overdue_review(session, sub: Submission, days: float) -> tuple[str, In
     if is_mgr:
         rows.append([kb.ib("🔔 Напомнить менеджеру", f"sr:nudge:{sub.id}")])
     rows.append([kb.ib("⏳ Подождать ещё сутки", f"sr:wait:{sub.id}")])
-    open_btn = webapp_button("📋 Посмотреть отчёт", "staff/reviews")
+    open_btn = webapp_button("📋 Открыть отчёт", f"staff/report/{sub.id}")
     if open_btn:
         rows.append([open_btn])
     return text, _kb(*rows)
@@ -468,7 +469,7 @@ async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> N
     rows = []
     if sub.status == "submitted":
         rows.append([kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")])
-    btn = webapp_button("Открыть автопроверку", "staff/holds")
+    btn = webapp_button("📋 Открыть отчёт", f"staff/report/{sub.id}")
     if btn:
         rows.append([btn])
     markup = _kb(*rows) if rows else None
@@ -483,10 +484,37 @@ async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> N
         await send_safe(bot, chat, text, reply_markup=markup, sessionmaker=sessionmaker)
 
 
+async def autocheck_one(bot: Bot, session, sessionmaker, chat: int, chk) -> None:
+    """Итог «Перепроверить» у одного отчёта — тому, кто нажал: скрин и кнопка в отчёт."""
+    from . import reviewcheck as RC
+    sub = await session.get(Submission, chk.submission_id)
+    task = await session.get(Task, sub.task_id) if sub else None
+    worker = await session.get(User, sub.user_id) if sub else None
+    if not task or not worker:
+        return
+    what = {"found": f"отзыв на месте {RC.where(chk.platform)}" + (f", совпадение {chk.score}%" if chk.score else ""),
+            "missing": f"отзыв не найден {RC.where(chk.platform)}",
+            "captcha": "не получилось, карты показали капчу"}.get(chk.result, "не получилось, страница не загрузилась")
+    text = T.AC_ONE.format(what=what, id=sub.id, title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker),
+                           note=h(chk.note or ""))
+    rows = [[kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")]] if sub.status == "submitted" else []
+    rows.append([webapp_button("📋 Открыть отчёт", f"staff/report/{sub.id}")])
+    photo = await photo_file(session, chk.photo_id)
+    if photo:
+        try:
+            await bot.send_photo(chat, photo, caption=text[:1024], reply_markup=_kb(*rows))
+            return
+        except Exception as e:  # noqa: BLE001 — без фото отправим текстом
+            log.warning("recheck photo to %s failed: %s", chat, e)
+    await send_safe(bot, chat, text, reply_markup=_kb(*rows), sessionmaker=sessionmaker)
+
+
 async def autocheck_summary(bot: Bot, session, sessionmaker, batch, rows) -> None:
     """Итог «Проверить все сейчас» — одним сообщением тому, кто нажал (а не по сообщению на каждый отчёт)."""
     if not rows:  # пока ждали агента, все отчёты уже решили руками
         return
+    if rows[0].label == "one":
+        return await autocheck_one(bot, session, sessionmaker, batch.user_id, rows[0])
     by = {}
     for r in rows:
         by.setdefault(r.result, []).append(r)
