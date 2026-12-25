@@ -212,6 +212,14 @@ def test_platform_links():
     assert RC.org_url("https://2gis.kz/almaty/firm/9429940000799999") == "https://2gis.kz/almaty/firm/9429940000799999/tab/reviews"
 
 
+# Google сейчас (декабрь 2026): на кнопке сортировки написан текущий порядок, а не «Сортировка»
+GOOGLE_NOW = (GOOGLE.replace('<button aria-label="Сортировать отзывы">⇅</button>',
+                             '<button class="FNe70d" id="sb" aria-label="Самые релевантные">Самые релевантные</button>')
+              .replace("""document.querySelector('[aria-label="Сортировать отзывы"]').onclick""", "document.getElementById('sb').onclick")
+              .replace("order = 'new'; shown = 0;", "order = 'new'; shown = 0; const sb = document.getElementById('sb'); "
+                       "sb.setAttribute('aria-label', 'Сначала новые'); sb.textContent = 'Сначала новые';"))
+
+
 @pytest.mark.skipif(not HAVE_PW or os.environ.get("SKIP_BROWSER") == "1", reason="нет playwright/браузера")
 async def test_check_text_2gis_and_google():
     from playwright.async_api import async_playwright
@@ -219,6 +227,7 @@ async def test_check_text_2gis_and_google():
     gis = await site(GIS, "/moscow/firm/7000/tab/reviews", mine_at=40)
     gis_none = await site(GIS, "/moscow/firm/7000/tab/reviews", mine_at=None)
     goo = await site(GOOGLE, "/maps/place/Kofe", mine_at=44)
+    goo_now = await site(GOOGLE_NOW, "/maps/place/Kofe", mine_at=44)
     try:
         async with async_playwright() as pw:
             b = await pw.chromium.launch()
@@ -229,9 +238,11 @@ async def test_check_text_2gis_and_google():
             assert r["result"] == "missing" and r["score"] < 60, r
             r = await A.check_text(ctx, f"http://127.0.0.1:{goo.port}/maps/place/Kofe", LONG, 100, 80, "google")
             assert r["result"] == "found" and "сначала новые" in r["note"] and r["score"] >= 90, r
+            r = await A.check_text(ctx, f"http://127.0.0.1:{goo_now.port}/maps/place/Kofe", LONG, 100, 80, "google")
+            assert r["result"] == "found" and "сначала новые" in r["note"] and r["score"] >= 90, r
             await b.close()
     finally:
-        for x in (gis, gis_none, goo):
+        for x in (gis, gis_none, goo, goo_now):
             await x.close()
 
 
@@ -376,6 +387,8 @@ def test_review_dates_parsing_and_pick():
     assert "отзыв от 22.12, отчёт сдан 22.12" in A.date_note(p, done, today)
     p = A.pick_match(cands[:1], done, today)
     assert p["flag"] == "before" and "⚠ отзыв от 10.12 — раньше" in A.date_note(p, done, today)
+    p = A.pick_match([{"i": 0, "score": 100, "date": "5 лет назад"}], date(2021, 6, 25), today)  # Google: только примерно
+    assert p["flag"] == "ok" and "; отзыв 5 лет назад, отчёт сдан 25.06.2021" == A.date_note(p, date(2021, 6, 25), today)
 
     # лента «сначала новые» ушла в прошлое: последние отзывы старше задания на 3+ дня — дальше не листаем
     assert A.past_task(["18 декабря", "15 декабря", "14 декабря", "10 декабря"], done, today) == date(2026, 12, 18)

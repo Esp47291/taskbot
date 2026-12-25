@@ -35,7 +35,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "2.3"
+VERSION = "2.4"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("AGENT_HOME") or HERE)
 CONFIG = DATA / "review_agent.json"
@@ -63,6 +63,9 @@ ADAPTERS = {
                "expand": ["Ещё", "Еще", "More", "See more"],
                "sort_open": [], "sort_pick": ["Сначала новые", "Новые", "Newest"]},
 }
+# подписи кнопки сортировки Google: на ней написан текущий порядок
+GOOGLE_SORT_NAMES = ("Самые релевантные", "Сначала новые", "По убыванию рейтинга", "По возрастанию рейтинга",
+                     "Most relevant", "Newest", "Highest rating", "Lowest rating")
 
 
 def log(msg: str) -> None:
@@ -253,12 +256,13 @@ def date_note(pick: dict, done: date | None, today: date) -> str:
     rng = pick.get("range")
     if not rng:
         return f"; дату отзыва не нашёл (отчёт сдан {fmt_day(done, today)})"
-    when = fmt_day(rng[1], today) if (rng[1] - rng[0]).days <= 1 else pick["raw"].strip()[:30]
+    # точная дата — «отзыв от 18.12»; у Google только примерно — «отзыв 5 лет назад»
+    when = f"от {fmt_day(rng[1], today)}" if (rng[1] - rng[0]).days <= 1 else pick["raw"].strip()[:30]
     if pick["flag"] == "before":
-        return f"; ⚠ отзыв от {when} — раньше, чем сдан отчёт ({fmt_day(done, today)}): похоже, чужой или старый"
+        return f"; ⚠ отзыв {when} — раньше, чем сдан отчёт ({fmt_day(done, today)}): похоже, чужой или старый"
     if pick["flag"] == "after":
-        return f"; ⚠ отзыв от {when} — намного позже отчёта ({fmt_day(done, today)})"
-    return f"; отзыв от {when}, отчёт сдан {fmt_day(done, today)}"
+        return f"; ⚠ отзыв {when} — намного позже отчёта ({fmt_day(done, today)})"
+    return f"; отзыв {when}, отчёт сдан {fmt_day(done, today)}"
 
 
 # Сходство: триграммы символов (коэффициент Дайса) по лучшему «окну» текста отзыва. Опечатка, пропущенная
@@ -401,10 +405,15 @@ async def sort_newest(page, A: dict | None = None) -> bool:
                     return True
         except Exception:  # noqa: BLE001
             continue
-    if not A["sort_open"]:  # Google: кнопка «Сортировка» без подписи, только aria-label
+    if not A["sort_open"]:
+        # Google: раньше кнопка называлась «Сортировка», теперь подписана текущим порядком («Самые релевантные»)
+        sel = ", ".join(['button[aria-label*="ортир" i]', 'button[aria-label*="порядоч" i]', 'button[aria-label*="Sort" i]']
+                        + [f'button[aria-label="{x}"]' for x in GOOGLE_SORT_NAMES])
         try:
-            btn = page.locator('button[aria-label*="ортир" i], button[aria-label*="порядоч" i], button[aria-label*="Sort" i]').first
+            btn = page.locator(sel).first
             if await btn.is_visible(timeout=2000):
+                if (await btn.get_attribute("aria-label") or "").strip() in A["sort_pick"]:
+                    return True  # уже «Сначала новые»
                 await btn.click()
                 await page.wait_for_timeout(800)
                 return await _pick(page, A["sort_pick"])
