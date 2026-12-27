@@ -172,6 +172,10 @@ details.ri .ri-body{display:flex;flex-direction:column;gap:8px;padding:8px 0 4px
 .icothumb img{width:100%;height:100%;object-fit:cover;display:block}.icothumb.on{border-color:var(--accent)}
 .nearest{display:flex;align-items:center;gap:10px;width:100%;margin-top:4px;padding:10px 12px;border-radius:16px;border:1px solid var(--line);background:#fff;color:var(--ink2);cursor:pointer;font:inherit;font-size:14px}
 .nearest b{color:var(--ink)}.nearest.on{border-color:var(--accent);background:rgba(196,74,110,.06);color:var(--rose)}
+.opt{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border-radius:16px;border:1px solid var(--line);background:#fff;color:var(--ink2);cursor:pointer;font:inherit;font-size:14px;text-align:left;line-height:1.35}
+.opt b{color:var(--ink);font-size:15px}.opt.on{border-color:var(--accent);background:rgba(196,74,110,.06);box-shadow:inset 0 0 0 1px var(--accent)}.opt.off{opacity:.5}
+.opt .oico{flex:0 0 auto;font-size:22px;line-height:1;color:var(--accent)}.opt .tag{padding:2px 7px;font-size:11px}
+.npath{display:flex;flex-wrap:wrap;align-items:center;gap:3px 2px;margin-top:2px}.npath i{font-style:normal;font-size:12px;font-weight:600;padding:2px 7px;border-radius:8px;background:rgba(196,74,110,.09);color:var(--ink2)}.npath u{text-decoration:none;color:var(--mute);font-size:12px;padding:0 1px}
 .toast{position:fixed;left:16px;right:16px;bottom:calc(92px + env(safe-area-inset-bottom));background:rgba(43,26,31,.94);color:#fff;border-radius:18px;padding:14px 16px;font-size:14px;z-index:40;transform:translateY(20px);opacity:0;transition:.25s;pointer-events:none}
 .toast.show{transform:none;opacity:1}
 .skel{background:linear-gradient(90deg,rgba(255,255,255,.45) 25%,rgba(255,255,255,.85) 50%,rgba(255,255,255,.45) 75%);background-size:200% 100%;animation:sk 1.2s infinite;border-radius:22px}
@@ -400,7 +404,7 @@ const TEXT_MIN = 25;
 const textLen = (t) => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}_]+/gu, ' ').trim().length;
 // что не так с полем задания — по ответу сервера {error: 'bad_field', field, ...}
 const FIELD_ERR = { title: 'Название пустое — напиши, что нужно сделать', category: 'Выбери сферу или впиши свою',
-  price: 'Цена — число больше 0, например 150', steps: 'Проверь этапы: у каждого нужно название (от 1 до 30 этапов)',
+  price: 'Цена — число больше 0, например 150', timeout_min: 'Таймер — от 5 до 1440 минут', steps: 'Проверь этапы: у каждого нужно название (от 1 до 30 этапов)',
   step_link: 'Ссылка в этапе должна начинаться с https:// — без пробелов и подписей',
   ac_url: 'Ссылка должна начинаться с https:// — только ссылка, без названия и пробелов',
   duration_min: 'Сколько минут займёт — от 1 до 600', daily_limit: 'Лимит в день — от 0 до 100 000', total_limit: 'Сколько человек нужно — от 0 до 1 000 000',
@@ -445,7 +449,7 @@ async function api(path, opts = {}) {
     if (data.error === 'subscribe') { renderSubscribe(data.link); throw new Error('subscribe'); }
     if (data.error === 'banned') { renderBlocked('Аккаунт заблокирован. Напиши в поддержку через бота.'); throw new Error('banned'); }
     if (data.error === 'unauthorized') { renderBlocked('Открой приложение заново из чата с ботом.'); throw new Error('unauth'); }
-    if (data.error !== 'similar_warn') { haptic('err'); toast(errText(data)); } const err = new Error(data.error); err.data = data; throw err;
+    if (data.error !== 'similar_warn' && !(opts.quiet || []).includes(data.error)) { haptic('err'); toast(errText(data)); } const err = new Error(data.error); err.data = data; throw err;
   }
   if (method === 'GET' && CACHE_PATHS.includes(path)) cacheSet(path, data);
   return data;
@@ -647,7 +651,13 @@ async function viewWelcome() {
 // ---------------------------------------------------------------- задание
 async function viewTask(id) {
   render(skeleton(), 'tasks', true);
-  const { task: t, timeout_min, similar } = await api('/api/tasks/' + id);
+  let r;
+  try { r = await api('/api/tasks/' + id, { quiet: ['unavailable'] }); } catch (e) {
+    if (e.message !== 'unavailable') throw e;
+    render(`<div class="empty col" style="padding-top:96px;gap:12px;align-items:center"><h1>Задание уже недоступно</h1><p>Места закончились, его взял кто-то другой или менеджер его скрыл. В ленте есть другие задания</p><a class="btn" href="#/" style="min-width:200px">К заданиям</a></div>`, 'tasks');
+    return;
+  }
+  const { task: t, timeout_min, similar } = r;
   const o = t.owner;
   render(`
   <div class="hero"><div class="content">
@@ -893,7 +903,7 @@ function withdrawForm(me) {
   const minW = +((me.payout_methods.find((x) => x.id === m) || {}).min ?? me.min_withdraw);
   const liveMins = new Set(me.payout_methods.filter((x) => x.live).map((x) => +x.min)), minsDiffer = liveMins.size > 1;
   const methods = `<div class="col" style="gap:8px">${me.payout_methods.map((x) => `<button class="method ${x.live ? (m === x.id ? 'on' : '') : 'soon'}" data-action="${x.live ? 'method' : 'method-soon'}" data-m="${x.id}" ${x.live ? `aria-pressed="${m === x.id}"` : 'disabled'}>
-      <span class="ic tile" style="width:40px;height:40px;border-radius:13px">${METHOD_IC[x.id]}</span><span class="col" style="flex:1;gap:2px;min-width:0"><b>${esc(x.name)}</b><span class="tiny muted">${x.live ? METHOD_SUB[x.id] + (minsDiffer ? ' · от ' + rub(x.min) : '') : 'скоро'}</span></span>
+      <span class="ic tile" style="width:40px;height:40px;border-radius:13px">${METHOD_IC[x.id]}</span><span class="col" style="flex:1;gap:2px;min-width:0"><b>${esc(x.name)}</b><span class="tiny muted">${x.live ? METHOD_SUB[x.id] + (minsDiffer ? ' · от ' + rub(x.min) : '') : esc((METHOD_SUB[x.id] || '').split(',')[0])}</span></span>
       ${x.live ? (m === x.id ? '<span class="tiny" style="color:var(--green);font-weight:700">выбрано</span>' : '') : '<span class="tag">скоро</span>'}</button>`).join('')}</div>`;
   let target = '';
   if (m === 'card') {
@@ -1545,6 +1555,7 @@ function staffTaskCard(t, me, inTitleGroup) {
     <div class="row between" style="gap:8px;align-items:flex-start"><div class="col" style="gap:2px;min-width:0"><span class="mono tiny" style="color:var(--accent)">№ ${t.id}</span><b style="min-width:0;overflow-wrap:anywhere">${inTitleGroup ? (t.city ? esc(t.city) + radTxt(t.city_radius) : 'Без города') : esc(own || t.title)}</b>${own && !inTitleGroup ? `<span class="tiny muted" style="overflow-wrap:anywhere">в ленте: «${esc(t.title)}»</span>` : ''}</div>
       <span class="row" style="gap:4px;flex:0 1 auto;max-width:50%;flex-wrap:wrap;justify-content:flex-end">${t.view_status === 'review' ? `<span class="tag wait">на проверке · ${pend}</span>` : `<span class="tag ${cls}">${lbl}</span>`}${pend && t.view_status !== 'review' ? `<span class="tag wait">${pend} ждут</span>` : ''}</span></div>
     <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}<b style="color:var(--ink)">${rub(t.price)}</b> · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${t.steps.some((x) => x.gate) ? ' (approve)' : ''}${t.texts ? ` · текстов ${t.texts.free} из ${t.texts.total}` : ''}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
+    ${t.near ? `<span class="tiny" style="color:var(--accent);margin-top:-4px">📍 Ближайшие: ${t.near.km == null ? 'круг уже открыт всем' : `сейчас видят ${t.near.km ? 'до ' + t.near.km + ' км' : 'только в городе'}${t.near.next ? ` · шире через ${inTime(t.near.next)}` : ''}`}</span>` : ''}
     ${t.view_status === 'texts_out' ? `<div class="col" style="gap:8px;background:#FDE4E4;border-radius:12px;padding:10px 12px"><span class="small" style="color:#9F1C1C;line-height:1.4"><b>Тексты отзывов закончились</b> — задание скрыто из ленты. Нужно ещё отзывов — добавь тексты.</span><button class="btn soft" style="height:38px;font-size:13.5px" data-action="tc-texts" data-id="${t.id}">Добавить тексты</button></div>` : ''}
     <div class="col" style="gap:5px"><div class="row between tiny muted" style="gap:8px"><span>Принято <b style="color:var(--ink)">${t.stats.approved}</b>${t.total_limit ? ` из ${t.total_limit}` : ''}${t.stats.in_work ? ` · делают ${t.stats.in_work}` : ''}</span><span>${left != null ? `свободно мест ${left}` : 'без лимита'}</span></div>${t.total_limit ? `<div class="meter"><i style="width:${Math.min(100, Math.round((t.stats.approved / t.total_limit) * 100))}%"></i></div>` : ''}</div>${funnelDrop(t.funnel)}
     <div class="row" style="gap:8px;border-top:1px solid var(--line);padding-top:8px">${t.stats.taken ? `<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="goto" data-h="#/staff/reports/${t.id}">Отчёты · ${t.stats.taken}</button>` : `<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="goto" data-h="#/staff/task/${t.id}">Изменить</button>`}<button class="btn ghost" style="flex:0 0 52px;height:40px;padding:0;font-size:20px;line-height:1" data-action="tc-more" data-id="${t.id}" aria-label="Ещё: изменить, скопировать ссылку, в архив, удалить">⋯</button></div></a>`;
@@ -1653,7 +1664,7 @@ const dupHtml = (s) => s.dups && s.dups.length ? flagHtml(s.dups.map((d) => `${d
 // качество работы: менеджер по желанию ставит оценку при приёмке; из оценок складывается % исполнителя
 state.qual = state.qual || {};
 const qualPct = (q) => q && q.pct != null ? ` · качество ${q.pct}%` : '';
-const qualRow = (id) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap" data-qual="${id}"><span class="tiny muted">Качество:</span>${[[2, '👍 Отлично'], [1, '👌 Норм'], [0, '👎 Слабо']].map(([v, l]) => `<button class="chip sm ${state.qual[id] === v ? 'on' : ''}" data-action="qual" data-id="${id}" data-v="${v}" aria-pressed="${state.qual[id] === v}">${l}</button>`).join('')}</div>`;
+const qualRow = (id) => `<div class="col" style="gap:6px" data-qual="${id}"><span class="tiny muted">Качество работы — для рейтинга исполнителя</span><div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px">${[[2, '👍 Отлично'], [1, '👌 Норм'], [0, '👎 Слабо']].map(([v, l]) => `<button class="chip sm ${state.qual[id] === v ? 'on' : ''}" style="justify-content:center;padding:0 6px" data-action="qual" data-id="${id}" data-v="${v}" aria-pressed="${state.qual[id] === v}">${l}</button>`).join('')}</div></div>`;
 const workerLine = (r) => `<span class="small muted">${pLink(r.worker)}${r.worker.username ? ' @' + esc(r.worker.username) : ' (без юзернейма)'}${r.worker.id ? ' · ID ' + r.worker.id : ''} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · принято ${r.worker.approved}, отклонено ${r.worker.rejected}${r.submitted_at ? ' · ' + when(r.submitted_at) : ''}${r.revisions ? ` · возвращали ${r.revisions} раз` : ''}</span>
   ${r.similar ? `<div class="warnbox"><b>⚠ Похожее задание недавно</b><span>${esc(r.similar)}</span></div>` : ''}
   ${r.worker.flag ? flagHtml(r.worker.flag.reasons, r.worker.flag.kind === 'referrer' ? 'Подозрительные приглашения' : 'Пришёл по подозрительной ссылке') : ''}`;
@@ -1758,7 +1769,8 @@ const acBody = (r) => { const a = r.autocheck; if (!a) return '';
   const note = a.date_flag && a.note ? a.note.split('; ')[0] : a.note;  // дату показываем отдельной строкой
   return `<div class="col" style="gap:8px;background:${a.result === 'missing' ? '#FDE4E4' : acDateBad(a) ? '#FFF3D6' : 'rgba(196,74,110,.05)'};border-radius:14px;padding:10px 12px"><b class="small">🔎 ${a.result ? `Отзыв: ${AC_NAMES[a.result] || a.result}${a.score ? ` · сходство ${a.score}%` : ''}` : 'Отзыв ещё не проверяли'}</b>
     ${a.at ? `<span class="tiny muted">${when(a.at)}${note ? ' · ' + esc(note) : ''}</span>` : ''}${acDateLine(a)}${a.result === 'missing' && r.status === 'submitted' ? '<span class="tiny" style="line-height:1.45">Отзыв может быть ещё на модерации. Открой карточку и проверь сам, прежде чем отклонять.</span>' : ''}
-    ${a.photo ? `<img data-att="${esc(a.photo)}" data-action="zoom" alt="Скрин отзывов заведения" style="width:100%;border-radius:12px;min-height:100px;background:var(--line)">` : ''}
+    ${a.photo ? (() => { const img = `<img data-att="${esc(a.photo)}" data-action="zoom" alt="Скрин отзывов заведения" style="width:100%;border-radius:12px;min-height:100px;background:var(--line)">`;
+      return a.result === 'found' && (a.score || 0) >= 90 && !acDateBad(a) ? `<details><summary class="tiny" style="cursor:pointer;color:var(--accent);font-weight:600">Скрин проверки</summary><div style="margin-top:8px">${img}</div></details>` : img; })() : ''}
     <div class="row wrap" style="gap:8px;align-items:center">${a.queued ? '<span class="tag wait">перепроверяем…</span>' : a.can ? `<button class="btn soft sm" style="padding:0 14px" data-action="ac-one" data-id="${r.id}">${a.result ? 'Перепроверить' : 'Проверить сейчас'}</button>` : ''}${a.url ? `<a class="small" href="${esc(a.url)}" data-link="${esc(a.url)}" style="color:var(--accent);font-weight:600">Открыть на картах</a>` : ''}</div></div>`; };
 // «Проверить все сейчас»: все отчёты на проверке → в очередь агенту; итог — сводкой в бот и статусом в карточках
 const acOffline = (d) => !d.agent_seen || Date.now() - new Date(d.agent_seen) > 75 * 6e4;
@@ -1957,8 +1969,8 @@ async function viewQuickReview() {
     <div class="row between"><span class="small muted">Отчёт ${q.i + 1} из ${q.list.length}</span><a class="btn link" style="height:36px" href="#/staff" data-action="qr-exit">Выйти</a></div>
     <div class="wprog" style="grid-template-columns:repeat(${Math.min(q.list.length, 12)},minmax(0,1fr))">${q.list.slice(0, 12).map((_, k) => `<button disabled class="${k < q.i ? 'done' : k === q.i ? 'cur' : ''}" aria-hidden="true"></button>`).join('')}</div>
     <div class="dark col" style="gap:8px"><div class="row between" style="align-items:flex-start;gap:10px"><h2 style="font-size:19px;line-height:1.25">${esc(r.task.staff_title || r.task.title)}</h2><span class="price">${rub(r.reward)}</span></div>${workerLine(r)}</div>
-    <div class="card col" style="gap:10px">${r.steps.length ? stepsHtml(r, true) : taskInfoHtml(r) + '<span class="small muted">Отчёт без вложений: исполнитель прошёл этапы без скриншотов и текста</span>'}</div>
     ${acBody(r)}
+    <div class="card col" style="gap:10px">${r.steps.length ? stepsHtml(r, true) : taskInfoHtml(r) + '<span class="small muted">Отчёт без вложений: исполнитель прошёл этапы без скриншотов и текста</span>'}</div>
     <div class="card" style="padding:12px 14px">${qualRow(r.id)}</div>
     <div class="row" style="justify-content:center;flex-wrap:wrap"><button class="btn link" data-action="ri-all">${state.riOpen ? 'Свернуть инструкции' : 'Раскрыть инструкции'}</button><a class="btn link" href="#/chat/${r.task.id}/${r.worker.id}/staff">Написать исполнителю</a><button class="btn link" data-action="qr-skip">Пропустить</button></div>
   </div>
@@ -2260,7 +2272,8 @@ const TE = {
   price: [2, '💰', 'Сколько получит исполнитель?', 'За одно принятое выполнение. Комиссию посчитаем сами'],
   total: [2, '🎯', 'Сколько выполнений нужно?', 'Наберётся столько — задание само уйдёт из ленты. Так не выйдешь за бюджет'],
   dur: [2, '⏱️', 'Сколько минут займёт?', 'Честная оценка — меньше отказов. Видно в карточке задания'],
-  city: [3, '📍', 'В каком городе?', 'Оставь пустым — задание увидят во всех городах'],
+  timer: [2, '⏰', 'Сколько времени дать на выполнение?', 'Нажал «Взять» — пошёл таймер. Не успел — задание вернётся в ленту, его возьмёт другой'],
+  city: [3, '📍', 'В каком городе?', 'Нужны люди из конкретного места — впиши город. Пусто — задание увидят во всех городах'],
   gender: [3, '👥', 'Кому показывать?', 'Например, оценку женской одежды — только девушкам'],
   level: [3, '⭐', 'Кому можно брать?', 'Сложное или дорогое задание — пусти только опытных. Новички его увидят, но взять не смогут'],
   repeat: [3, '🔁', 'Сколько раз один человек?', 'Обычно — один раз'],
@@ -2273,10 +2286,10 @@ const TE = {
 };
 const TE_PH = ['О задании', 'Что делать', 'Оплата', 'Настройки', 'Итог'];
 const TE_HEAD = ['title', 'category', 'stitle', 'desc', 'icon', 'link', 'texts'];
-const TE_TAIL = ['price', 'total', 'dur', 'city', 'gender', 'level', 'repeat', 'cd', 'guard', 'daily', 'rdays', 'hold', 'final'];
+const TE_TAIL = ['price', 'total', 'dur', 'timer', 'city', 'gender', 'level', 'repeat', 'cd', 'guard', 'daily', 'rdays', 'hold', 'final'];
 // поле с ошибкой от сервера → экран, где его поправить
 const TE_FIELD = { title: 'title', category: 'category', staff_title: 'stitle', description: 'desc', icon_id: 'icon', ac_url: 'link', ac_text: 'texts', ac_texts: 'texts',
-  steps: 'st0', step_link: 'st0', price: 'price', total_limit: 'total', duration_min: 'dur', city: 'city', city_radius: 'city', gender: 'gender', min_level: 'level', min_quality: 'level',
+  steps: 'st0', step_link: 'st0', price: 'price', total_limit: 'total', duration_min: 'dur', timeout_min: 'timer', city: 'city', city_radius: 'city', gender: 'gender', min_level: 'level', min_quality: 'level',
   per_user_limit: 'repeat', repeat_hours: 'repeat', cd_hours: 'cd', cd_scope: 'cd', min_seconds: 'guard', daily_limit: 'daily', review_days: 'rdays', hold_days: 'hold' };
 const teOrder = () => [...TE_HEAD, ...state.edit.steps.map((_, i) => 'st' + i), ...TE_TAIL];
 const teKey = (scr) => /^st\d+$/.test(scr) ? 'stage' : scr;
@@ -2301,7 +2314,7 @@ async function viewTaskEditor(id, tplData, startScr, tplMode) {
   let scr = startScr || state.editStepNext || (isNew && !(tplMode && tplMode.id) ? 'title' : 'final'); state.editStepNext = 0;
   if (/^st\d+$/.test(scr) && +scr.slice(2) >= steps.length) scr = 'st0';
   if (!TE[teKey(scr)]) scr = 'title';
-  state.edit = { id, isNew, t, steps, status: t.status || 'draft', gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, minQ: t.min_quality || 0,
+  state.edit = { id, isNew, t, steps, status: t.status || 'draft', gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? (isNew ? -1 : 200), toOwn: !!t.timeout_min, toMin: t.timeout_min || 30, minLevel: t.min_level || 0, minQ: t.min_quality || 0,
     texts: (t.ac_texts && t.ac_texts.length ? [...t.ac_texts] : t.ac_text ? [t.ac_text] : []), rdays: t.review_days || null, hold: t.hold_days || 0, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title',
     cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category, tpl: tplMode || null, scr, hub: !isNew || scr === 'final' };
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
@@ -2343,11 +2356,9 @@ async function viewTaskEditor(id, tplData, startScr, tplMode) {
     ${sec('dur', `<div class="qrow" style="grid-template-columns:repeat(4,minmax(0,1fr)) 76px">${[5, 10, 15, 30].map((v) => `<button class="chip sm" data-action="wdur" data-v="${v}">${v}</button>`).join('')}
         <input type="number" inputmode="numeric" id="f_duration_min" value="${esc(t.duration_min)}" min="1" style="padding:0 10px;height:36px;text-align:center" aria-label="Минут на задание, своё значение"></div>${err('duration_min')}
       <span class="hint">В минутах</span>`)}
+    ${sec('timer', `<div class="col" style="gap:8px" id="toBox"></div>`)}
     ${sec('city', `<input type="text" id="f_city" list="wizCities" maxlength="64" autocomplete="off" value="${esc(t.city || '')}" placeholder="Любой город" aria-label="Город" enterkeyhint="next">${err('city_radius')}
-      <div class="col" id="radiusBox" style="gap:6px"${t.city ? '' : ' hidden'}><span class="small" style="font-weight:600">И соседние города</span>
-        <div class="seg four">${[[0, 'Нет'], [100, '100 км'], [200, '200 км'], [300, '300 км']].map(([k, l]) => `<button class="${state.edit.radius === k ? 'on' : ''}" data-action="eradius" data-r="${k}">${l}</button>`).join('')}</div>
-        <button class="nearest${state.edit.radius === -1 ? ' on' : ''}" data-action="eradius" data-r="-1" aria-pressed="${state.edit.radius === -1}">${svgIcon('place', 20)}<span class="col" style="gap:1px;text-align:left"><b>Ближайшие исполнители</b><span class="tiny muted">Сначала город, потом круг растёт, пока не найдётся человек</span></span></button>
-        <span class="hint" id="radiusHint">${radiusHint(state.edit.radius)}</span></div>
+      <div class="col" id="radiusBox" style="gap:8px">${radiusOpts(t.city || '')}</div>
       <datalist id="wizCities">${((state.me && state.me.cities) || []).map((c) => `<option value="${esc(c)}">`).join('')}</datalist>`)}
     ${sec('gender', `<div class="seg three" id="genderSeg">${Object.entries(GENDER).map(([k, l]) => `<button class="${state.edit.gender === k ? 'on' : ''}" data-action="egender" data-g="${k}">${l}</button>`).join('')}</div>${err('gender')}`)}
     ${sec('level', `<span class="row between"><span class="small" style="font-weight:600">Уровень</span><button class="qbtn" data-action="info" data-k="levels" aria-label="Что такое уровни">${ICON.q}</button></span>
@@ -2378,7 +2389,7 @@ async function viewTaskEditor(id, tplData, startScr, tplMode) {
     <div id="teFoot"></div>
   </div>
   <div class="wizbar" id="wizBar"></div>`, null, true);
-  drawTexts(); drawAcHint(); drawPer(); drawFee(); drawCdWiz(); drawSecDay();
+  drawTexts(); drawAcHint(); drawPer(); drawFee(); drawCdWiz(); drawSecDay(); drawTimer();
   teShow();
 }
 // ---- отлёжка в мастере: общая / своя / нет
@@ -2511,6 +2522,11 @@ function teCheck(scr) {
   const int = (key, lo, hi, msg) => { const raw = teVal(key); if (raw === '') return; const n = Number(raw); if (!Number.isInteger(n) || n < lo || n > hi) errs.push([key, msg]); };
   if (k === 'total') int('total_limit', 0, 1000000, 'Целое число. 0 — без лимита');
   if (k === 'dur') int('duration_min', 1, 600, 'От 1 до 600 минут');
+  if (k === 'timer' && e.toOwn) { const n = e.toMin, d = +teVal('duration_min') || 1;
+    if (!n) errs.push(['timeout_min', 'Впиши, сколько минут — от 5']);
+    else if (!Number.isInteger(n) || n < 5) errs.push(['timeout_min', 'Не меньше 5 минут']);
+    else if (n > 1440) errs.push(['timeout_min', 'Не больше 1440 минут — это сутки']);
+    else if (n < d) errs.push(['timeout_min', `Задание занимает ~${d} мин — дай хотя бы столько`]); }
   if (k === 'repeat') int('repeat_hours', 0, 8760, 'От 0 до 8760 часов');
   if (k === 'guard') int('min_seconds', 0, 86400, 'От 0 до 86 400 секунд');
   if (k === 'daily') int('daily_limit', 0, 100000, 'Целое число. 0 — без лимита');
@@ -2544,7 +2560,8 @@ function teSum(scr) {
     case 'price': return price > 0 ? [`${rub(price)} · с комиссией ${rub(price + feeFor(price))}`] : ['нужно заполнить', 'need'];
     case 'total': return [tl ? `${tl} · бюджет ${rub(Math.round(tl * (price + feeFor(price)) * 100) / 100)}` : 'без лимита'];
     case 'dur': return [`~${+teVal('duration_min') || 1} мин`];
-    case 'city': return [city ? city + (rad === -1 ? ' · ближайшие' : rad ? ` +${rad} км` : '') : 'любой город', city ? 'set' : ''];
+    case 'timer': return e.toOwn ? [`своё — ${e.toMin || '?'} мин`, 'set'] : [`общий — ${genTimeout()} мин`];
+    case 'city': return [city ? city + (rad === -1 ? ` · ближайшие · шаг ${nearHours()} ч` : rad ? ` +${rad} км` : ' · только город') : 'любой город', city ? 'set' : ''];
     case 'gender': return [GENDER[e.gender] || 'Все', e.gender !== 'any' ? 'set' : ''];
     case 'level': return [[['все уровни', 'от Профи', 'только Мастер'][e.minLevel || 0], e.minQ ? `качество от ${e.minQ}%` : ''].filter(Boolean).join(' · '), e.minLevel || e.minQ ? 'set' : ''];
     case 'repeat': return [(e.per === 0 ? 'без ограничений' : e.per === 1 ? 'один раз' : `до ${e.per} раз`) + (e.per !== 1 && rep ? ` · пауза ${rep} ч` : ''), e.per !== 1 ? 'set' : ''];
@@ -2565,7 +2582,7 @@ function teHubDraw() {
   box.innerHTML = `<h2 style="padding:10px 0 2px">Все настройки</h2>`
     + grp(0, [row('title', 'Название для исполнителей'), row('category', 'Категория'), row('stitle', 'Название для себя'), row('desc', 'Описание'), row('icon', 'Иконка')])
     + grp(1, [row('link', 'Ссылка'), row('texts', 'Тексты отзывов'), ...e.steps.map((_, i) => row('st' + i, `Этап ${i + 1}`)), '<button class="terow add" data-action="add-step" data-end="1">＋ Добавить этап</button>'])
-    + grp(2, [row('price', 'Оплата'), row('total', 'Сколько выполнений'), row('dur', 'Время на задание')])
+    + grp(2, [row('price', 'Оплата'), row('total', 'Сколько выполнений'), row('dur', 'Сколько займёт'), row('timer', 'Таймер на выполнение')])
     + grp(3, [row('city', 'Город'), row('gender', 'Кому показывать'), row('level', 'Кому можно брать'), row('repeat', 'Повторы'), row('cd', 'Отлёжка'), row('guard', 'Защита от спешки'), row('daily', 'Лимит в день'), row('rdays', 'Срок проверки'), row('hold', 'Удержание оплаты')]);
 }
 function drawTotal() {
@@ -2618,8 +2635,9 @@ function drawPreview() {
   d.steps.forEach((s, i) => { if (!s.instruction.trim()) w.push(`У этапа ${i + 1} нет инструкции. Исполнитель может не понять, что делать`); });
   if (d.steps.every((s) => s.proof === 'none')) w.push('Ни один этап не просит отчёт, проверить выполнение не получится');
   if (!d.description.trim()) w.push('Нет описания: в карточке будет только название');
-  if (d.city && d.city_radius === -1) w.push(`Сначала задание увидят в городе «${d.city}», потом круг будет расти, пока его не возьмут`);
+  if (d.city && d.city_radius === -1) w.push(`Сначала задание увидят только в «${d.city}». Не возьмут — каждые ${nearHours()} ч круг шире: ${nearSteps().join(' → ')} км, потом все`);
   else if (d.city) w.push(`Задание увидят только те, кто указал город «${d.city}»${d.city_radius ? ` или живёт до ${d.city_radius} км от него` : ''}. Если людей мало, увеличь радиус, выбери «Ближайшие исполнители» или оставь город пустым`);
+  if (!d.timeout_min && genTimeout() < d.duration_min) w.push(`Общий таймер (${genTimeout()} мин) меньше, чем займёт задание (~${d.duration_min} мин). Поставь своё время в строке «Таймер на выполнение»`);
   if (d.min_level) w.push(`Новички увидят задание, но взять его смогут только с уровня «${d.min_level === 1 ? 'Профи' : 'Мастер'}»`);
   if (d.min_seconds > d.duration_min * 60) w.push(`Защита от спешки (${d.min_seconds} с) больше времени на задание (${d.duration_min} мин)`);
   if (d.per_user_limit !== 1 && !d.repeat_hours) w.push('Один человек сможет повторять задание сразу же. Если нужно, поставь паузу в строке «Повторы»');
@@ -2657,11 +2675,36 @@ async function icoUpload(file) {
   } catch (e) {}
   icoRedraw();
 }
-function radiusHint(r) {
-  const h = (state.me && state.me.nearest_step_hours) || 3;
-  return r === -1 ? `Сначала задание видят только в самом городе. Если его не разобрали, каждые ${h} ч круг растёт: 100 → 200 → 300 → 500 → 1000 км, потом его видят все. Так берут самые ближние. Нажми ещё раз, чтобы выключить`
-    : 'Задание увидят жители города и тех, кто живёт в радиусе от него, по прямой';
+// «Ближайшие исполнители»: ступени и шаг берём из настроек сервера, ничего не придумываем
+const nearHours = () => (state.me && state.me.nearest_step_hours) || 3;
+const nearSteps = () => ((state.me && state.me.nearest_steps) || [0, 100, 200, 300, 500, 1000]).filter((x) => x > 0);
+const nearPath = () => ['город', ...nearSteps().map((x, i, a) => x + (i === a.length - 1 ? ' км' : '')), 'все'].map((x) => `<i>${x}</i>`).join('<u>›</u>');
+function radiusOpts(city) {
+  const r = state.edit.radius, h = nearHours(), off = city ? '' : ' off', where = city ? `«${esc(city)}»` : 'этом городе';
+  const opt = (on, rr, ico, title, sub, extra = '') => `<button class="opt${on ? ' on' : ''}${off}" data-action="eradius" data-r="${rr}" aria-pressed="${on}"><span class="oico" aria-hidden="true">${ico}</span><span class="col" style="gap:3px;min-width:0;flex:1">${title}<span class="tiny">${sub}</span>${extra}</span></button>`;
+  return `<span class="small" style="font-weight:600">Кто увидит задание</span>
+    ${city ? '' : '<span class="tiny muted" style="margin-top:-4px">Сначала впиши город — потом выбери вариант</span>'}
+    ${opt(r === -1, -1, svgIcon('place', 22), '<span class="row" style="gap:6px;flex-wrap:wrap"><b>Ближайшие исполнители</b><span class="tag ok">советуем</span></span>',
+      `Сначала только в ${where}. Никто не взял — каждые ${h} ч круг шире, пока задание не возьмут`, `<span class="npath" aria-label="Как растёт круг">${nearPath()}</span>`)}
+    ${opt(r === 0, 0, '🏙️', '<b>Только этот город</b>', 'Кто живёт дальше — не увидит совсем')}
+    ${opt(r > 0, r > 0 ? r : 100, '⭕', '<b>Город и вокруг</b>', 'Сразу всем в радиусе, по прямой')}
+    ${r > 0 && city ? `<div class="seg three">${[100, 200, 300].map((k) => `<button class="${r === k ? 'on' : ''}" data-action="eradius" data-r="${k}" aria-pressed="${r === k}">${k} км</button>`).join('')}</div>` : ''}`;
 }
+function drawRadius() { const box = document.getElementById('radiusBox'); if (box) box.innerHTML = radiusOpts(teVal('city')); }
+// таймер на выполнение: общий (из настроек) или свой — от 5 минут
+const genTimeout = () => (state.me && state.me.timeout_general) || 60;
+function drawTimer() {
+  const box = document.getElementById('toBox'); if (!box || !state.edit) return;
+  const e = state.edit, own = e.toOwn, n = e.toMin, gen = genTimeout(), m = own ? n : gen;
+  const opt = (on, v, ico, title, sub) => `<button class="opt${on ? ' on' : ''}" data-action="eto" data-v="${v}" aria-pressed="${on}"><span class="oico" aria-hidden="true">${ico}</span><span class="col" style="gap:3px;min-width:0;flex:1"><b>${title}</b><span class="tiny">${sub}</span></span></button>`;
+  box.innerHTML = opt(!own, 0, '⏱️', `Общий — ${gen} мин`, 'Как у всех заданий. Его меняет админ в настройках')
+    + opt(own, 1, '✍️', 'Своё время', 'Только для этого задания, от 5 минут')
+    + (own ? `<div class="chips wrap">${[5, 10, 15, 20, 30, 45, 90, 120].map((v) => `<button class="chip sm ${n === v ? 'on' : ''}" data-action="eto-v" data-v="${v}" aria-pressed="${n === v}">${v} мин</button>`).join('')}</div>
+      <label class="f" style="gap:4px"><span class="small">Своё число, минут</span><input type="number" inputmode="numeric" id="f_timeout_min" value="${n || ''}" min="5" max="1440" style="max-width:180px" aria-label="Минут на выполнение" enterkeyhint="next"></label>` : '')
+    + `<span class="err" data-err="timeout_min"></span><span class="hint" id="toHint">${toHint()}</span>`;
+}
+function toHint() { const e = state.edit, m = e.toOwn ? e.toMin : genTimeout(); return `${m >= 5 ? `У исполнителя будет ${m} мин. ` : ''}На половине срока бот напомнит. Пока этап ждёт твоей проверки, время не идёт`; }
+const inTime = (isoStr) => { const m = Math.max(1, Math.round((new Date(isoStr) - Date.now()) / 60000)); return m >= 60 ? `${Math.floor(m / 60)} ч${m % 60 ? ' ' + (m % 60) + ' мин' : ''}` : `${m} мин`; };
 function rdaysChips() {
   const cur = state.edit ? state.edit.rdays : null, def = (state.me && state.me.review_days) || 3;
   return [[null, `Как обычно · ${def} дн.`], ...[1, 2, 3, 5, 7, 10].map((d) => [d, `${d} ${plural(d, 'день', 'дня', 'дней')}`])]
@@ -2670,7 +2713,7 @@ function rdaysChips() {
 function collectTask() {
   syncSteps();
   const v = (k) => document.getElementById('f_' + k).value;
-  return { title: v('title'), staff_title: v('staff_title').trim(), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1,
+  return { title: v('title'), staff_title: v('staff_title').trim(), category: v('category'), description: v('description'), price: v('price'), duration_min: +v('duration_min') || 1, timeout_min: state.edit.toOwn ? (state.edit.toMin || null) : null,
     daily_limit: +v('daily_limit') || 0, total_limit: +v('total_limit') || 0, repeat_hours: +v('repeat_hours') || 0, min_seconds: +v('min_seconds') || 0,
     per_user_limit: state.edit.per, review_days: state.edit.rdays || null, cd_hours: state.edit.cd, cd_scope: state.edit.cdScope, hold_days: state.edit.hold || 0, min_quality: state.edit.minQ || 0,
     ac_url: pickUrl(v('ac_url')), ac_texts: (syncTexts(), state.edit.texts.map((x) => x.trim()).filter(Boolean)), icon_id: state.edit.iconId || null, icon_url: state.edit.iconUrl || null,
@@ -2955,10 +2998,11 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tpl-del') { if (!(await confirmTg(`Удалить шаблон «${el.dataset.n}»? Задания, созданные по нему, останутся.`))) return; await api(`/api/staff/templates/${el.dataset.id}/delete`, { method: 'POST' }); toast('Шаблон удалён'); (clearTimers(), viewStaff()); }
     else if (act === 'task-del') { if (!(await confirmTg('Удалить задание? Оно исчезнет у всех. Если по нему уже платили, в базе останется только история выплат.'))) return; el.disabled = true; try { const r = await api(`/api/staff/tasks/${state.edit.id}/delete`, { method: 'POST' }); haptic('ok'); toast(r.full ? 'Задание удалено полностью' : 'Задание удалено, история выплат сохранена'); state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff'; } catch (err) { el.disabled = false; } }
     else if (act === 'egender') { state.edit.gender = el.dataset.g; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
-    else if (act === 'eradius') { const r = +el.dataset.r;
-      if (r === -1 && state.edit.radius === -1) state.edit.radius = state.edit.prevRadius ?? 0;  // второе нажатие — выключить
-      else { if (r === -1) state.edit.prevRadius = state.edit.radius; state.edit.radius = r; } document.querySelectorAll('#radiusBox [data-action="eradius"]').forEach((b) => { b.classList.toggle('on', +b.dataset.r === state.edit.radius); b.setAttribute('aria-pressed', +b.dataset.r === state.edit.radius); });
-      const hint = document.getElementById('radiusHint'); if (hint) hint.textContent = radiusHint(state.edit.radius); haptic(); draftSave(); }
+    else if (act === 'eradius') {
+      if (!teVal('city')) { setErr('city_radius', 'Сначала впиши город'); const c = document.getElementById('f_city'); if (c) c.focus(); haptic('err'); return; }
+      state.edit.radius = +el.dataset.r; setErr('city_radius', ''); drawRadius(); haptic(); draftSave(); }
+    else if (act === 'eto') { state.edit.toOwn = el.dataset.v === '1'; setErr('timeout_min', ''); drawTimer(); haptic(); draftSave(); }
+    else if (act === 'eto-v') { state.edit.toMin = +el.dataset.v; setErr('timeout_min', ''); drawTimer(); haptic(); draftSave(); }
     else if (act === 'eminq') { state.edit.minQ = +el.dataset.q; el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); }); haptic(); draftSave(); }
     else if (act === 'elevel') { state.edit.minLevel = +el.dataset.l; el.parentElement.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); haptic(); draftSave(); }
     else if (act === 'hold') { state.edit.hold = +el.dataset.d; document.querySelectorAll('#holdSeg button').forEach((b) => { const on = b === el; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }); haptic(); draftSave(); }
@@ -3103,7 +3147,8 @@ document.addEventListener('input', (e) => {
     if (t.id === 'f_category') document.querySelectorAll('#catChips .chip').forEach((b) => b.classList.toggle('on', b.dataset.v === t.value.trim()));
     if (t.id === 'f_category' && state.edit && !state.edit.iconUrl && document.getElementById('icoBox')) document.getElementById('icoBox').innerHTML = icoBox();
     if (['f_price', 'f_total_limit', 'f_duration_min'].includes(t.id)) drawFee();
-    if (t.id === 'f_city') document.getElementById('radiusBox').hidden = !t.value.trim();
+    if (t.id === 'f_city') { drawRadius(); setErr('city_radius', ''); }
+    if (t.id === 'f_timeout_min') { state.edit.toMin = +t.value || 0; document.querySelectorAll('#toBox [data-action="eto-v"]').forEach((b) => { b.classList.toggle('on', +b.dataset.v === state.edit.toMin); b.setAttribute('aria-pressed', +b.dataset.v === state.edit.toMin); }); const h = document.getElementById('toHint'); if (h) h.textContent = toHint(); }
     if (t.id === 'f_min_seconds' || t.id === 'f_daily_limit') drawSecDay();
     draftSave(); return;
   }

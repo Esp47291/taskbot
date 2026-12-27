@@ -134,7 +134,7 @@ async def step_message(session, sub: Submission, task: Task) -> tuple[str, objec
                        [kb.ib("❌ Отказаться без штрафа", f"giveup:{sub.id}")]))
     idx = min(sub.step_index, len(steps) - 1)
     st = steps[idx]
-    timeout = int(await S.get_num(session, "task_timeout_min")) or 60
+    timeout = await S.timeout_for(session, task)
     since = S.started_clock(sub)
     left = max(1, timeout - int((S.utcnow() - since).total_seconds() // 60))
     extra = ""

@@ -74,6 +74,8 @@ class Task(Base):
     instruction: Mapped[str] = mapped_column(Text, default="")
     price: Mapped[Decimal] = mapped_column(MONEY)
     duration_min: Mapped[int] = mapped_column(Integer, default=10)
+    # таймер на выполнение: сколько минут у исполнителя после «Взять»; NULL — общий из настроек (60 мин)
+    timeout_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
     proof_type: Mapped[str] = mapped_column(String(8), default="photo")  # photo / text / any
     daily_limit: Mapped[int] = mapped_column(Integer, default=0)  # 0 = без лимита
     total_limit: Mapped[int] = mapped_column(Integer, default=0)  # 0 = без лимита
@@ -501,6 +503,7 @@ def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker:
 MIGRATIONS_PG = [
     # колонки, появившиеся после первого релиза (create_all не добавляет их в существующие таблицы)
     "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS staff_title VARCHAR(128) NOT NULL DEFAULT ''",
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS timeout_min INTEGER",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS step_index INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS worker_rating INTEGER",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS gender VARCHAR(8)",

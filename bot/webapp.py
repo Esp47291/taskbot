@@ -191,7 +191,7 @@ async def current_json(session, user_id: int) -> dict | None:
     if not sub:
         return None
     task = await session.get(Task, sub.task_id)
-    timeout = int(await S.get_num(session, "task_timeout_min")) or 60
+    timeout = await S.timeout_for(session, task)
     elapsed = (S.utcnow() - sub.started_at).total_seconds()
     since = (S.utcnow() - S.started_clock(sub)).total_seconds()
     tj = await task_json(session, task, full=True, reveal=True)
@@ -281,6 +281,8 @@ async def me(request: web.Request) -> web.Response:
         "parser": bool(settings.PARSER_PORTAL_URL and settings.PARSER_PORTAL_SECRET)
                   and await S.get_num(session, "parser_enabled") > 0,
         "nearest_step_hours": float(await S.get_num(session, "nearest_step_hours")),
+        "nearest_steps": list(G.NEAREST_STEPS),
+        "timeout_general": int(await S.get_num(session, "task_timeout_min")) or 60,
         "level": {**await S.user_level(session, user.id), "price_gate": float(await S.get_num(session, "level_price"))},
         "city_hidden": await S.city_hidden_count(session, user),
         "cities": S.POPULAR_CITIES,
@@ -415,7 +417,7 @@ async def task_detail(request: web.Request) -> web.Response:
     if not task or not await S.task_available(session, task, user.id):
         raise ApiError("unavailable", 404)
     await S.log_event(session, user.id, "view_task", task.id)
-    timeout = int(await S.get_num(session, "task_timeout_min")) or 60
+    timeout = await S.timeout_for(session, task)
     hit = await S.cooldown_hit(session, user.id, task)
     return web.json_response({"task": await task_json(session, task, full=True), "timeout_min": timeout,
                               "similar": {"text": hit["text"]} if hit else None})
@@ -1060,9 +1062,17 @@ async def staff_task_json(session, t: Task) -> dict:
     st = await S.task_stats(session, t.id)
     texts = await S.texts_state(session, t) if S.text_pool(t) else None
     owner = await session.get(User, t.created_by) if t.created_by else None
+    near = None
+    if t.city and t.city_radius == G.NEAREST and t.status == "active":
+        km = await S.effective_radius(session, t)  # None — круг уже открыт всем
+        nxt = None
+        if km is not None:
+            step, start = await S._nearest_step(session), t.published_at or t.created_at
+            nxt = start + step * (int((S.utcnow() - start) / step) + 1)
+        near = {"km": km, "next": iso(nxt)}
     return {
-        "id": t.id, "title": t.title, "staff_title": t.staff_title or "", "category": t.category, "description": t.description,
-        "price": money(t.price), "duration_min": t.duration_min, "daily_limit": t.daily_limit,
+        "id": t.id, "title": t.title, "staff_title": t.staff_title or "", "near": near, "category": t.category, "description": t.description,
+        "price": money(t.price), "duration_min": t.duration_min, "timeout_min": t.timeout_min, "daily_limit": t.daily_limit,
         "total_limit": t.total_limit, "repeat_hours": t.repeat_hours, "min_seconds": t.min_seconds,
         "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0, "icon_id": t.icon_id, "icon_url": icon_url(t.icon_id),
         "funnel": await S.step_funnel(session, t),
@@ -1159,6 +1169,18 @@ def _validate_task(data: dict, partial: bool) -> dict:
             raise ApiError("bad_field", 400, field="ac_url")
         out["ac_url"], out["ac_text"] = url, (texts[0] if texts else "")
         out["ac_texts"] = json.dumps(texts, ensure_ascii=False) if texts else ""
+    if "timeout_min" in data:  # свой таймер на выполнение; пусто или 0 — общий из настроек
+        raw = data.get("timeout_min")
+        if raw in (None, "", 0, "0"):
+            out["timeout_min"] = None
+        else:
+            try:
+                v = int(raw)
+            except (TypeError, ValueError):
+                raise ApiError("bad_field", 400, field="timeout_min", min=S.TIMEOUT_MIN, max=S.TIMEOUT_MAX)
+            if not S.TIMEOUT_MIN <= v <= S.TIMEOUT_MAX:
+                raise ApiError("bad_field", 400, field="timeout_min", min=S.TIMEOUT_MIN, max=S.TIMEOUT_MAX)
+            out["timeout_min"] = v
     if "staff_title" in data:  # название для себя — можно пусто
         out["staff_title"] = str(data.get("staff_title") or "").strip()[:128]
     for key, limit in (("title", 128), ("category", 64), ("description", 1500)):

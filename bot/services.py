@@ -1527,6 +1527,16 @@ def can_manage_task(user: User, task: Task | None, admin_ids: set[int]) -> bool:
     return is_admin(user, admin_ids) or (user.role == "manager" and task.created_by == user.id)
 
 
+TIMEOUT_MIN, TIMEOUT_MAX = 5, 1440  # свой таймер задания: от 5 минут до суток
+
+
+async def timeout_for(session: AsyncSession, task: Task | None) -> int:
+    """Сколько минут у исполнителя на задание после «Взять»: свой таймер задания или общий из настроек."""
+    if task is not None and task.timeout_min:
+        return int(task.timeout_min)
+    return int(await get_num(session, "task_timeout_min")) or 60
+
+
 def started_clock(sub: Submission) -> datetime:
     """С какого момента идёт таймер на задание: старт, возврат на доработку или решение по этапу."""
     return max(sub.started_at, sub.revision_at or sub.started_at, sub.gate_ok_at or sub.started_at)
@@ -1534,13 +1544,16 @@ def started_clock(sub: Submission) -> datetime:
 
 async def expire_overdue(session: AsyncSession) -> tuple[list[Submission], list[Submission]]:
     """Возвращает (кому напомнить, что просрочено). Вызывается планировщиком раз в минуту."""
-    timeout = int(await get_num(session, "task_timeout_min")) or 60
+    general = int(await get_num(session, "task_timeout_min")) or 60
     now = utcnow()
-    res = await session.execute(select(Submission).where(Submission.status == "in_progress"))
+    subs = list((await session.execute(select(Submission).where(Submission.status == "in_progress"))).scalars())
+    ids = {s.task_id for s in subs}
+    own = dict((await session.execute(select(Task.id, Task.timeout_min).where(Task.id.in_(ids)))).all()) if ids else {}
     remind, expired = [], []
-    for sub in res.scalars():
+    for sub in subs:
         if sub.gate_step is not None:  # ждёт проверки этапа — не его вина, таймер стоит
             continue
+        timeout = own.get(sub.task_id) or general  # у задания может быть свой таймер
         age = now - started_clock(sub)
         if age >= timedelta(minutes=timeout):
             sub.status = "expired"
@@ -2054,7 +2067,7 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "min_quality", "ac_url", "ac_text", "ac_texts", "steps")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "min_quality", "ac_url", "ac_text", "ac_texts", "steps", "timeout_min")
 
 BOT_USERNAME = ""  # заполняется при запуске (bot.get_me) — для ссылки на бота в шаблонах
 

@@ -24,15 +24,15 @@ log = logging.getLogger(__name__)
 async def check_submissions(bot: Bot, sessionmaker: async_sessionmaker) -> None:
     async with sessionmaker() as session:
         remind, expired = await S.expire_overdue(session)
-        timeout = int(await S.get_num(session, "task_timeout_min")) or 60
-        titles = {}
+        titles, timeouts = {}, {}
         for sub in remind + expired:
             if sub.task_id not in titles:
                 task = await session.get(Task, sub.task_id)
                 titles[sub.task_id] = task.title if task else ""
+                timeouts[sub.task_id] = await S.timeout_for(session, task)  # свой таймер задания или общий
         await session.commit()
     for sub in remind:
-        left = max(1, timeout - int((utcnow() - S.started_clock(sub)).total_seconds() // 60))
+        left = max(1, timeouts[sub.task_id] - int((utcnow() - S.started_clock(sub)).total_seconds() // 60))
         await send_safe(bot, sub.user_id, T.REMIND_TASK.format(title=h(titles[sub.task_id]), left=left), sessionmaker=sessionmaker)
     for sub in expired:
         await send_safe(bot, sub.user_id, T.TASK_EXPIRED.format(title=h(titles[sub.task_id])), sessionmaker=sessionmaker)

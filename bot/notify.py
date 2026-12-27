@@ -300,7 +300,7 @@ async def revision(bot: Bot, session, sessionmaker: async_sessionmaker, sub: Sub
     task = await session.get(Task, sub.task_id)
     steps = await S.get_steps(session, task)
     step = steps[sub.revision_step] if sub.revision_step is not None and sub.revision_step < len(steps) else None
-    minutes = int(await S.get_num(session, "task_timeout_min")) or 60
+    minutes = await S.timeout_for(session, task)
     text = T.REVISION.format(title=h(task.title), n=(sub.revision_step or 0) + 1, step=h(step.title if step else ""),
                              note=h(sub.revision_note or ""), minutes=minutes)
     btn = webapp_button("✏️ Переделать этап", "work")
@@ -346,7 +346,7 @@ async def gate_result(bot: Bot, session, sessionmaker, sub: Submission, ok: bool
     steps = await S.get_steps(session, task)
     pos = sub.step_index - 1 if ok else sub.step_index
     st = steps[pos] if 0 <= pos < len(steps) else None
-    minutes = int(await S.get_num(session, "task_timeout_min")) or 60
+    minutes = await S.timeout_for(session, task)
     head = (T.GATE_OK.format(n=pos + 1, step=h(st.title if st else ""), minutes=minutes) if ok else
             T.GATE_REDO.format(n=pos + 1, step=h(st.title if st else ""), note=h(sub.gate_note or ""), minutes=minutes))
     text, markup = await step_message(session, sub, task)
