@@ -333,7 +333,26 @@ const UID = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUns
 const cacheKey = (p) => `tb:c:${UID}:${p}`;
 function cacheGet(p, maxAge = 7 * 864e5) { try { const v = JSON.parse(localStorage.getItem(cacheKey(p)) || 'null'); return v && Date.now() - v.t < maxAge ? v.d : null; } catch (e) { return null; } }
 function cacheSet(p, d) { try { localStorage.setItem(cacheKey(p), JSON.stringify({ t: Date.now(), d })); } catch (e) {} }
+// длина текста отзыва — как считает сервер: буквы и цифры, между словами один пробел, от 25 знаков
+const TEXT_MIN = 25;
+const textLen = (t) => String(t || '').toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}_]+/gu, ' ').trim().length;
+// что не так с полем задания — по ответу сервера {error: 'bad_field', field, ...}
+const FIELD_ERR = { title: 'Название пустое — напиши, что нужно сделать', category: 'Выбери сферу или впиши свою',
+  price: 'Цена — число больше 0, например 150', steps: 'Проверь этапы: у каждого нужно название (от 1 до 30 этапов)',
+  step_link: 'Ссылка в этапе должна начинаться с https:// — без пробелов и подписей',
+  ac_url: 'Ссылка должна начинаться с https:// — только ссылка, без названия и пробелов',
+  duration_min: 'Сколько минут займёт — от 1 до 600', daily_limit: 'Лимит в день — от 0 до 100 000', total_limit: 'Сколько человек нужно — от 0 до 1 000 000',
+  repeat_hours: 'Повтор — от 0 до 8760 часов', min_seconds: 'Защита от спешки — от 0 до 86 400 секунд', per_user_limit: 'Сколько раз один человек — от 0 до 1000',
+  hold_days: 'Удержание оплаты — от 0 до 14 дней', min_quality: 'Качество исполнителя — от 0 до 100%', review_days: 'Срок проверки — от 1 до 10 дней',
+  cd_hours: 'Отлёжка — от 0 до 1440 часов', city_radius: 'Выбери радиус города из списка', min_level: 'Выбери уровень из списка' };
+function fieldErr(d) {
+  if (d.field === 'ac_texts') return d.max ? `Текстов отзывов больше ${d.max} — раздели на два задания`
+    : `Текст ${(d.index ?? 0) + 1}${d.text ? ` («${d.text.slice(0, 30)}…»)` : ''} слишком короткий — нужно хотя бы два предложения, от ${d.min || TEXT_MIN} знаков`;
+  if (d.field === 'bulk_links') return d.max ? `Не больше ${d.max} ссылок за раз` : `Не похоже на ссылку: «${d.bad || ''}» — каждая ссылка с https://, по одной в строке`;
+  return FIELD_ERR[d.field] || 'Проверь поля формы';
+}
 function errText(data) {
+  if (data.error === 'bad_field' && data.field) return fieldErr(data);
   if (data.error === 'take_blocked') return `Слишком много отказов за сутки. Брать задания можно ${untilTxt(data.until)}`;
   return data.error === 'too_fast' ? `Слишком быстро: подожди ещё ${data.sec} сек` : data.error === 'crypto_failed' ? (data.hint || `CryptoBot ответил: ${data.reason}`) : data.error === 'task_has_pending' ? `Сначала проверь ${data.count} ${plural(data.count, 'отчёт', 'отчёта', 'отчётов')} по этому заданию` : (ERR[data.error] || 'Что-то пошло не так');
 }
@@ -1060,6 +1079,7 @@ async function viewStaff() {
   const on = document.querySelector('#stabs .chip.on'); if (on) { const row = on.parentElement; row.scrollLeft = Math.max(0, on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2); }
   document.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches(); acNowPoll(); navCounts(state.staffTab === 'overview');
   const chips = document.querySelector('.chips .on'); if (chips) chips.scrollIntoView({ inline: 'center', block: 'nearest' });
+  const fc = document.querySelector('[data-action="st-filter"].on'); if (fc) fc.parentElement.scrollLeft = Math.max(0, fc.offsetLeft - 16);
 }
 async function staffUsers() {
   const q = state.userQuery || '';
@@ -1321,13 +1341,14 @@ async function staffOverview(me) {
     [s.pending_reviews, ad ? 'Мои отчёты на проверке' : 'Отчёты на проверке', 'принять, вернуть или отклонить', '#/staff/reviews', 'mine'],
     [ad && s.pending_reviews_managers, 'Отчёты у менеджеров', 'проверяют они, можешь помочь', '#/staff/reviews', 'managers'],
     [s.holds_check, 'Удержание: отзыв на месте?', 'исполнители прислали свежие скрины', '#/staff/holds'],
+    [s.texts_out, 'Кончились тексты отзывов', 'задания скрыты из ленты — добавь тексты, если нужно ещё', '#/staff/tasks', 'st:notexts'],
     [ad && s.pending_withdrawals, 'Заявки на вывод', 'отправить деньги', '#/staff/payouts'],
     [s.unread, 'Новые сообщения', 'чаты с исполнителями', '#/chats'],
     [ad && s.open_tickets, 'Обращения в поддержку', 'баги, вопросы и жалобы', '#/staff/support'],
     [ad && s.pending_ratings, 'Оценки менеджеров', 'принять или отклонить', '#/staff/ratings'],
   ].filter((x) => x[0]);
   return `<a class="card row" href="#/staff/search" style="text-decoration:none;gap:10px;padding:12px 16px;color:var(--mute)">${SEARCH_ICON}<span class="small">Найти: имя, @ник, ID, № задания или отчёта</span></a>
-  <div class="card col" style="gap:0;padding:14px 16px 6px"><h2 style="padding-bottom:4px">${todo.length ? 'Ждёт твоего решения' : 'Всё разобрано'}</h2>${todo.length ? `<div class="list">${todo.map(([n, l, sub, h, rv]) => `<a class="row todo" href="${h}"${rv ? ` data-action="todo-rv" data-v="${rv}"` : ''}><span class="cnt">${n}</span><span class="col" style="gap:1px;flex:1;min-width:0"><b>${l}</b><span class="tiny muted">${sub}</span></span>${ICON.next}</a>`).join('')}</div>` : '<span class="small muted" style="padding-bottom:10px">Новых отчётов, заявок и сообщений нет</span>'}</div>
+  <div class="card col" style="gap:0;padding:14px 16px 6px"><h2 style="padding-bottom:4px">${todo.length ? 'Ждёт твоего решения' : 'Всё разобрано'}</h2>${todo.length ? `<div class="list">${todo.map(([n, l, sub, h, rv]) => `<a class="row todo" href="${h}"${rv ? ` data-action="${rv.startsWith('st:') ? 'todo-st' : 'todo-rv'}" data-v="${rv.replace(/^st:/, '')}"` : ''}><span class="cnt">${n}</span><span class="col" style="gap:1px;flex:1;min-width:0"><b>${l}</b><span class="tiny muted">${sub}</span></span>${ICON.next}</a>`).join('')}</div>` : '<span class="small muted" style="padding-bottom:10px">Новых отчётов, заявок и сообщений нет</span>'}</div>
   <a class="btn wide" href="#/staff/task/new">Создать задание</a>
   <details class="grp"><summary><span class="col" style="gap:2px"><b>${ad ? 'Мои показатели как автора' : 'Мои показатели'}</b><span class="tiny muted">принято ${m.approved} · отклонено ${m.rejected}${m.rating ? ' · ★ ' + m.rating.toFixed(1) : ''} · активных заданий ${s.active_tasks}</span></span><span class="chev">${ICON.down}</span></summary><div class="col" style="gap:8px;padding-top:12px">
     <div class="row between small"><span class="muted">Доля принятых</span><b>${m.approve_rate != null ? m.approve_rate + '%' : '—'}</b></div>
@@ -1420,8 +1441,8 @@ function funnelHtml(f) {
     ${f.map((x, i) => { const p = Math.round((x.reached / top) * 100); return `<div class="col" style="gap:4px"><div class="row between small"><span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${i < f.length - 1 ? `<span class="mono" style="color:var(--accent)">${String(i + 1).padStart(2, '0')}</span> ` : ''}${esc(x.title)}</span><span><b>${x.reached}</b> <span class="muted">${p}%</span></span></div><div class="meter"><i style="width:${p}%"></i></div></div>`; }).join('')}
     ${funnelDrop(f)}</div>`;
 }
-const VSTATUS = { active: ['опубликовано', 'ok'], review: ['на проверке', 'wait'], done: ['выполнено', ''], draft: ['черновик', 'wait'], archived: ['архив', ''] };
-const ST_FILTERS = [['all', 'Все', (t) => t.status !== 'archived'], ['active', 'Опубликовано', (t) => t.view_status === 'active'], ['review', 'На проверке', (t) => t.stats.pending > 0 && t.status !== 'archived'],
+const VSTATUS = { active: ['опубликовано', 'ok'], review: ['на проверке', 'wait'], texts_out: ['нет текстов', 'bad'], done: ['выполнено', ''], draft: ['черновик', 'wait'], archived: ['архив', ''] };
+const ST_FILTERS = [['all', 'Все', (t) => t.status !== 'archived'], ['active', 'Опубликовано', (t) => t.view_status === 'active'], ['review', 'На проверке', (t) => t.stats.pending > 0 && t.status !== 'archived'], ['notexts', 'Кончились тексты', (t) => t.view_status === 'texts_out'],
   ['done', 'Выполнено', (t) => t.view_status === 'done'], ['draft', 'Черновики', (t) => t.status === 'draft'], ['arch', 'Архив', (t) => t.status === 'archived']];
 // чьи задания (админ): мои / менеджеров / конкретного менеджера / все
 const ownerOk = (t, v) => v === 'all' ? true : v === 'mine' ? !(t.owner && t.owner.is_manager) : v === 'managers' ? !!(t.owner && t.owner.is_manager) : !!(t.owner && String(t.owner.id) === String(v));
@@ -1441,10 +1462,11 @@ function staffTaskCard(t, me, inTitleGroup) {
   const copyBtn = (v, label) => `<button class="btn link" style="height:26px;padding:0 2px;font-size:12.5px;flex:0 0 auto" data-action="copy" data-v="${esc(v)}" aria-label="${label}">Копировать</button>`;
   return `<a class="card col tcard" style="gap:8px;text-decoration:none" href="#/staff/task/${t.id}">
     <div class="row between" style="gap:8px;align-items:flex-start"><div class="col" style="gap:2px;min-width:0"><span class="mono tiny" style="color:var(--accent)">№ ${t.id}</span><b style="min-width:0;overflow-wrap:anywhere">${inTitleGroup ? (t.city ? esc(t.city) + radTxt(t.city_radius) : 'Без города') : esc(t.title)}</b></div>
-      <span class="row" style="gap:4px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">${t.view_status === 'review' ? `<span class="tag wait">на проверке · ${pend}</span>` : `<span class="tag ${cls}">${lbl}</span>`}${pend && t.view_status !== 'review' ? `<span class="tag wait">${pend} ждут</span>` : ''}</span></div>
+      <span class="row" style="gap:4px;flex:0 1 auto;max-width:50%;flex-wrap:wrap;justify-content:flex-end">${t.view_status === 'review' ? `<span class="tag wait">на проверке · ${pend}</span>` : `<span class="tag ${cls}">${lbl}</span>`}${pend && t.view_status !== 'review' ? `<span class="tag wait">${pend} ждут</span>` : ''}</span></div>
     <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}<b style="color:var(--ink)">${rub(t.price)}</b> · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${t.steps.some((x) => x.gate) ? ' (approve)' : ''}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
     ${links.length ? `<div class="row" style="gap:8px;align-items:center;min-width:0"><span class="tiny" style="flex:0 0 auto">🔗</span><span class="small" data-link="${esc(links[0])}" style="color:var(--accent);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(shortUrl(links[0]))}${links.length > 1 ? ` <span class="muted">+${links.length - 1}</span>` : ''}</span>${copyBtn(links[0], 'Скопировать ссылку')}</div>` : ''}
     ${texts.length ? `<div class="row" style="gap:8px;align-items:flex-start;min-width:0"><span class="tiny" style="flex:0 0 auto;padding-top:2px">✍️</span><span class="small" style="color:var(--ink2);min-width:0;flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${t.texts ? `<b>Тексты ${t.texts.free} из ${t.texts.total}</b> · ` : texts.length > 1 ? `<b>${texts.length} ${plural(texts.length, 'текст', 'текста', 'текстов')}</b> · ` : ''}${esc(texts[0])}</span>${copyBtn(texts[0], 'Скопировать текст')}</div>` : ''}
+    ${t.view_status === 'texts_out' ? `<div class="col" style="gap:8px;background:#FDE4E4;border-radius:12px;padding:10px 12px"><span class="small" style="color:#9F1C1C;line-height:1.4"><b>Тексты отзывов закончились</b> — задание скрыто из ленты. Нужно ещё отзывов — добавь тексты.</span><button class="btn soft" style="height:38px;font-size:13.5px" data-action="tc-texts" data-id="${t.id}">Добавить тексты</button></div>` : ''}
     <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span>${t.cd_hours ? `<span>Отлёжка ${cdPeriod(t.cd_hours)}</span>` : ''}</div>${funnelDrop(t.funnel)}
     <div class="row" style="gap:8px;border-top:1px solid var(--line);padding-top:8px">${t.stats.taken ? `<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="goto" data-h="#/staff/reports/${t.id}">Отчёты · ${t.stats.taken}</button>` : ''}<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="tc-arch" data-id="${t.id}">${t.status === 'archived' ? 'Вернуть' : 'В архив'}</button><button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px;color:var(--warn)" data-action="tc-del" data-id="${t.id}">Удалить</button></div></a>`;
 }
@@ -2155,7 +2177,7 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
   state.templates = tpls.templates;
   state.fee = list.fee;
   state.edit = { id, isNew, steps: t.steps.map((s) => ({ ...s, proof: s.proof || s.proof_type || 'photo' })), status: t.status, gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? 200, minLevel: t.min_level || 0, minQ: t.min_quality || 0, texts: (t.ac_texts && t.ac_texts.length ? [...t.ac_texts] : t.ac_text ? [t.ac_text] : ['']), rdays: t.review_days || null, hold: t.hold_days || 0, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title', cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category,
-    step: isNew ? (startStep ?? 0) : 1, tpl: tplMode || null };
+    step: isNew ? (startStep ?? 0) : (state.editStepNext || 1), tpl: tplMode || null }; state.editStepNext = 0;
   const draft = isNew && startStep == null && !tplMode ? draftLoad() : null;
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
   const num = (k, label, hint) => `<label class="f">${label}<input type="number" inputmode="numeric" id="f_${k}" value="${esc(t[k])}" min="0"><span class="hint">${hint}</span></label>`;
@@ -2357,7 +2379,7 @@ function quickCheck(d) {
   if (!d.category) errs.push(['category', 'Выбери сферу или впиши свою']);
   if (!d.steps[0].instruction) errs.push(['instruction', 'Без инструкции исполнитель не поймёт, что делать']);
   if (d.ac_url && !/^(https?:\/\/|t\.me\/|tg:\/\/)\S+$/i.test(d.ac_url)) errs.push(['link', 'Ссылка должна начинаться с https://']);
-  const sh = d.ac_texts.find((x) => x.replace(/[^\p{L}\p{N}]+/gu, '').length < 20); if (sh) errs.push(['texts', `Слишком короткий текст: «${sh.slice(0, 30)}» — нужно хотя бы одно-два предложения`]);
+  const sh = d.ac_texts.find((x) => textLen(x) < TEXT_MIN); if (sh) errs.push(['texts', `Слишком короткий текст: «${sh.slice(0, 30)}» — нужно хотя бы два предложения, от ${TEXT_MIN} знаков`]);
   if (!(parseFloat(String(d.price).replace(',', '.')) > 0)) errs.push(['price', 'Укажи сумму для исполнителя']);
   errs.forEach(([k, m]) => { const el = document.querySelector(`[data-qerr="${k}"]`); if (el) el.textContent = m; });
   if (errs.length) { const inp = document.getElementById('q_' + errs[0][0]); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus({ preventScroll: true }); } haptic('err'); }
@@ -2424,8 +2446,8 @@ function wizCheck(n) {
     syncTexts();
     const au = v('ac_url').trim(), tx = state.edit.texts.map((x) => x.trim()).filter(Boolean);
     if (au && !/^(https?:\/\/|t\.me\/|tg:\/\/)\S+$/i.test(au)) errs.push(['ac_url', 'Ссылка должна начинаться с https://']);
-    const short = tx.findIndex((x) => x.replace(/[^\p{L}\p{N}]+/gu, '').length < 20);
-    if (short >= 0) errs.push(['ac_texts', `Текст ${state.edit.texts.findIndex((x) => x.trim() === tx[short]) + 1} слишком короткий — нужно хотя бы одно-два предложения`]);
+    const short = tx.findIndex((x) => textLen(x) < TEXT_MIN);
+    if (short >= 0) errs.push(['ac_texts', `Текст ${state.edit.texts.findIndex((x) => x.trim() === tx[short]) + 1} слишком короткий — нужно хотя бы два предложения, от ${TEXT_MIN} знаков`]);
   }
   errs.forEach(([k, m]) => setErr(k, m));
   return errs.length ? errs[0][0] : null;
@@ -2617,7 +2639,7 @@ async function saveTask(btn) {
     if (e.isNew) draftDrop();
     haptic('ok'); toast(r.created > 1 ? `Создано ${r.created} ${plural(r.created, 'задание', 'задания', 'заданий')}` : e.isNew ? (e.status === 'active' ? 'Опубликовано. Задание уже в ленте' : 'Сохранено в черновики') : 'Сохранено');
     state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff';
-  } catch (err) { btn.disabled = false; if (err.data && err.data.field) { const k = err.data.field, s = ['price', 'total_limit', 'duration_min'].includes(k) ? 3 : ['title', 'category'].includes(k) ? 1 : ['steps', 'step_link', 'bulk_links', 'bulk_step', 'ac_url', 'ac_text', 'ac_texts'].includes(k) ? 2 : ['daily_limit', 'min_seconds', 'repeat_hours', 'per_user_limit', 'hold_days', 'min_quality'].includes(k) ? 4 : e.step; e.step = s; drawWiz(); if (s === 4) openGrp(k); } }
+  } catch (err) { btn.disabled = false; if (err.data && err.data.field) { const k = err.data.field, s = ['price', 'total_limit', 'duration_min'].includes(k) ? 3 : ['title', 'category'].includes(k) ? 1 : ['steps', 'step_link', 'bulk_links', 'bulk_step', 'ac_url', 'ac_text', 'ac_texts'].includes(k) ? 2 : ['daily_limit', 'min_seconds', 'repeat_hours', 'per_user_limit', 'hold_days', 'min_quality'].includes(k) ? 4 : e.step; e.step = s; drawWiz(); if (s === 4) openGrp(k); setErr(k === 'ac_text' ? 'ac_texts' : k, fieldErr(err.data)); } }
 }
 
 // ---------------------------------------------------------------- события
@@ -2627,7 +2649,7 @@ document.addEventListener('click', async (e) => {
     if (/^https:\/\/t\.me\//.test(L) && tg && tg.openTelegramLink) tg.openTelegramLink(L); else if (tg && tg.openLink) tg.openLink(L); else window.open(L, '_blank'); return; }
   const el = e.target.closest('[data-action]'); if (!el) return;
   const act = el.dataset.action;
-  if (el.tagName === 'A' && act !== 'stab' && act !== 'todo-rv') return;
+  if (el.tagName === 'A' && act !== 'stab' && act !== 'todo-rv' && act !== 'todo-st') return;
   e.preventDefault();
   try {
     if (act === 'cat') { state.cat = el.dataset.cat; haptic(); drawTaskList(); }
@@ -2787,7 +2809,7 @@ document.addEventListener('click', async (e) => {
       el.disabled = true;
       try { await api('/api/staff/tasks', { method: 'POST', body: d }); haptic('ok'); toast(d.status === 'active' ? 'Опубликовано. Задание уже в ленте' : 'Сохранено в черновики');
         document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff'; }
-      catch (e2) { el.disabled = false; if (e2.data && e2.data.field) { const k = { steps: 'instruction', step_link: 'link', ac_url: 'link', ac_texts: 'texts', total_limit: 'total' }[e2.data.field] || e2.data.field; const x = document.querySelector(`[data-qerr="${k}"]`); if (x) x.textContent = 'Проверь это поле'; } } }
+      catch (e2) { el.disabled = false; if (e2.data && e2.data.field) { const k = { steps: 'instruction', step_link: 'link', ac_url: 'link', ac_texts: 'texts', total_limit: 'total' }[e2.data.field] || e2.data.field; const x = document.querySelector(`[data-qerr="${k}"]`); if (x) { x.textContent = fieldErr(e2.data); x.scrollIntoView({ block: 'center', behavior: 'smooth' }); } } } }
     else if (act === 'wtotal') { document.getElementById('f_total_limit').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
     else if (act === 'wdur') { document.getElementById('f_duration_min').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
     else if (act === 'gate-sw') { syncSteps(); const st = state.edit.steps[+el.dataset.i]; st.gate = !st.gate; drawSteps(); haptic(); draftSave(); toast(st.gate ? 'Approve включён: следующий этап — после твоего «ок»' : 'Approve выключен'); }
@@ -2829,6 +2851,8 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tx-del') { syncTexts(); state.edit.texts.splice(+el.dataset.i, 1); drawTexts(); draftSave(); drawAcHint(); }
     else if (['ac-set', 'ac-wait', 'ac-limit', 'ac-sim'].includes(act)) { const key = { 'ac-set': 'mode', 'ac-wait': 'wait', 'ac-limit': 'limit', 'ac-sim': 'similarity' }[act];
       await api('/api/staff/autocheck/agent', { body: { [key]: el.dataset.v } }); state.acOpen = true; haptic('ok'); viewStaff(); }
+    else if (act === 'todo-st') { state.stFilter = el.dataset.v; state.staffTab = 'tasks'; location.hash = el.getAttribute('href'); }
+    else if (act === 'tc-texts') { state.editStepNext = 2; location.hash = '#/staff/task/' + el.dataset.id; }
     else if (act === 'todo-rv') { state.rview = el.dataset.v; state.rmgr = ''; state.rworker = ''; state.reviewsKind = 'submitted'; location.hash = el.getAttribute('href'); }
     else if (act === 'racf') { state.racf = el.dataset.v; haptic(); rvRedraw(); }
     else if (act === 'ac-one') { el.disabled = true;

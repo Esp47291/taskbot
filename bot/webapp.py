@@ -1016,18 +1016,36 @@ def left_slots(t: Task, st: dict) -> int | None:
     return max(0, t.total_limit - st["slots"])
 
 
-def view_status(t: Task, st: dict) -> str:
+def view_status(t: Task, st: dict, texts: dict | None = None) -> str:
     """Для панели: опубликованное, но разобранное задание — «на проверке», пока есть непроверенные отчёты,
-    и «выполнено», когда проверены все."""
+    и «выполнено», когда проверены все. Кончились тексты отзыва — задание скрыто из ленты: «texts_out»;
+    а если каждый текст уже принят и ничего не ждёт проверки — заказ отработан, «выполнено»."""
     if t.status != "active":
         return t.status
     if left_slots(t, st) == 0:
         return "review" if st["pending"] else "done"
+    if texts and texts["total"] and texts["free"] == 0:
+        if st["approved"] >= texts["total"] and not st["pending"] and not st["in_work"]:
+            return "done"
+        return "texts_out"
     return "active"
+
+
+async def texts_out_count(session, owner: int | None) -> int:
+    """Сколько опубликованных заданий спрятано из ленты, потому что кончились тексты отзыва (для «Главной»)."""
+    q = select(Task).where(Task.status == "active", Task.ac_texts != "")
+    if owner is not None:
+        q = q.where(Task.created_by == owner)
+    n = 0
+    for t in (await session.execute(q)).scalars():
+        if S.text_pool(t) and view_status(t, await S.task_stats(session, t.id), await S.texts_state(session, t)) == "texts_out":
+            n += 1
+    return n
 
 
 async def staff_task_json(session, t: Task) -> dict:
     st = await S.task_stats(session, t.id)
+    texts = await S.texts_state(session, t) if S.text_pool(t) else None
     owner = await session.get(User, t.created_by) if t.created_by else None
     return {
         "id": t.id, "title": t.title, "category": t.category, "description": t.description,
@@ -1035,9 +1053,9 @@ async def staff_task_json(session, t: Task) -> dict:
         "total_limit": t.total_limit, "repeat_hours": t.repeat_hours, "min_seconds": t.min_seconds,
         "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0, "icon_id": t.icon_id, "icon_url": icon_url(t.icon_id),
         "funnel": await S.step_funnel(session, t),
-        "status": t.status, "view_status": view_status(t, st), "left": left_slots(t, st),
+        "status": t.status, "view_status": view_status(t, st, texts), "left": left_slots(t, st),
         "review_days": t.review_days, "review_days_eff": await S.review_days_for(session, t), "hold_days": t.hold_days or 0, "min_quality": t.min_quality or 0, "ac_url": t.ac_url or "", "ac_text": t.ac_text or "",
-        "ac_texts": S.text_pool(t) or ([t.ac_text] if t.ac_text else []), "texts": await S.texts_state(session, t) if S.text_pool(t) else None,
+        "ac_texts": S.text_pool(t) or ([t.ac_text] if t.ac_text else []), "texts": texts,
         "cd_hours": t.cd_hours, "cd_scope": t.cd_scope or "title",
         "owner": {"id": owner.id, "name": owner.full_name or "Менеджер", "is_manager": owner.role == "manager"} if owner else None,
         "steps": await steps_json(session, t), "stats": st,
@@ -1067,6 +1085,7 @@ async def staff_summary(request: web.Request) -> web.Response:
         "unread": await S.unread_count(session, user, settings.admin_ids),
         "gates": len(await S.gates_waiting(session, owner)),
         "me": await S.manager_stats(session, user.id),
+        "texts_out": await texts_out_count(session, owner),
     }
     _money_stats(out["me"])
     if request["is_admin"]:
@@ -1111,14 +1130,14 @@ def _validate_task(data: dict, partial: bool) -> dict:
         if raw is None:
             raw = [data.get("ac_text")] if str(data.get("ac_text") or "").strip() else []
         if not isinstance(raw, list) or len(raw) > 100:
-            raise ApiError("bad_field", 400, field="ac_texts")
+            raise ApiError("bad_field", 400, field="ac_texts", max=100)
         texts, seen = [], set()
         for i, t in enumerate(raw):
             t = str(t or "").strip()[:2000]
             if not t:
                 continue
-            if len(RC.norm_text(t)) < RC.TEXT_MIN:
-                raise ApiError("bad_field", 400, field="ac_texts", index=i)
+            if len(RC.norm_text(t)) < RC.TEXT_MIN:  # «Супер кафе всем советую» — короче 25 знаков
+                raise ApiError("bad_field", 400, field="ac_texts", index=i, min=RC.TEXT_MIN, text=t[:40])
             if RC.norm_text(t) not in seen:
                 seen.add(RC.norm_text(t))
                 texts.append(t)

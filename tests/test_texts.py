@@ -63,6 +63,9 @@ async def test_text_pool_rotation():
                                              "copy_text": T1}]}
         st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_texts": [T1, "коротко"]})
         assert st == 400 and r["field"] == "ac_texts" and r["index"] == 1
+        assert r["min"] == RC.TEXT_MIN and r["text"] == "коротко"  # телефон напишет, какой текст и сколько нужно
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_texts": [T1 + str(i) for i in range(101)]})
+        assert st == 400 and r["field"] == "ac_texts" and r["max"] == 100
         st, r = await call(MAN, "POST", "/api/staff/tasks", json={**base, "ac_url": ORG, "ac_texts": [T1, T2, T3, T2]})
         assert st == 200 and r["task"]["ac_texts"] == [T1, T2, T3] and r["task"]["texts"] == {"total": 3, "free": 3}
         tid = r["task"]["id"]
@@ -104,11 +107,20 @@ async def test_text_pool_rotation():
         await SCH.texts_out(bot, sm)
         await SCH.texts_out(bot, sm)
         assert sum("закончились тексты отзыва" in x for x in tg.texts_to(MAN)) == 1
+        # в панели это видно: метка «тексты закончились» и пункт на «Главной»
+        _, t = await call(MAN, "GET", f"/api/staff/tasks/{tid}")
+        assert t["task"]["view_status"] == "texts_out"
+        _, sm_ = await call(MAN, "GET", "/api/staff/summary")
+        assert sm_["texts_out"] == 1
         # менеджер добавил текст — задание снова открыто
         st, _ = await call(MAN, "POST", f"/api/staff/tasks/{tid}", json={"ac_url": ORG, "ac_texts": [T1, T2, T3,
                            "Хорошее место для завтрака, омлет пышный, кофе свежий, обслуживание быстрое"]})
         assert st == 200
         assert tid in await feed_ids(B)
+        _, t = await call(MAN, "GET", f"/api/staff/tasks/{tid}")
+        assert t["task"]["view_status"] == "active"
+        _, sm_ = await call(MAN, "GET", "/api/staff/summary")
+        assert sm_["texts_out"] == 0
     finally:
         await client.close()
         await engine.dispose()
@@ -148,6 +160,49 @@ async def test_texts_without_link_and_hold_failed_frees_slot():
             await s.commit()
         st, r = await call(B, "POST", f"/api/tasks/{tid}/start", json={})
         assert st == 200 and r["current"]["my_text"] == T2
+    finally:
+        await client.close()
+        await engine.dispose()
+
+
+async def test_texts_used_and_accepted_is_done():
+    """Все тексты разобраны: пока что-то ждёт проверки — «тексты закончились», все приняты — «выполнено»."""
+    settings.ADMIN_IDS = str(ADMIN)
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=FakeSession()), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+    try:
+        for u in (ADMIN, MAN, A, B):
+            await call(u, "GET", "/api/me")
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN), "role": "manager"})
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={
+            "title": "Отзыв о кофейне", "category": "Отзывы", "price": "100", "status": "active", "min_seconds": 0,
+            "total_limit": 10, "ac_url": ORG, "ac_texts": [T1, T2],
+            "steps": [{"title": "Напиши отзыв", "instruction": "Опубликуй текст", "proof": "text"}]})
+        assert st == 200
+        tid = r["task"]["id"]
+        subs = []
+        for u in (A, B):
+            st, _ = await call(u, "POST", f"/api/tasks/{tid}/start", json={})
+            assert st == 200
+            await call(u, "POST", "/api/current/step", data=FormData({"text": "Опубликовал отзыв, вот ссылка"}))
+            async with sm() as s:
+                subs.append((await s.execute(select(Submission.id).where(Submission.user_id == u))).scalar_one())
+        _, t = await call(MAN, "GET", f"/api/staff/tasks/{tid}")
+        assert t["task"]["view_status"] == "texts_out" and t["task"]["left"] == 8  # мест ещё 8, а текстов нет
+        await call(MAN, "POST", f"/api/staff/reviews/{subs[0]}/approve", json={})
+        _, t = await call(MAN, "GET", f"/api/staff/tasks/{tid}")
+        assert t["task"]["view_status"] == "texts_out"  # второй ещё ждёт проверки
+        await call(MAN, "POST", f"/api/staff/reviews/{subs[1]}/approve", json={})
+        _, t = await call(MAN, "GET", f"/api/staff/tasks/{tid}")
+        assert t["task"]["view_status"] == "done"
+        _, sm_ = await call(MAN, "GET", "/api/staff/summary")
+        assert sm_["texts_out"] == 0
     finally:
         await client.close()
         await engine.dispose()
