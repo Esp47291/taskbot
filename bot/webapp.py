@@ -1048,7 +1048,7 @@ async def staff_task_json(session, t: Task) -> dict:
     texts = await S.texts_state(session, t) if S.text_pool(t) else None
     owner = await session.get(User, t.created_by) if t.created_by else None
     return {
-        "id": t.id, "title": t.title, "category": t.category, "description": t.description,
+        "id": t.id, "title": t.title, "staff_title": t.staff_title or "", "category": t.category, "description": t.description,
         "price": money(t.price), "duration_min": t.duration_min, "daily_limit": t.daily_limit,
         "total_limit": t.total_limit, "repeat_hours": t.repeat_hours, "min_seconds": t.min_seconds,
         "per_user_limit": t.per_user_limit, "gender": t.gender, "city": t.city, "city_radius": t.city_radius or 0, "min_level": t.min_level or 0, "icon_id": t.icon_id, "icon_url": icon_url(t.icon_id),
@@ -1146,6 +1146,8 @@ def _validate_task(data: dict, partial: bool) -> dict:
             raise ApiError("bad_field", 400, field="ac_url")
         out["ac_url"], out["ac_text"] = url, (texts[0] if texts else "")
         out["ac_texts"] = json.dumps(texts, ensure_ascii=False) if texts else ""
+    if "staff_title" in data:  # название для себя — можно пусто
+        out["staff_title"] = str(data.get("staff_title") or "").strip()[:128]
     for key, limit in (("title", 128), ("category", 64), ("description", 1500)):
         if key in data or not partial:
             val = str(data.get(key, "")).strip()[:limit]
@@ -1383,7 +1385,7 @@ async def review_json(session, sub: Submission) -> dict:
                        f"не чаще раза в {S.period_text(hit['rule'].hours)}")
     return {
         "id": sub.id, "status": sub.status, "reward": money(sub.reward),
-        "task": {"id": task.id, "title": task.title, "category": task.category, "description": task.description or "",
+        "task": {"id": task.id, "title": task.title, "staff_title": task.staff_title or "", "category": task.category, "description": task.description or "",
                  "city": task.city, "price": money(task.price),
                  "steps": [{"title": st.title, "instruction": st.instruction or "", "proof": st.proof_type} for st in tsteps]},
         "worker": {"id": worker.id, "name": worker.full_name, "username": worker.username,
@@ -1452,7 +1454,7 @@ def report_row(sub: Submission, task: Task, worker: User | None) -> dict:
     return {"id": sub.id, "status": sub.status, "gate": sub.gate_step is not None and sub.status == "in_progress",
             "hold": sub.hold_status, "ac": sub.autocheck, "reward": money(sub.reward),
             "date": iso(sub.reviewed_at or sub.submitted_at or sub.started_at),
-            "task": {"id": task.id, "title": task.title},
+            "task": {"id": task.id, "title": S.staff_name(task)},  # для панели — название для себя, если есть
             "worker": {"id": worker.id, "name": worker.full_name or "Исполнитель", "username": worker.username} if worker else None}
 
 
@@ -1471,7 +1473,7 @@ async def staff_task_reports(request: web.Request) -> web.Response:
     """Все, кто брал задание, и их отчёты."""
     session = request["session"]
     task = await _own_task(request, int(request.match_info["task_id"]))
-    return web.json_response({"task": {"id": task.id, "title": task.title},
+    return web.json_response({"task": {"id": task.id, "title": S.staff_name(task)},
                               "reports": await report_rows(session, None, Submission.task_id == task.id, limit=200)})
 
 
@@ -1517,13 +1519,13 @@ async def staff_search(request: web.Request) -> web.Response:
     if num is not None:
         tq = tq.where(Task.id == (num if small else -1))
     else:
-        tq = tq.where(Task.title.ilike(like) | Task.category.ilike(like) | Task.ac_url.ilike(like))
+        tq = tq.where(Task.title.ilike(like) | Task.staff_title.ilike(like) | Task.category.ilike(like) | Task.ac_url.ilike(like))
     tasks = (await session.execute(tq.order_by(Task.id.desc()).limit(10))).scalars().all()
     reports = await report_rows(session, own, Submission.id == num) if small else []
     return web.json_response({
         "people": [{"id": u.id, "name": u.full_name or "Без имени", "username": u.username, "role": u.role, "banned": u.is_banned}
                    for u in people],
-        "tasks": [{"id": t.id, "title": t.title, "status": t.status, "price": money(t.price)} for t in tasks],
+        "tasks": [{"id": t.id, "title": t.title, "staff_title": t.staff_title or "", "status": t.status, "price": money(t.price)} for t in tasks],
         "reports": reports})
 
 

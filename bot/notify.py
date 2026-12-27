@@ -56,7 +56,7 @@ async def new_report(bot: Bot, session, sub: Submission, task: Task, user: User)
     steps = await S.submission_steps(session, sub.id)
     photos = [s for s in steps if s.proof_file_id]
     caption = (
-        f"📥 <b>Новый отчёт #{sub.id}</b>\nЗадание: {h(task.title)} · {S.fmt_money(sub.reward)}\n"
+        f"📥 <b>Новый отчёт #{sub.id}</b>\nЗадание: {h(S.staff_name(task))} · {S.fmt_money(sub.reward)}\n"
         f"Исполнитель: {user_label(user)}\nЭтапов: {len(steps)} · скриншотов: {len(photos)}"
     )
     if sub.proof_text:
@@ -163,7 +163,7 @@ async def hold_check(bot: Bot, session, sub: Submission) -> None:
     state = ("Исполнитель прислал свежий скрин." if sub.hold_photo_id else "Исполнитель не прислал скрин за 2 дня.")
     if sub.hold_auto == "gone":
         state += " ⚠️ Бот не нашёл отзыв по ссылке."
-    text = T.HOLD_CHECK.format(title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker), state=state)
+    text = T.HOLD_CHECK.format(title=h(S.staff_name(task)), reward=S.fmt_money(sub.reward), worker=user_label(worker), state=state)
     btn = webapp_button("🔎 Проверить", "staff/holds")
     markup = _kb([btn]) if btn else None
     for chat in await report_recipients(session, task):
@@ -185,7 +185,7 @@ async def overdue_review(session, sub: Submission, days: float) -> tuple[str, In
     is_mgr = bool(owner and owner.role == "manager")
     hours = int((S.utcnow() - (sub.submitted_at or sub.started_at)).total_seconds() // 3600)
     text = T.REVIEW_OVERDUE.format(
-        title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker),
+        title=h(S.staff_name(task)), reward=S.fmt_money(sub.reward), worker=user_label(worker),
         manager=user_label(owner) if is_mgr else "твоё задание", sent=f"{S.to_local(sub.submitted_at or sub.started_at):%d.%m %H:%M}",
         hours=hours, days=f"{days:g}")
     rows = [[kb.ib("✅ Принять", f"sr:ok:{sub.id}"), kb.ib("❌ Отклонить", f"sr:no:{sub.id}")]]
@@ -322,11 +322,11 @@ async def step_check(bot: Bot, session, sub: Submission, task: Task, user: User,
     done = next((x for x in await S.submission_steps(session, sub.id) if x.position == sub.gate_step), None)
     if remind:
         minutes = int((S.utcnow() - sub.gate_at).total_seconds() // 60) if sub.gate_at else 0
-        text = T.GATE_REMIND.format(minutes=minutes, title=h(task.title), n=sub.gate_step + 1,
+        text = T.GATE_REMIND.format(minutes=minutes, title=h(S.staff_name(task)), n=sub.gate_step + 1,
                                     step=h(st.title if st else ""), worker=user_label(user))
     else:
         answer = f"\n{h(done.proof_text[:700])}\n" if done and done.proof_text else ""
-        text = T.GATE_CHECK.format(n=sub.gate_step + 1, total=len(steps), step=h(st.title if st else ""), title=h(task.title),
+        text = T.GATE_CHECK.format(n=sub.gate_step + 1, total=len(steps), step=h(st.title if st else ""), title=h(S.staff_name(task)),
                                    reward=S.fmt_money(sub.reward), worker=user_label(user), text=answer)
     markup = gate_kb(sub, task)
     for chat_id in await report_recipients(session, task):
@@ -362,7 +362,7 @@ async def relay_message(bot: Bot, session, sessionmaker: async_sessionmaker, msg
     open_chat = webapp_button("📱 Открыть чат", f"chat/{task.id}/{msg.worker_id}")
     markup = _kb([reply, open_chat])
     if from_worker:
-        text = f"💬 <b>Вопрос по заданию «{h(task.title)}»</b>\nот {user_label(sender)}:\n\n{h(msg.text or '📷 Фото')}"
+        text = f"💬 <b>Вопрос по заданию «{h(S.staff_name(task))}»</b>\nот {user_label(sender)}:\n\n{h(msg.text or '📷 Фото')}"
         photo = await photo_file(session, msg.photo_id)
         for uid in await S.thread_staff_ids(session, task, settings.admin_ids):
             if uid == sender.id:
@@ -417,7 +417,7 @@ async def new_ticket(bot: Bot, session, ticket, author: User, followup: str | No
     if ticket.task_id:
         task = await session.get(Task, ticket.task_id)
         if task:
-            lines.append(f"Задание: {h(task.title)}")
+            lines.append(f"Задание: {h(S.staff_name(task))}")
     lines.append("")
     lines.append(h(followup or ticket.text))
     markup = _kb([kb.ib("💬 Ответить", f"a:tans:{ticket.id}"), webapp_button("📱 В приложении", "staff/support")],
@@ -463,7 +463,7 @@ async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> N
         "found": T.AC_FOUND, "missing": T.AC_MISSING if sub.status != "approved" else T.AC_GONE,
         "hold_found": T.AC_HOLD_FOUND, "hold_missing": T.AC_HOLD_MISSING,
     }[kind]
-    text = head.format(title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker),
+    text = head.format(title=h(S.staff_name(task)), reward=S.fmt_money(sub.reward), worker=user_label(worker),
                        hours=hours, score=score, note=h(chk.note or ""),
                        where=RC.where(chk.platform), date=RC.date_line(chk, sub))
     rows = []
@@ -495,7 +495,7 @@ async def autocheck_one(bot: Bot, session, sessionmaker, chat: int, chk) -> None
     what = {"found": f"отзыв на месте {RC.where(chk.platform)}" + (f", совпадение {chk.score}%" if chk.score else ""),
             "missing": f"отзыв не найден {RC.where(chk.platform)}",
             "captcha": "не получилось, карты показали капчу"}.get(chk.result, "не получилось, страница не загрузилась")
-    text = T.AC_ONE.format(what=what, id=sub.id, title=h(task.title), reward=S.fmt_money(sub.reward), worker=user_label(worker),
+    text = T.AC_ONE.format(what=what, id=sub.id, title=h(S.staff_name(task)), reward=S.fmt_money(sub.reward), worker=user_label(worker),
                            note=h(chk.note or ""))
     rows = [[kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")]] if sub.status == "submitted" else []
     rows.append([webapp_button("📋 Открыть отчёт", f"staff/report/{sub.id}")])
@@ -531,7 +531,7 @@ async def autocheck_summary(bot: Bot, session, sessionmaker, batch, rows) -> Non
             continue
         hours = int((S.utcnow() - sub.submitted_at).total_seconds() // 3600) if sub.submitted_at else 0
         ago = f"{hours // 24} дн. назад" if hours >= 48 else f"{hours} ч назад" if hours else "только что"
-        lines.append(f"• №{task.id} «{h(task.title[:40])}» — {user_label(worker)}, сдал {ago}")
+        lines.append(f"• №{task.id} «{h(S.staff_name(task)[:40])}» — {user_label(worker)}, сдал {ago}")
     if lines:
         more = len(by["missing"]) - 15
         text += "\n\n<b>Не найдены:</b>\n" + "\n".join(lines) + (f"\n…и ещё {more}" if more > 0 else "")
@@ -544,4 +544,4 @@ async def texts_out(bot: Bot, session, task: Task) -> None:
     """Менеджеру: в задании кончились тексты отзыва — его больше никто не возьмёт."""
     btn = webapp_button("Добавить тексты", f"staff/task/{task.id}")
     for chat in await report_recipients(session, task):
-        await send_safe(bot, chat, T.TEXTS_OUT.format(title=h(task.title)), reply_markup=_kb([btn]) if btn else None)
+        await send_safe(bot, chat, T.TEXTS_OUT.format(title=h(S.staff_name(task))), reply_markup=_kb([btn]) if btn else None)

@@ -218,10 +218,9 @@ async def test_chat_sides_support_templates_admin(env):
     st, r = await call(MANAGER, "GET", "/api/me")
     assert r["is_staff"] and not r["is_admin"]
 
-    # шаблоны: встроенные + свой
+    # шаблоны: встроенных нет — только те, что сделали люди
     st, r = await call(MANAGER, "GET", "/api/staff/templates")
-    assert any(t["builtin"] and t["name"] == "Оценка одежды" for t in r["templates"])
-    assert all(t["hint"] and t["data"]["description"] for t in r["templates"] if t["builtin"])
+    assert st == 200 and r["templates"] == []
     st, r = await call(MANAGER, "POST", "/api/staff/templates", json={"name": "Мой опрос", "data": {"title": "Опрос", "price": "50", "steps": [{"title": "А", "proof": "text"}]}})
     assert st == 200
     st, r = await call(MANAGER, "GET", "/api/staff/templates")
@@ -317,3 +316,35 @@ async def test_welcome_bonus_api(env):
     assert me["balance"] == 20 and me["locked_bonus"] == 20
     st, me = await call(777, "GET", "/api/me")
     assert me["balance"] == 20  # второй вход не начисляет
+
+
+async def test_staff_title_only_for_staff(env):
+    """«Название для себя»: менеджер видит его в панели, поиске и сообщении о новом отчёте; исполнитель — никогда."""
+    call, tg, sm, client = env
+    for uid in (ADMIN, WORKER):
+        await call(uid, "GET", "/api/me")
+    st, r = await call(ADMIN, "POST", "/api/staff/tasks", json={
+        "title": "Отзыв о кофейне", "staff_title": "  Зерно — от Стёпы  ", "category": "Отзывы", "price": "100", "status": "active",
+        "min_seconds": 0, "steps": [{"title": "Написать отзыв", "proof": "text"}]})
+    assert st == 200 and r["task"]["staff_title"] == "Зерно — от Стёпы" and r["task"]["title"] == "Отзыв о кофейне"
+    tid = r["task"]["id"]
+    st, r = await call(WORKER, "GET", "/api/tasks")
+    assert r["categories"][0]["tasks"][0]["title"] == "Отзыв о кофейне" and "Стёпы" not in json.dumps(r, ensure_ascii=False)
+    st, r = await call(WORKER, "GET", f"/api/tasks/{tid}")
+    assert "Стёпы" not in json.dumps(r, ensure_ascii=False)
+    st, r = await call(ADMIN, "GET", "/api/staff/search?q=Стёпы")
+    assert [t["id"] for t in r["tasks"]] == [tid] and r["tasks"][0]["staff_title"] == "Зерно — от Стёпы"
+    # отчёт: в сообщении менеджеру и в списке отчётов — название для себя
+    await call(WORKER, "POST", f"/api/tasks/{tid}/start")
+    st, r = await call(WORKER, "POST", "/api/current/step", data=FormData({"text": "Готово, отзыв опубликован"}))
+    assert st == 200 and r["finished"]
+    assert any("Новый отчёт" in t and "Зерно — от Стёпы" in t for t in tg.texts_to(ADMIN))
+    st, r = await call(ADMIN, "GET", f"/api/staff/tasks/{tid}/reports")
+    assert r["task"]["title"] == "Зерно — от Стёпы" and r["reports"][0]["task"]["title"] == "Зерно — от Стёпы"
+    st, r = await call(WORKER, "GET", "/api/current")
+    assert "Стёпы" not in json.dumps(r, ensure_ascii=False)
+    # стёрли — в панели снова обычное название
+    st, r = await call(ADMIN, "POST", f"/api/staff/tasks/{tid}", json={"staff_title": "   "})
+    assert st == 200 and r["task"]["staff_title"] == ""
+    st, r = await call(ADMIN, "GET", f"/api/staff/tasks/{tid}/reports")
+    assert r["task"]["title"] == "Отзыв о кофейне"

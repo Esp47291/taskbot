@@ -67,6 +67,8 @@ class Task(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(128))
+    # «название для себя»: видят только менеджер и админ (в панели и в сообщениях бота), исполнители — нет
+    staff_title: Mapped[str] = mapped_column(String(128), default="")
     category: Mapped[str] = mapped_column(String(64), index=True)
     description: Mapped[str] = mapped_column(Text, default="")
     instruction: Mapped[str] = mapped_column(Text, default="")
@@ -498,6 +500,7 @@ def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker:
 
 MIGRATIONS_PG = [
     # колонки, появившиеся после первого релиза (create_all не добавляет их в существующие таблицы)
+    "ALTER TABLE tasks ADD COLUMN IF NOT EXISTS staff_title VARCHAR(128) NOT NULL DEFAULT ''",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS step_index INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE submissions ADD COLUMN IF NOT EXISTS worker_rating INTEGER",
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS gender VARCHAR(8)",

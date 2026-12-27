@@ -128,8 +128,7 @@ async def test_icon_field_tiktok_draft_and_template():
             assert "t.me/Jobinside_bot" in steps[0].instruction and "[[" in steps[1].instruction
             assert await S.seed_promo_task(s, ADMIN) is None  # второй раз не создаёт
         _, r = await call(MANAGER, "GET", "/api/staff/templates")
-        tpl = next(x for x in r["templates"] if x["name"] == "Ролик в TikTok о боте")
-        assert tpl["data"]["price"] == "300" and "t.me/Jobinside_bot" in tpl["data"]["steps"][1]["instruction"]
+        assert not any(x["name"] == "Ролик в TikTok о боте" for x in r["templates"])  # среди шаблонов его больше нет
     finally:
         S.BOT_USERNAME = ""
         await client.close()
