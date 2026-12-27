@@ -148,3 +148,91 @@ async def test_gate_flow():
     finally:
         await client.close()
         await engine.dispose()
+
+
+async def test_gate_hides_link_and_text_until_ok():
+    """Этап 1 с approve («скрин профиля»), этап 2 — отзыв: до «ок» менеджера исполнитель не видит ни ссылку
+    на заведение, ни свой текст — ни в приложении, ни в чате. После «ок» видит. Отклонили на проверке —
+    текст, который ему так и не показали, возвращается в пул."""
+    from bot.handlers.tasks import step_message
+    from bot.db import Task
+    settings.ADMIN_IDS = str(ADMIN)
+    settings.STAFF_CHAT_ID = None
+    engine = await fresh_engine()
+    sm = make_sessionmaker(engine)
+    tg = FakeSession()
+    client = TestClient(TestServer(W.create_app(Bot(TOKEN, session=tg), sm, TOKEN)))
+    await client.start_server()
+
+    async def call(uid, method, path, **kw):
+        resp = await client.request(method, path, headers={"X-Init-Data": init_data(uid)}, **kw)
+        return resp.status, await resp.json()
+
+    async def chat_text(uid):
+        async with sm() as s:
+            sub = await S.current_submission(s, uid)
+            return (await step_message(s, sub, await s.get(Task, sub.task_id)))[0]
+
+    org = "https://yandex.ru/maps/org/zerno/1234567890/"
+    texts = ["Зашли с подругой после работы, взяли капучино и чизкейк. Всё свежее, персонал вежливый.",
+             "Уютная кофейня рядом с метро, удобные кресла у окна, есть розетки для ноутбука."]
+    try:
+        for u in (ADMIN, MAN, WORKER, WORKER2):
+            await call(u, "GET", "/api/me")
+        await call(ADMIN, "POST", "/api/staff/role", json={"user": str(MAN), "role": "manager"})
+        st, r = await call(MAN, "POST", "/api/staff/tasks", json={
+            "title": "Отзыв о кофейне", "category": "Отзывы", "price": "150", "status": "active", "min_seconds": 0,
+            "total_limit": 2, "ac_url": org, "ac_texts": texts, "steps": [
+                {"title": "Скрин профиля", "instruction": "Пришли скрин своего профиля на Яндексе", "proof": "photo", "gate": True},
+                {"title": "Написать отзыв", "instruction": "Открой ссылку и опубликуй свой текст", "proof": "photo"}]})
+        assert st == 200, r
+        tid = r["task"]["id"]
+
+        # ---- этап 1: ни ссылки, ни текста; этап 2 — только название
+        await call(WORKER, "POST", f"/api/tasks/{tid}/start", json={})
+        _, me = await call(WORKER, "GET", "/api/me")
+        cur = me["current"]
+        assert cur["later"] is True and cur["my_text"] is None
+        assert cur["task"]["steps"][0]["link"] == "" and cur["task"]["steps"][0]["instruction"].startswith("Пришли скрин")
+        assert cur["task"]["steps"][1]["locked"] and cur["task"]["steps"][1]["instruction"] == "" and cur["task"]["steps"][1]["link"] == ""
+        dump = str(cur)
+        assert org not in dump and texts[0] not in dump and texts[1] not in dump
+        msg = await chat_text(WORKER)
+        assert org not in msg and texts[0] not in msg and "когда менеджер проверит этот этап" in msg
+
+        # ---- сдал этап 1: ждёт проверки — всё ещё закрыто
+        fd = FormData(); fd.add_field("file", b"\x89PNG profile", filename="p.png", content_type="image/png")
+        st, r = await call(WORKER, "POST", "/api/current/step", data=fd)
+        assert st == 200 and r["current"]["gate"]["step"] == 0 and r["current"]["later"] is True
+        assert org not in str(r) and texts[0] not in str(r)
+
+        # ---- «ок» менеджера: ссылка и свой текст открылись (и в приложении, и в чате)
+        _, g = await call(MAN, "GET", "/api/staff/gates")
+        sid = g["gates"][0]["id"]
+        st, _ = await call(MAN, "POST", f"/api/staff/gates/{sid}", json={"action": "ok"})
+        assert st == 200
+        _, me = await call(WORKER, "GET", "/api/me")
+        cur = me["current"]
+        assert cur["step_index"] == 1 and not cur["later"] and cur["my_text"] == texts[0]
+        assert cur["task"]["steps"][1]["link"] == org and not cur["task"]["steps"][1].get("locked")
+        msg = await chat_text(WORKER)
+        assert org in msg and texts[0] in msg and "проверит этот этап" not in msg
+        assert any(org in x for x in tg.texts_to(WORKER))  # сообщение «этап проверен» уже со ссылкой
+
+        # ---- второй исполнитель: отклонили на проверке профиля — его текст вернулся в пул
+        _, t = await call(MAN, "GET", f"/api/staff/tasks/{tid}")
+        assert t["task"]["texts"]["free"] == 1
+        await call(WORKER2, "POST", f"/api/tasks/{tid}/start", json={})
+        _, t = await call(MAN, "GET", f"/api/staff/tasks/{tid}")
+        assert t["task"]["texts"]["free"] == 0
+        fd = FormData(); fd.add_field("file", b"\x89PNG profile2", filename="p.png", content_type="image/png")
+        await call(WORKER2, "POST", "/api/current/step", data=fd)
+        _, g = await call(MAN, "GET", "/api/staff/gates")
+        sid2 = g["gates"][0]["id"]
+        st, _ = await call(MAN, "POST", f"/api/staff/gates/{sid2}", json={"action": "reject", "note": "Пустой профиль"})
+        assert st == 200
+        _, t = await call(MAN, "GET", f"/api/staff/tasks/{tid}")
+        assert t["task"]["texts"]["free"] == 1  # текст не сгорел: его так и не показали
+    finally:
+        await client.close()
+        await engine.dispose()

@@ -195,8 +195,19 @@ async def current_json(session, user_id: int) -> dict | None:
     elapsed = (S.utcnow() - sub.started_at).total_seconds()
     since = (S.utcnow() - S.started_clock(sub)).total_seconds()
     tj = await task_json(session, task, full=True, reveal=True)
-    pool, mine, shown = S.text_pool(task), sub.review_text, False
-    if pool and mine:  # в этапах вместо общего текста — тот, что выдан этому исполнителю
+    steps_v = await S.get_steps(session, task)
+    opened, gate0 = S.materials_open(sub, steps_v), S.first_gate(steps_v)
+    pool, shown = S.text_pool(task), False
+    mine = sub.review_text if opened else None
+    if not opened:  # до первого «ок» менеджера: ни ссылки, ни текста задания; этапы после проверки — только названия
+        for i, st in enumerate(tj.get("steps") or []):
+            if gate0 is not None and i > gate0:
+                st.update(instruction="", link="", copy_text="", locked=True)
+            else:
+                st["link"] = steps_v[i].link if i < len(steps_v) else ""
+                if st.get("copy_text") and S.in_pool(st["copy_text"], pool):
+                    st["copy_text"] = ""
+    elif pool and mine:  # в этапах вместо общего текста — тот, что выдан этому исполнителю
         for st in tj.get("steps") or []:
             if st.get("copy_text") and S.in_pool(st["copy_text"], pool):
                 st["copy_text"], shown = mine, True
@@ -204,6 +215,8 @@ async def current_json(session, user_id: int) -> dict | None:
         "id": sub.id,
         "task": tj,
         "my_text": mine if mine and not shown else None,
+        # ссылка и текст есть, но откроются после проверки этапа менеджером — исполнителю так и пишем
+        "later": not opened and bool((task.ac_url or "").strip() or pool),
         "step_index": sub.step_index,
         "reward": money(sub.reward),
         "seconds_left": max(0, int(timeout * 60 - since)),

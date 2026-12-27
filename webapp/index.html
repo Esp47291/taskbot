@@ -721,6 +721,7 @@ async function viewWork() {
     ${cur.revision ? `<div class="banner"><b>Этап ${cur.revision.step + 1} вернули на доработку</b><span class="small" style="color:var(--ink2);line-height:1.45">Комментарий менеджера: ${esc(cur.revision.note)}</span><span class="tiny muted">Переделай только этот этап, остальные сохранены. После него отчёт сразу уйдёт на проверку.</span></div>` : ''}
     <div class="card col" style="gap:10px"><span class="tag" style="align-self:flex-start">Этап ${idx + 1}</span><h2>${esc(st.title)}</h2>
       ${st.instruction ? `<div class="pre" style="color:var(--ink2)">${richText(st.instruction)}</div>` : ''}${stepExtras(st)}
+      ${cur.later ? '<div class="tip small">🔒 Ссылку и текст отзыва покажем, когда менеджер проверит этот этап</div>' : ''}
       ${cur.my_text ? `<div class="col" style="gap:6px;background:rgba(196,74,110,.06);border-radius:14px;padding:10px 12px"><span class="tiny muted">✍️ Твой текст отзыва — опубликуй именно его</span><div class="pre small" style="color:var(--ink)">${esc(cur.my_text)}</div><button class="btn ghost" style="height:38px;align-self:flex-start" data-action="copy" data-v="${esc(cur.my_text)}">${COPY_ICON} Скопировать</button></div>` : ''}</div>
     ${needPhoto ? `<label class="drop" id="drop">${ICON.photo}<b id="dropTitle">Прикрепить скриншот</b><span class="small muted" id="dropSub">${st.proof === 'any' ? 'или напиши ответ ниже' : 'PNG или JPG из галереи'}</span>
       <input type="file" accept="image/*" id="file" hidden></label>` : ''}
@@ -766,6 +767,7 @@ function workWaiting(me, cur) {
     </div>
     <div class="card col" style="gap:8px"><h2>Следующий этап откроется после проверки</h2>
       <span class="small" style="color:var(--ink2);line-height:1.5">Менеджер посмотрит этап «${esc(t.steps[n].title)}» и пустит тебя дальше. Пришлём сообщение в бот, а этот экран обновится сам.</span>
+      ${cur.later ? '<span class="small" style="color:var(--ink2);line-height:1.5">🔒 После проверки откроются ссылка и текст отзыва.</span>' : ''}
       <span class="small" style="color:var(--ink2);line-height:1.5">Таймер на задание пока стоит — ничего не сгорит.</span>
       <span class="tiny muted">Отправлено ${when(cur.gate.since)}</span></div>
     <div class="row" style="justify-content:center"><a class="btn link" href="#/chat/${t.id}/${me.user.id}">Написать менеджеру</a><button class="btn link" data-action="giveup">Отказаться без штрафа</button></div>
@@ -2688,7 +2690,7 @@ function drawSteps() {
     <div class="f"><span>Что пришлёт исполнитель</span><div class="proofs">${PROOF_OPTS.map(([k, l, h]) => `<button class="${st.proof === k ? 'on' : ''}" data-action="proof" data-i="${i}" data-p="${k}" aria-pressed="${st.proof === k}"><b>${l}</b><span>${h}</span></button>`).join('')}</div></div>
     ${i < s.length - 1 ? `<button type="button" class="gatebox${st.gate ? ' on' : ''}" data-action="gate-sw" data-i="${i}" role="switch" aria-checked="${!!st.gate}">
       <span class="col" style="gap:2px;flex:1;min-width:0;text-align:left"><b class="small">Approve этапа</b><span class="tiny muted" style="line-height:1.4">${st.gate
-        ? 'Включён: исполнитель пришлёт этап и будет ждать. Тебе придёт скрин с кнопками «Принять этап» / «Переделать» — следующий этап откроется после твоего «ок».'
+        ? 'Включён: исполнитель пришлёт этап и будет ждать. Тебе придёт скрин с кнопками «Принять этап» / «Переделать» — следующий этап откроется после твоего «ок».' + (s.slice(0, i).some((x) => x.gate) ? '' : ' Ссылку и тексты отзывов исполнитель тоже увидит только после «ок». Нужна ссылка раньше — впиши её в «Что сделать».')
         : 'Выключен: отчёт по этапу просто сохранится, исполнитель сразу идёт дальше.'}</span></span><span class="sw" aria-hidden="true"></span></button>` : ''}
     ${st.link || st.copy_text ? `<div class="col" style="gap:12px;border-top:1px solid var(--line);padding-top:12px"><span class="tiny muted" style="line-height:1.4">Своя ссылка и текст этого этапа — остались от старой версии. Лучше перенести в «Ссылку» и «Тексты» и очистить здесь.</span>
     <label class="f">Ссылка (необязательно)<input type="text" inputmode="url" autocomplete="off" data-step="${i}" data-k="link" value="${esc(st.link || '')}" maxlength="500" placeholder="https://yandex.ru/maps/org/…"><span class="err" data-err="link${i}"></span></label>

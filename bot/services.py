@@ -1105,6 +1105,19 @@ async def get_steps(session: AsyncSession, task: Task) -> list[StepView]:
     return [StepView(0, "Выполнить задание", task.instruction, task.proof_type)]
 
 
+def first_gate(steps: list[StepView]) -> int | None:
+    """Первый этап с approve (менеджер проверяет его, прежде чем открыть следующий), если он есть."""
+    return next((s.position for s in steps if s.gate), None)
+
+
+def materials_open(sub: Submission, steps: list[StepView]) -> bool:
+    """Ссылку и текст отзыва задания исполнитель видит только после первого «ок» менеджера.
+    Этап с approve обычно проверяет аккаунт («пришли скрин профиля»): если выдать ссылку и текст сразу,
+    отзыв напишут ещё до проверки. Нужна ссылка раньше — менеджер пишет её прямо в инструкции этапа."""
+    g = first_gate(steps)
+    return g is None or (sub.step_index > g and (sub.gate_step is None or sub.gate_step > g))
+
+
 async def set_steps(session: AsyncSession, task: Task, steps: list[dict]) -> None:
     """Полностью заменяет этапы задания. steps: [{title, instruction, proof_type}]"""
     for old in (await session.execute(select(TaskStep).where(TaskStep.task_id == task.id))).scalars():
@@ -1361,6 +1374,9 @@ async def gate_reject(session: AsyncSession, sub_id: int, reviewer_id: int, reas
     sub = await _lock_submission(session, sub_id)
     if not sub or sub.status != "in_progress" or sub.gate_step is None:
         return ReviewResult(ok=False, submission=sub)
+    task = await session.get(Task, sub.task_id)
+    if sub.review_text and task and not materials_open(sub, await get_steps(session, task)):
+        sub.review_text = None  # текст отзыва ему так и не показали — вернётся в пул, его получит следующий
     sub.status, sub.submitted_at, sub.gate_step = "submitted", utcnow(), None
     await session.flush()
     return await reject_submission(session, sub_id, reviewer_id, reason)

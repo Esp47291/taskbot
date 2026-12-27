@@ -138,17 +138,21 @@ async def step_message(session, sub: Submission, task: Task) -> tuple[str, objec
     since = S.started_clock(sub)
     left = max(1, timeout - int((S.utcnow() - since).total_seconds() // 60))
     extra = ""
-    pool, mine = S.text_pool(task), sub.review_text
+    # до первого «ок» менеджера ссылку и текст отзыва задания не выдаём: этап с approve обычно проверяет аккаунт
+    opened = S.materials_open(sub, steps)
+    pool, mine = S.text_pool(task), (sub.review_text if opened else None)
     copy_text = st.copy_text
-    if pool and mine and copy_text and S.in_pool(copy_text, pool):  # общий текст → тот, что выдан этому исполнителю
-        copy_text = mine
-    link = st.link or (task.ac_url or "").strip()  # ссылка задания — в каждом этапе без своей
+    if pool and copy_text and S.in_pool(copy_text, pool):  # общий текст → тот, что выдан этому исполнителю
+        copy_text = (mine or copy_text) if opened else ""
+    link = st.link or ((task.ac_url or "").strip() if opened else "")  # ссылка задания — в каждом этапе без своей
     if link:
         extra += f"\n\n🔗 <a href=\"{h(link)}\">Открыть ссылку</a>\n<code>{h(link)}</code>"
     if copy_text:
         extra += f"\n\n📋 Скопируй (нажми на текст):\n<code>{h(copy_text)}</code>"
     elif pool and mine and not any(x.copy_text and S.in_pool(x.copy_text, pool) for x in steps):
         extra += f"\n\n✍️ Твой текст отзыва (нажми, чтобы скопировать):\n<code>{h(mine)}</code>"
+    if not opened and ((task.ac_url or "").strip() or pool):
+        extra += "\n\n" + T.MATERIALS_LATER
     text = T.STEP.format(
         title=h(task.title), n=idx + 1, total=len(steps), step=h(st.title),
         instruction=(T.rich(st.instruction) or ("—" if not extra else "")) + extra, proof=T.PROOF_ASK[st.proof_type], left=left,
