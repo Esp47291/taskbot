@@ -24,6 +24,8 @@ body::before{content:'';position:fixed;inset:0;z-index:-1;pointer-events:none;ba
 button,input,textarea,select{font:inherit;color:inherit}
 a{color:inherit}
 #app{min-height:100vh;padding-bottom:110px}
+html.fs #app{padding-top:calc(var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))}
+html.fs .netbar{top:calc(8px + var(--tg-safe-area-inset-top,0px) + var(--tg-content-safe-area-inset-top,0px))}
 .mono{font-family:'JetBrains Mono',ui-monospace,monospace}
 /* прежнее ASCII-свечение больше не используется */
 .glow{display:none!important;font-family:'JetBrains Mono',monospace;font-size:9px;line-height:10px;letter-spacing:1.5px;white-space:pre;color:transparent;background-image:linear-gradient(100deg,rgba(255,255,255,.28) 20%,#fff 45%,#FFE7B8 50%,#fff 55%,rgba(255,255,255,.28) 80%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;animation:sweep 4.5s linear infinite;pointer-events:none;user-select:none}
@@ -248,6 +250,22 @@ details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.
 'use strict';
 const tg = window.Telegram && window.Telegram.WebApp;
 const INIT = tg ? tg.initData : '';
+// Весь экран (Telegram 8.0+): кнопка в шапке панели разворачивает приложение и сворачивает обратно; выбор запоминаем
+const FS_OK = !!(tg && typeof tg.requestFullscreen === 'function' && typeof tg.isVersionAtLeast === 'function' && tg.isVersionAtLeast('8.0'));
+const FS_ICON = { on: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
+  off: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>' };
+const isFs = () => FS_OK && tg.isFullscreen === true;
+const fsBtn = () => FS_OK ? `<button class="iconbtn" data-action="fs" aria-label="${isFs() ? 'Свернуть' : 'На весь экран'}">${isFs() ? FS_ICON.off : FS_ICON.on}</button>` : '';
+function fsSync() {
+  document.documentElement.classList.toggle('fs', isFs());
+  document.querySelectorAll('[data-action="fs"]').forEach((b) => { b.innerHTML = isFs() ? FS_ICON.off : FS_ICON.on; b.setAttribute('aria-label', isFs() ? 'Свернуть' : 'На весь экран'); });
+}
+if (FS_OK) {
+  tg.onEvent('fullscreenChanged', () => { fsSync(); try { localStorage.setItem('tb:fs', isFs() ? '1' : '0'); } catch (e) { /* без хранилища просто не запомним */ } });
+  tg.onEvent('fullscreenFailed', () => { if (typeof toast === 'function') toast('Telegram не дал развернуть на весь экран'); });
+  try { if (localStorage.getItem('tb:fs') === '1' && !isFs()) tg.requestFullscreen(); } catch (e) { /* то же */ }
+  setTimeout(fsSync, 0);
+}
 const $app = document.getElementById('app');
 const state = { me: null, tasks: null, cat: 'Все', photo: null, histKind: 'ops', staffTab: 'overview', reviewsKind: 'submitted', timers: [], blobs: [] };
 
@@ -1070,7 +1088,7 @@ async function viewStaff() {
   const groups = staffGroups(me);
   if (!groups.some(([, , subs]) => subs.some(([k]) => k === state.staffTab))) state.staffTab = 'overview';
   const cur = groups.find(([, , subs]) => subs.some(([k]) => k === state.staffTab));
-  const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:12px"><div class="row between"><h1 style="font-size:26px">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><a class="iconbtn" href="#/staff/search" aria-label="Поиск по панели">${SEARCH_ICON}</a></div>
+  const head = `<div style="padding:18px 16px 0;display:flex;flex-direction:column;gap:12px"><div class="row between"><h1 style="font-size:clamp(20px,6.2vw,26px);white-space:nowrap">${me.is_admin ? 'Админ-панель' : 'Панель менеджера'}</h1><span class="row" style="gap:8px">${fsBtn()}<a class="iconbtn" href="#/staff/search" aria-label="Поиск по панели">${SEARCH_ICON}</a></span></div>
     <div class="seg grpnav ${groups.length === 5 ? 'five' : 'four'} tight" role="tablist" aria-label="Разделы панели">${groups.map(([g, l, subs]) => `<button class="${g === cur[0] ? 'on' : ''}" role="tab" aria-selected="${g === cur[0]}" data-action="stab" data-tab="${subs[0][0]}">${l}<span class="n" data-gn="${g}" hidden></span></button>`).join('')}</div>
     ${cur[2].length > 1 ? `<div class="chips" id="stabs" role="tablist" aria-label="${cur[1]}">${cur[2].map(([k, l]) => `<button class="chip sm ${state.staffTab === k ? 'on' : ''}" role="tab" aria-selected="${state.staffTab === k}" data-action="stab" data-tab="${k}">${l}</button>`).join('')}</div>` : ''}</div>`;
   const fn = { analytics: staffAnalytics, overview: () => staffOverview(me), tasks: () => staffTasks(me), reviews: staffReviews, managers: staffManagers, users: staffUsers, ratings: staffRatings, templates: staffTemplates, payouts: me.is_admin ? staffPayouts : staffMyPayouts, support: staffSupport, finance: staffFinance, cooldowns: staffCooldowns, rules: staffRules, settings: staffSettings }[state.staffTab];
@@ -1465,10 +1483,10 @@ function staffTaskCard(t, me, inTitleGroup) {
       <span class="row" style="gap:4px;flex:0 1 auto;max-width:50%;flex-wrap:wrap;justify-content:flex-end">${t.view_status === 'review' ? `<span class="tag wait">на проверке · ${pend}</span>` : `<span class="tag ${cls}">${lbl}</span>`}${pend && t.view_status !== 'review' ? `<span class="tag wait">${pend} ждут</span>` : ''}</span></div>
     <span class="small muted">${inTitleGroup ? '' : esc(t.category) + ' · '}<b style="color:var(--ink)">${rub(t.price)}</b> · ${t.steps.length} ${plural(t.steps.length, 'этап', 'этапа', 'этапов')}${t.steps.some((x) => x.gate) ? ' (approve)' : ''}${!inTitleGroup && t.city ? ' · ' + esc(t.city) : ''}${me.is_admin && t.owner ? ' · ' + esc(t.owner.name) : ''}</span>
     ${links.length ? `<div class="row" style="gap:8px;align-items:center;min-width:0"><span class="tiny" style="flex:0 0 auto">🔗</span><span class="small" data-link="${esc(links[0])}" style="color:var(--accent);min-width:0;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(shortUrl(links[0]))}${links.length > 1 ? ` <span class="muted">+${links.length - 1}</span>` : ''}</span>${copyBtn(links[0], 'Скопировать ссылку')}</div>` : ''}
-    ${texts.length ? `<div class="row" style="gap:8px;align-items:flex-start;min-width:0"><span class="tiny" style="flex:0 0 auto;padding-top:2px">✍️</span><span class="small" style="color:var(--ink2);min-width:0;flex:1;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">${t.texts ? `<b>Тексты ${t.texts.free} из ${t.texts.total}</b> · ` : texts.length > 1 ? `<b>${texts.length} ${plural(texts.length, 'текст', 'текста', 'текстов')}</b> · ` : ''}${esc(texts[0])}</span>${copyBtn(texts[0], 'Скопировать текст')}</div>` : ''}
+    ${texts.length ? `<div class="row" style="gap:8px;align-items:flex-start;min-width:0"><span class="tiny" style="flex:0 0 auto;padding-top:2px">✍️</span><span class="small" style="color:var(--ink2);min-width:0;flex:1;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden">${t.texts ? `<b>Тексты ${t.texts.free} из ${t.texts.total}</b> · ` : texts.length > 1 ? `<b>${texts.length} ${plural(texts.length, 'текст', 'текста', 'текстов')}</b> · ` : ''}${esc(texts[0])}</span>${copyBtn(texts[0], 'Скопировать текст')}</div>` : ''}
     ${t.view_status === 'texts_out' ? `<div class="col" style="gap:8px;background:#FDE4E4;border-radius:12px;padding:10px 12px"><span class="small" style="color:#9F1C1C;line-height:1.4"><b>Тексты отзывов закончились</b> — задание скрыто из ленты. Нужно ещё отзывов — добавь тексты.</span><button class="btn soft" style="height:38px;font-size:13.5px" data-action="tc-texts" data-id="${t.id}">Добавить тексты</button></div>` : ''}
-    <div class="row wrap tiny muted" style="gap:12px"><span>Взяли ${t.stats.taken}</span><span>Принято ${t.stats.approved}</span>${left != null ? `<span>Осталось мест ${left}</span>` : ''}<span>Выполнение ${t.stats.completion}%</span>${t.cd_hours ? `<span>Отлёжка ${cdPeriod(t.cd_hours)}</span>` : ''}</div>${funnelDrop(t.funnel)}
-    <div class="row" style="gap:8px;border-top:1px solid var(--line);padding-top:8px">${t.stats.taken ? `<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="goto" data-h="#/staff/reports/${t.id}">Отчёты · ${t.stats.taken}</button>` : ''}<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="tc-arch" data-id="${t.id}">${t.status === 'archived' ? 'Вернуть' : 'В архив'}</button><button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px;color:var(--warn)" data-action="tc-del" data-id="${t.id}">Удалить</button></div></a>`;
+    <div class="col" style="gap:5px"><div class="row between tiny muted" style="gap:8px"><span>Принято <b style="color:var(--ink)">${t.stats.approved}</b>${t.total_limit ? ` из ${t.total_limit}` : ''}${t.stats.in_work ? ` · делают ${t.stats.in_work}` : ''}</span><span>${left != null ? `свободно мест ${left}` : 'без лимита'}</span></div>${t.total_limit ? `<div class="meter"><i style="width:${Math.min(100, Math.round((t.stats.approved / t.total_limit) * 100))}%"></i></div>` : ''}</div>${funnelDrop(t.funnel)}
+    <div class="row" style="gap:8px;border-top:1px solid var(--line);padding-top:8px">${t.stats.taken ? `<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="goto" data-h="#/staff/reports/${t.id}">Отчёты · ${t.stats.taken}</button>` : `<button class="btn ghost" style="flex:1;height:40px;font-size:13.5px;padding:0 8px" data-action="goto" data-h="#/staff/task/${t.id}">Изменить</button>`}<button class="btn ghost" style="flex:0 0 52px;height:40px;padding:0;font-size:20px;line-height:1" data-action="tc-more" data-id="${t.id}" aria-label="Ещё: изменить, в архив, удалить">⋯</button></div></a>`;
 }
 // в архив / удалить прямо из списка. Отчёты на проверке не дают удалить — тогда предлагаем архив
 const stRedraw = () => { const box = document.getElementById('staffbody'); if (box && state.staffTab === 'tasks') box.innerHTML = staffTasksHtml(state.me); };
@@ -1537,8 +1555,9 @@ function staffTasksHtml(me) {
   const ctrl = owners + `<a class="btn wide" href="#/staff/task/new">Создать задание</a>` + annCard() + `
     <input type="text" inputmode="search" enterkeyhint="search" id="stq" value="${esc(state.stQ || '')}" placeholder="Поиск: название, № задания, ссылка или текст" aria-label="Поиск заданий" autocomplete="off">
     <div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px">${ST_FILTERS.map(([k, l, fn]) => { const n = all.filter(fn).length; return n || k === 'all' ? `<button class="chip ${state.stFilter === k ? 'on' : ''}" data-action="st-filter" data-v="${k}" style="white-space:nowrap">${l} · ${n}</button>` : ''; }).join('')}</div>
-    ${Object.keys(catCounts).length > 1 ? `<div class="col" style="gap:6px"><span class="tiny muted" style="letter-spacing:.3px">СФЕРА</span><div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px"><button class="chip sm ${!catSel ? 'on' : ''}" data-action="st-cat" data-v="" style="white-space:nowrap">Все сферы</button>${Object.keys(catCounts).sort((a, b) => a.localeCompare(b, 'ru')).map((c) => `<button class="chip sm ${catSel === c ? 'on' : ''}" data-action="st-cat" data-v="${esc(c)}" style="white-space:nowrap">${esc(c)} · ${catCounts[c]}</button>`).join('')}</div></div>` : ''}
-    <div class="seg three">${[['cat', 'По сферам'], ['title', 'По названию'], ['new', 'Новые']].map(([k, l]) => `<button class="${state.stGroup === k ? 'on' : ''}" data-action="st-group" data-v="${k}" aria-pressed="${state.stGroup === k}">${l}</button>`).join('')}</div>`;
+    <details class="grp" ${state.stMore ? 'open' : ''} ontoggle="if (event.target === this) state.stMore = this.open"><summary><span class="col" style="gap:2px;min-width:0"><b class="small">Сфера и порядок</b><span class="tiny muted">${esc(catSel || 'все сферы')} · ${{ cat: 'по сферам', title: 'по названию', new: 'сначала новые' }[state.stGroup]}</span></span><span class="chev">${ICON.down}</span></summary>
+      <div class="col" style="gap:10px;padding-top:10px">${Object.keys(catCounts).length > 1 ? `<div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px"><button class="chip sm ${!catSel ? 'on' : ''}" data-action="st-cat" data-v="" style="white-space:nowrap">Все сферы</button>${Object.keys(catCounts).sort((a, b) => a.localeCompare(b, 'ru')).map((c) => `<button class="chip sm ${catSel === c ? 'on' : ''}" data-action="st-cat" data-v="${esc(c)}" style="white-space:nowrap">${esc(c)} · ${catCounts[c]}</button>`).join('')}</div>` : ''}
+      <div class="seg three">${[['cat', 'По сферам'], ['title', 'По названию'], ['new', 'Новые']].map(([k, l]) => `<button class="${state.stGroup === k ? 'on' : ''}" data-action="st-group" data-v="${k}" aria-pressed="${state.stGroup === k}">${l}</button>`).join('')}</div></div></details>`;
   if (!list.length) return ctrl + `<div class="card empty">${q ? 'Ничего не нашли — попробуй другое слово или номер' : all.length ? 'Здесь пусто' : 'Заданий пока нет'}</div>`;
   const byTitle = (a, b) => tkey(a.title).localeCompare(tkey(b.title), 'ru') || a.id - b.id;
   state.stOpen = state.stOpen || {};
@@ -2207,8 +2226,10 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
         <div class="step"><span class="n">02</span><div class="col" style="gap:2px"><b class="small">Разбей на этапы</b><span class="small muted">После каждого этапа человек присылает скриншот или текст.</span></div></div>
         <div class="step"><span class="n">03</span><div class="col" style="gap:2px"><b class="small">Проверь отчёт</b><span class="small muted">Нажми «Принять», и деньги сами придут исполнителю.</span></div></div></div></div>` : ''}
       <h2 style="padding:0 2px">Как создадим?</h2>
-      <a class="pick" href="#/staff/task/quick" style="text-decoration:none;color:inherit;border-color:rgba(196,74,110,.35)"><div class="glyph" style="background:var(--grad);color:#fff;font-size:22px">⚡</div>
-        <div class="col" style="flex:1;min-width:0;gap:2px"><b>Быстро — на одном экране <span class="tag ok" style="vertical-align:2px">проще</span></b><span class="small muted">Что сделать, цена и сколько человек. Остальное настроено за тебя, поменять можно потом</span></div>${ICON.next}</a>
+      <a class="pick" href="#/staff/task/review" style="text-decoration:none;color:inherit;border:2px solid rgba(196,74,110,.45)"><div class="glyph" style="background:var(--grad);color:#fff;font-size:22px">⭐</div>
+        <div class="col" style="flex:1;min-width:0;gap:2px"><b>Отзыв на картах <span class="tag ok" style="vertical-align:2px">проще всего</span></b><span class="small muted">Яндекс Карты, 2ГИС, Google. Шесть простых вопросов по одному — бот сам выдаст тексты и проверит отзывы</span></div>${ICON.next}</a>
+      <a class="pick" href="#/staff/task/quick" style="text-decoration:none;color:inherit"><div class="glyph" style="background:var(--grad);color:#fff;font-size:22px">⚡</div>
+        <div class="col" style="flex:1;min-width:0;gap:2px"><b>Другое задание — на одном экране</b><span class="small muted">Что сделать, цена и сколько человек. Остальное настроено за тебя, поменять можно потом</span></div>${ICON.next}</a>
       <button class="pick" data-action="wiz-blank"><div class="glyph" style="background:var(--grad);color:#fff;font-size:24px;font-weight:600">+</div>
         <div class="col" style="flex:1;min-width:0;gap:2px"><b>Подробно — по шагам</b><span class="small muted">Несколько этапов, город, уровни, отлёжка, тексты отзывов — всё по очереди, с подсказками</span></div>${ICON.next}</button>
       <span class="tiny muted" style="padding:6px 2px 0;letter-spacing:.4px">ГОТОВЫЕ ШАБЛОНЫ · ВСЁ МОЖНО ПОМЕНЯТЬ</span>
@@ -2320,6 +2341,159 @@ async function viewTaskEditor(id, tplData, startStep, tplMode) {
 const CD_DAYS = [1, 2, 3, 5, 7, 14];
 const cdScopeText = (scope, cat) => scope === 'category' ? `любое задание из сферы${cat ? ` «${cat}»` : ''}` : 'такое же задание';
 // ---- быстрое задание: один экран, самое нужное; остальное — по умолчанию (как у большинства заданий)
+// ---- Мастер «Отзыв на картах»: один вопрос на экран. Дальше не пустит, пока ответ не подходит — пропустить важное нельзя
+const RW_PLAT = { yandex: 'Яндекс Карты', '2gis': '2ГИС', google: 'Google Карты' };
+const RW_WHERE = { yandex: 'на Яндекс Картах', '2gis': 'в 2ГИС', google: 'на Google Картах' };
+const RW_STEPS = ['Ссылка', 'Заведение', 'Сколько', 'Тексты', 'Цена', 'Итог'];
+// площадка и «ссылка на само заведение» — по тем же правилам, что bot/reviewcheck.py
+function mapPlatform(u) {
+  let x; try { x = new URL(u); } catch (e) { return null; }
+  const h = x.hostname.toLowerCase(), p = x.pathname.toLowerCase();
+  if ((h.includes('yandex.') && p.includes('/maps')) || h.startsWith('maps.yandex') || ((h === 'ya.ru' || h === 'www.ya.ru') && p.includes('/maps'))) return 'yandex';
+  if (h === 'go.2gis.com' || /^(www\.)?2gis\.[a-z]{2,3}$/.test(h)) return '2gis';
+  if (h === 'maps.app.goo.gl' || (h === 'goo.gl' && p.startsWith('/maps')) || (/^(www\.|maps\.)?google\.[a-z.]{2,6}$/.test(h) && (p.startsWith('/maps') || h.startsWith('maps.')))) return 'google';
+  return null;
+}
+function mapOrgOk(u, plat) {
+  let x; try { x = new URL(u); } catch (e) { return false; }
+  if (plat === 'yandex') return /\/maps\/org\/(?:[^/]+\/)?\d+/.test(x.pathname) || u.includes('/maps/-/');
+  if (plat === '2gis') return (x.hostname === 'go.2gis.com' && x.pathname.length > 2) || /\/firm\/\d+/.test(x.pathname);
+  if (plat === 'google') { const h = x.hostname.toLowerCase(); return (['maps.app.goo.gl', 'goo.gl'].includes(h) && x.pathname.length > 6) || x.pathname.includes('/maps/place/') || x.search.includes('cid='); }
+  return false;
+}
+// ссылку часто вставляют с подписью («Кофейня Зерно https://…») — берём саму ссылку
+const pickUrl = (s) => { const m = String(s || '').match(/https?:\/\/\S+/i); return m ? m[0].replace(/[),.;»"']+$/, '') : String(s || '').trim(); };
+const RW_KEY = 'tb:rw';
+const rwSave = () => { try { localStorage.setItem(RW_KEY, JSON.stringify(state.rw)); } catch (e) { /* хранилище может быть недоступно */ } };
+const rwDrop = () => { try { localStorage.removeItem(RW_KEY); } catch (e) { /* то же */ } };
+const rwFresh = () => ({ n: 0, url: '', name: '', count: 0, texts: '', price: '' });
+const rwTexts = (r) => [...new Set(String(r.texts || '').split(/\n+/).map((x) => x.trim()).filter(Boolean))];
+const rwPrice = (r) => parseFloat(String(r.price || '').replace(',', '.')) || 0;
+const rwTitle = (r) => `Отзыв ${RW_WHERE[mapPlatform(pickUrl(r.url))] || 'на картах'}: ${r.name.trim()}`;  // название как есть, без склонения
+const rwInstruction = (r) => `1. Открой ссылку — кнопка ниже (${r.name.trim()})\n2. Войди в свой аккаунт (${RW_PLAT[mapPlatform(pickUrl(r.url))] || 'карты'}), если ещё не вошёл\n3. Поставь 5 звёзд\n4. Скопируй свой текст отзыва — он ниже, кнопка «Скопировать» — и опубликуй без изменений\n5. Пришли скрин опубликованного отзыва: чтобы было видно твоё имя и текст`;
+// можно ли дальше: [да/нет, подсказка, вид подсказки ok|bad]
+function rwCheck(r, n) {
+  if (n === 0) {
+    const u = pickUrl(r.url), plat = mapPlatform(u);
+    if (!u) return [false, '', ''];
+    if (!/^https?:\/\//i.test(u)) return [false, 'Нужна ссылка — она начинается с https://', 'bad'];
+    if (!plat) return [false, 'Это не Яндекс Карты, 2ГИС или Google Карты. Открой заведение в одном из них и скопируй ссылку', 'bad'];
+    if (!mapOrgOk(u, plat)) return [false, `Это ссылка на карту ${RW_PLAT[plat]}, а нужна на само заведение: открой его карточку и нажми «Поделиться»`, 'bad'];
+    return [true, `✓ ${RW_PLAT[plat]} — ссылка на заведение`, 'ok'];
+  }
+  if (n === 1) return r.name.trim().length >= 2 ? [true, `Задание будет называться: «${rwTitle(r)}»`, 'ok'] : [false, '', ''];
+  if (n === 2) return r.count > 100 ? [false, 'Не больше 100 отзывов в одном задании — остальные сделай вторым заданием', 'bad'] : r.count >= 1 ? [true, '', ''] : [false, '', ''];
+  if (n === 3) {
+    const t = rwTexts(r), short = t.filter((x) => textLen(x) < TEXT_MIN);
+    if (!t.length) return [false, '', ''];
+    if (short.length) return [false, `Слишком короткие тексты: ${short.length}. В каждом нужно хотя бы два предложения, от ${TEXT_MIN} знаков`, 'bad'];
+    if (t.length > 100) return [false, 'Больше 100 текстов — раздели на два задания', 'bad'];
+    if (t.length < r.count) return [false, `Добавь ещё ${r.count - t.length} ${plural(r.count - t.length, 'текст', 'текста', 'текстов')} — или уменьши число отзывов на шаге «Сколько»`, 'bad'];
+    return [true, t.length > r.count ? `✓ Хватает. Лишние ${t.length - r.count} останутся в запасе — пригодятся, если отзыв отклонишь` : '✓ Текстов ровно столько, сколько отзывов', 'ok'];
+  }
+  if (n === 4) return rwPrice(r) > 0 ? [true, '', ''] : [false, '', ''];
+  return [true, '', ''];
+}
+async function viewReviewWizard() {
+  render(skeleton(), null, true);
+  const list = await api('/api/staff/tasks'); state.fee = list.fee;
+  if (!state.rw) { let saved = null; try { saved = JSON.parse(localStorage.getItem(RW_KEY) || 'null'); } catch (e) { saved = null; } state.rw = saved && typeof saved === 'object' ? { ...rwFresh(), ...saved } : rwFresh(); }
+  render(`<div class="wiz" id="rw"><div class="col" style="gap:8px"><div class="row between"><span class="small muted" id="rwStep"></span>
+      <button class="btn link" style="height:30px;padding:0" data-action="rw-reset">Начать заново</button></div>
+      <div class="wprog" id="rwProg" style="grid-template-columns:repeat(6,minmax(0,1fr))"></div></div>
+    <div id="rwBody" class="col" style="gap:14px"></div></div>
+    <div class="wizbar" id="rwBar"></div>`, null, true);
+  document.body.classList.add('has-wizbar');
+  drawRW();
+}
+function rwFeedback() {
+  const r = state.rw, [ok, msg, kind] = rwCheck(r, r.n), m = document.getElementById('rwMsg');
+  if (m) { m.textContent = msg; m.style.color = kind === 'bad' ? 'var(--warn)' : 'var(--green)'; }
+  if (r.n === 3) {
+    const t = rwTexts(r), c = document.getElementById('rwCount'), bar = document.getElementById('rwMeter'), bad = document.getElementById('rwBad');
+    if (c) c.innerHTML = `Текстов <b>${t.length}</b> из <b>${r.count}</b>`;
+    if (bar) { bar.style.width = Math.min(100, r.count ? Math.round((t.length / r.count) * 100) : 0) + '%'; bar.style.background = t.length >= r.count ? 'var(--green)' : ''; }
+    if (bad) { const lines = String(r.texts || '').split(/\n+/).map((x) => x.trim()).filter(Boolean);
+      const sh = lines.map((x, i) => [i + 1, x]).filter(([, x]) => textLen(x) < TEXT_MIN).slice(0, 5);
+      bad.innerHTML = sh.map(([i, x]) => `<span class="tiny" style="color:var(--warn);line-height:1.4">Текст ${i}: «${esc(x.slice(0, 32))}${x.length > 32 ? '…' : ''}» — ${textLen(x)} из ${TEXT_MIN} знаков</span>`).join(''); }
+  }
+  if (r.n === 4) {
+    const price = rwPrice(r), fee = feeFor(price), f = document.getElementById('rwFee');
+    if (f) f.innerHTML = price > 0 ? `<div class="row between small"><span class="muted">Исполнителю</span><b>${rub(price)}</b></div><div class="row between small"><span class="muted">Комиссия</span><b>${rub(fee)}</b></div>
+      <div class="row between"><span>За один отзыв</span><b>${rub(price + fee)}</b></div><div class="row between" style="border-top:1px solid var(--line);padding-top:8px"><span>Всего за ${r.count} ${plural(r.count, 'отзыв', 'отзыва', 'отзывов')}</span><b style="font-size:18px">${rub(Math.round(r.count * (price + fee) * 100) / 100)}</b></div>` : '<span class="small muted">Впиши сумму — посчитаем комиссию и итог</span>';
+    document.querySelectorAll('[data-action="rw-price"]').forEach((b) => b.classList.toggle('on', +b.dataset.v === price));
+  }
+  if (r.n === 2) document.querySelectorAll('[data-action="rw-count"]').forEach((b) => b.classList.toggle('on', +b.dataset.v === r.count));
+  const nx = document.querySelector('[data-action="rw-next"]'); if (nx) nx.disabled = !ok;
+  rwSave();
+}
+function drawRW() {
+  const r = state.rw, n = r.n, body = document.getElementById('rwBody'); if (!body) return;
+  document.getElementById('rwStep').textContent = `Шаг ${n + 1} из 6 · ${RW_STEPS[n]}`;
+  document.getElementById('rwProg').innerHTML = RW_STEPS.map((_, k) => `<button disabled class="${k < n ? 'done' : k === n ? 'cur' : ''}" aria-hidden="true"></button>`).join('');
+  const q = (title, sub) => `<div class="col" style="gap:6px"><h1 style="font-size:26px;line-height:1.2">${title}</h1>${sub ? `<span class="muted" style="line-height:1.45">${sub}</span>` : ''}</div>`;
+  const msg = '<span id="rwMsg" class="small" style="line-height:1.45;min-height:20px;font-weight:600"></span>';
+  if (n === 0) body.innerHTML = q('Где нужен отзыв?', 'Вставь ссылку на заведение в Яндекс Картах, 2ГИС или Google Картах')
+    + `<input type="text" inputmode="url" id="rw_in" value="${esc(r.url)}" placeholder="https://yandex.ru/maps/org/…" autocomplete="off" spellcheck="false" aria-label="Ссылка на заведение" style="font-size:16px">${msg}
+      <div class="tip small" style="line-height:1.45">Как скопировать: открой заведение в картах → «Поделиться» → «Скопировать ссылку».</div>`;
+  if (n === 1) body.innerHTML = q('Как называется заведение?', 'Как на картах — так исполнитель точно найдёт нужное')
+    + `<input type="text" id="rw_in" value="${esc(r.name)}" maxlength="80" placeholder="Например: Кофейня «Зерно»" autocomplete="off" aria-label="Название заведения" style="font-size:16px">${msg}`;
+  if (n === 2) body.innerHTML = q('Сколько отзывов нужно?', 'Столько человек возьмут задание — потом оно само уйдёт из ленты')
+    + `<div class="chips wrap">${[5, 10, 20, 30, 50].map((v) => `<button class="chip" data-action="rw-count" data-v="${v}">${v}</button>`).join('')}</div>
+      <input type="number" inputmode="numeric" id="rw_in" value="${r.count || ''}" min="1" max="100" placeholder="Своё число" aria-label="Сколько отзывов" style="max-width:180px;font-size:16px">${msg}`;
+  if (n === 3) body.innerHTML = q('Тексты отзывов', `Вставь ${r.count} ${plural(r.count, 'текст', 'текста', 'текстов')} — каждый с новой строки. Каждый исполнитель получит свой`)
+    + `<div class="col" style="gap:6px"><span id="rwCount" class="small"></span><div class="meter"><i id="rwMeter" style="width:0"></i></div></div>
+      <textarea id="rw_in" rows="9" maxlength="40000" placeholder="Первый текст отзыва…&#10;Второй текст отзыва…" aria-label="Тексты отзывов" style="font-size:15px">${esc(r.texts)}</textarea>
+      <div id="rwBad" class="col" style="gap:4px"></div>${msg}`;
+  if (n === 4) body.innerHTML = q('Сколько платишь за отзыв?', 'Столько получит исполнитель за один принятый отзыв')
+    + `<div class="chips wrap">${[80, 100, 130, 150, 200].map((v) => `<button class="chip" data-action="rw-price" data-v="${v}">${v} ₽</button>`).join('')}</div>
+      <div class="amount"><input type="number" inputmode="decimal" id="rw_in" value="${esc(r.price)}" min="1" step="0.01" placeholder="0" aria-label="Оплата за отзыв в рублях"><b style="font-size:24px">₽</b></div>
+      <div class="card col" id="rwFee" style="gap:8px;padding:12px 14px"></div>${msg}`;
+  if (n === 5) {
+    const t = rwTexts(r), price = rwPrice(r), fee = feeFor(price), plat = mapPlatform(pickUrl(r.url));
+    const ok = (l, v) => `<div class="row" style="gap:10px;align-items:flex-start"><span style="color:var(--green);font-weight:800">✓</span><span class="small" style="line-height:1.4"><b>${l}</b> ${v}</span></div>`;
+    body.innerHTML = q('Всё готово — проверь', 'Так задание увидят исполнители')
+      + `<div class="card col" style="gap:10px"><div class="row between" style="gap:10px;align-items:flex-start"><b style="font-size:17px;line-height:1.3">${esc(rwTitle(r))}</b><span class="price">${rub(price)}</span></div>
+        <span class="tiny muted">Отзывы · 1 этап · скриншот</span><div class="pre small" style="color:var(--ink2);line-height:1.5">${esc(rwInstruction(r))}</div></div>
+      <div class="card col" style="gap:10px">${ok('Ссылка:', RW_PLAT[plat] || '')}${ok('Отзывов:', r.count)}${ok('Тексты:', `${t.length} из ${r.count}`)}${ok('Цена:', `${rub(price)} исполнителю, ${rub(price + fee)} с комиссией`)}${ok('Всего:', rub(Math.round(r.count * (price + fee) * 100) / 100))}
+        ${ok('Автопроверка:', 'через 3 дня бот сам найдёт каждый отзыв на картах и пришлёт скрин')}</div>
+      <button class="btn link" data-action="rw-pub" data-st="draft">Сохранить черновиком</button>`;
+  }
+  document.getElementById('rwBar').innerHTML = `<button class="btn ghost" data-action="rw-back">${n ? 'Назад' : 'Отмена'}</button>`
+    + (n < 5 ? '<button class="btn" data-action="rw-next" disabled>Далее</button>' : '<button class="btn" data-action="rw-pub" data-st="active">Опубликовать</button>');
+  const inp = document.getElementById('rw_in');
+  if (inp) {
+    const key = ['url', 'name', 'count', 'texts', 'price'][n];
+    inp.addEventListener('input', () => { r[key] = key === 'count' ? (parseInt(inp.value, 10) || 0) : inp.value; rwFeedback(); });
+    if (n !== 3) inp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); rwGo(1); } });
+    if (n !== 3 || !r.texts) setTimeout(() => inp.focus(), 80);
+  }
+  rwFeedback(); window.scrollTo(0, 0);
+}
+function rwGo(d) {
+  const r = state.rw;
+  if (d > 0 && !rwCheck(r, r.n)[0]) { haptic('err'); const m = document.getElementById('rwMsg'); if (m && !m.textContent) { m.textContent = 'Заполни, чтобы идти дальше'; m.style.color = 'var(--warn)'; } return; }
+  if (d < 0 && r.n === 0) { state.rw = null; document.body.classList.remove('has-wizbar'); history.back(); return; }
+  if (d > 0 && r.n === 0) r.url = pickUrl(r.url);
+  r.n = Math.max(0, Math.min(5, r.n + d)); haptic(); drawRW();
+}
+async function rwPublish(st, el) {
+  const r = state.rw;
+  for (let k = 0; k < 5; k++) if (!rwCheck(r, k)[0]) { r.n = k; drawRW(); haptic('err'); return; }
+  el.disabled = true;
+  const body = { title: rwTitle(r), category: 'Отзывы', description: '', price: String(rwPrice(r)), total_limit: r.count, city: '', city_radius: 0, gender: 'any',
+    ...QUICK_DEFAULTS, duration_min: 15, ac_url: pickUrl(r.url), ac_texts: rwTexts(r), status: st,
+    steps: [{ title: 'Написать отзыв и прислать скрин', instruction: rwInstruction(r), proof: 'photo', link: '', copy_text: '', gate: false }] };
+  try {
+    await api('/api/staff/tasks', { method: 'POST', body }); haptic('ok');
+    toast(st === 'active' ? 'Опубликовано — задание уже в ленте' : 'Сохранено в черновики');
+    state.rw = null; rwDrop(); document.body.classList.remove('has-wizbar'); state.staffTab = 'tasks'; location.hash = '#/staff';
+  } catch (e) {
+    el.disabled = false;
+    const f = e.data && e.data.field, k = { ac_url: 0, title: 1, total_limit: 2, ac_texts: 3, price: 4 }[f];
+    if (k != null) { r.n = k; drawRW(); const m = document.getElementById('rwMsg'); if (m) { m.textContent = fieldErr(e.data); m.style.color = 'var(--warn)'; } }
+  }
+}
 const QUICK_DEFAULTS = { duration_min: 10, min_seconds: 30, per_user_limit: 1, daily_limit: 0, repeat_hours: 0 };
 async function viewQuickTask(pre) {
   render(skeleton(), null, true);
@@ -2805,6 +2979,13 @@ document.addEventListener('click', async (e) => {
     else if (act === 'qprice') { document.getElementById('q_price').value = el.dataset.v; document.querySelector('[data-qerr="price"]').textContent = ''; quickFee(); haptic(); }
     else if (act === 'qtotal') { document.getElementById('q_total').value = el.dataset.v; quickFee(); haptic(); }
     else if (act === 'quick-more') { const d = quickCollect(); haptic(); history.pushState(null, '', '#/staff/task/new'); viewTaskEditor('new', d, 4); }
+    else if (act === 'fs') { haptic(); if (isFs()) tg.exitFullscreen(); else tg.requestFullscreen(); }
+    else if (act === 'rw-next') rwGo(1);
+    else if (act === 'rw-back') rwGo(-1);
+    else if (act === 'rw-count') { state.rw.count = +el.dataset.v; const i = document.getElementById('rw_in'); if (i) i.value = el.dataset.v; haptic(); rwFeedback(); }
+    else if (act === 'rw-price') { state.rw.price = el.dataset.v; const i = document.getElementById('rw_in'); if (i) i.value = el.dataset.v; haptic(); rwFeedback(); }
+    else if (act === 'rw-pub') await rwPublish(el.dataset.st, el);
+    else if (act === 'rw-reset') { if (await confirmTg('Начать заново? Всё, что ты ввёл в этом мастере, сотрётся.', 'Начать заново')) { state.rw = rwFresh(); rwDrop(); drawRW(); } }
     else if (act === 'quick-save') { const d = quickCollect(); if (!quickCheck(d)) return; d.status = el.dataset.st;
       el.disabled = true;
       try { await api('/api/staff/tasks', { method: 'POST', body: d }); haptic('ok'); toast(d.status === 'active' ? 'Опубликовано. Задание уже в ленте' : 'Сохранено в черновики');
@@ -2913,6 +3094,11 @@ document.addEventListener('click', async (e) => {
         setTimeout(() => annPreview(), Math.min(60000, 4000 + a.users * 60)); }
       catch (err) { el.disabled = false; } }
     else if (act === 'st-owner') { state.stOwner = el.dataset.v; haptic(); annRedraw(); }
+    else if (act === 'tc-more') { const t = (state.stAll || []).find((x) => x.id === +el.dataset.id); if (!t) return;
+      const k = await actionSheet(`№ ${t.id} · ${t.title}`, [['edit', 'Изменить задание'], ['arch', t.status === 'archived' ? 'Вернуть из архива в черновики' : 'Убрать в архив'], ['del', 'Удалить навсегда', true]]);
+      if (k === 'edit') location.hash = '#/staff/task/' + t.id;
+      else if (k === 'arch') await taskArchive(t, t.status !== 'archived');
+      else if (k === 'del') await taskDelete(t, null); }
     else if (act === 'tc-arch' || act === 'tc-del') { const t = (state.stAll || []).find((x) => x.id === +el.dataset.id); if (!t) return;
       if (act === 'tc-del') await taskDelete(t, el);
       else { el.disabled = true; try { await taskArchive(t, t.status !== 'archived'); } finally { el.disabled = false; } } }
@@ -3006,6 +3192,18 @@ function infoContent(k) {
     ${l.approved != null ? `<div class="banner small" style="line-height:1.45">Сейчас у тебя ${l.approved} ${plural(l.approved, 'принятое задание', 'принятых задания', 'принятых заданий')}, уровень «${esc(l.name)}».</div>` : ''}`]; }
   return ['Подсказка', ''];
 }
+// нижнее меню: заголовок и пункты [ключ, подпись, опасно?] — вернёт ключ выбранного или null
+function actionSheet(title, items) {
+  return new Promise((res) => {
+    const prev = document.activeElement, el = document.createElement('div'); el.className = 'isheet';
+    el.innerHTML = `<div role="dialog" aria-modal="true" aria-label="${esc(title)}"><span class="grip" aria-hidden="true"></span><b style="font-size:16px;line-height:1.3">${esc(title)}</b>
+      ${items.map(([k, l, danger]) => `<button class="btn ${danger ? 'danger' : 'ghost'}" data-k="${k}">${esc(l)}</button>`).join('')}<button class="btn link" data-k="">Закрыть</button></div>`;
+    const done = (v) => { el.remove(); if (prev && prev.focus) prev.focus(); res(v); };
+    el.addEventListener('click', (ev) => { ev.stopPropagation(); if (ev.target === el) return done(null); const b = ev.target.closest('[data-k]'); if (b) done(b.dataset.k || null); });
+    el.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') done(null); });
+    document.body.appendChild(el); haptic(); const f = el.querySelector('[data-k]'); if (f) f.focus();
+  });
+}
 function infoSheet(k) {
   const [title, body] = infoContent(k), prev = document.activeElement;
   const el = document.createElement('div'); el.className = 'isheet';
@@ -3095,6 +3293,7 @@ async function route() {
     else if (p[0] === 'chats') await viewChats();
     else if (p[0] === 'chat') await viewChat(p[1], p[2], p[3] === 'staff');
     else if (p[0] === 'support') await viewSupport(p[1], p[2], p[3]);
+    else if (p[0] === 'staff' && p[1] === 'task' && p[2] === 'review') await viewReviewWizard();
     else if (p[0] === 'staff' && p[1] === 'task' && p[2] === 'quick') await viewQuickTask();
     else if (p[0] === 'staff' && p[1] === 'task') await viewTaskEditor(p[2]);
     else if (p[0] === 'staff' && p[1] === 'tpl') await viewTplEditor(p[2]);
