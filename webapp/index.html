@@ -48,6 +48,9 @@ html.fs .netbar{top:calc(8px + var(--tg-safe-area-inset-top,0px) + var(--tg-cont
 .isheet{position:fixed;inset:0;z-index:70;background:rgba(70,28,40,.30);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:flex;align-items:flex-end}
 .isheet>div{width:100%;max-height:85vh;overflow:auto;background:linear-gradient(180deg,#FFFFFF 0%,#FFF8F6 100%);border-radius:28px 28px 0 0;padding:10px 18px calc(22px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px;box-shadow:0 -10px 40px rgba(60,24,34,.2)}
 .isheet .grip{align-self:center;width:44px;height:5px;border-radius:3px;background:#E6D2CE}
+.hbtn{display:flex;flex-direction:column;align-items:center;gap:4px;text-decoration:none;color:var(--ink2);font-size:11px;font-weight:600;line-height:1;flex-shrink:0}.hbtn .avatar{width:40px;height:40px;border-radius:20px}
+.genline{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 14px;border-radius:16px;border:1px solid var(--line);background:#fff}.genline .small{flex:1;min-width:0;white-space:nowrap}.genline .chip{background:rgba(196,74,110,.08);border-color:transparent}
+.hname{min-width:0}.hname h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hname>:not(h1){flex-shrink:0}
 .avatar{text-decoration:none;flex-shrink:0;width:44px;height:44px;border-radius:22px;background:linear-gradient(135deg,#F7C9B2 0%,#EBA0B6 100%);color:#7A2E48;display:flex;align-items:center;justify-content:center;font-weight:700;border:0}
 .big{font-family:'JetBrains Mono',monospace;font-size:40px;font-weight:700;letter-spacing:-1.5px;line-height:1;white-space:nowrap}
 h1{margin:0;font-size:24px;font-weight:800;letter-spacing:-.5px}
@@ -542,8 +545,8 @@ function drawHome(me, data, keepScroll) {
   render(`
   ${me.holds_confirm ? `<a class="banner" href="#/holds" style="margin:12px 16px 0;text-decoration:none"><b>📸 Подтверди, что отзыв на месте</b><span class="small" style="color:var(--ink2)">Пришли свежий скрин — и деньги можно будет вывести</span></a>` : ''}
   <div class="hero"><div class="content">
-    <div class="row between"><div class="col" style="gap:4px"><span class="small muted">${hello}</span><div class="row" style="gap:8px"><h1>${first ? esc(first) : 'Привет!'}</h1>${levelBadge(me)}</div></div>
-      <div class="row"><a class="avatar" href="#/support" aria-label="Поддержка" style="background:rgba(255,255,255,.7);border:1px solid #fff;color:var(--ink)">${ICON.q}</a><a class="avatar" href="#/wallet" aria-label="Кошелёк и профиль">${esc((first || 'Я')[0])}</a></div></div>
+    <div class="row between" style="gap:10px"><div class="col" style="gap:4px;min-width:0;flex:1"><span class="small muted">${hello}</span><div class="row hname" style="gap:8px"><h1>${first ? esc(first) : 'Привет!'}</h1>${levelBadge(me)}</div></div>
+      <div class="row" style="gap:10px;align-items:flex-start;flex-shrink:0"><a class="hbtn" href="#/support" aria-label="Помощь и поддержка"><span class="avatar" style="background:rgba(255,255,255,.7);border:1px solid #fff;color:var(--ink)">${ICON.q}</span>Помощь</a><a class="hbtn" href="#/profile" aria-label="Профиль: город, пол, настройки"><span class="avatar">${esc((first || 'Я')[0])}</span>Профиль</a></div></div>
     <a class="dark col" href="#/wallet" style="gap:14px;text-decoration:none;padding:16px 18px">
       <div class="col" style="gap:6px"><div class="row between"><span class="small muted">Мой баланс</span>${me.stats.pending ? `<span class="tag wait">${rub(me.stats.pending_sum)} на проверке</span>` : ''}</div>
         <div class="row" style="gap:10px"><span class="big" style="font-size:34px">${rub(me.balance)}</span><span class="coin" style="width:28px;height:28px"></span></div></div>
@@ -556,8 +559,7 @@ function drawHome(me, data, keepScroll) {
       <div class="col" style="gap:2px"><span class="small" style="color:${cur.revision ? 'var(--accent)' : 'var(--mute)'}">${cur.revision ? `Вернули на доработку · этап ${cur.revision.step + 1}` : `Задание в работе · этап ${cur.step_index + 1} из ${cur.task.steps_count}`}</span><b>${esc(cur.task.title)}</b></div>
       <span class="btn" style="height:40px">Продолжить</span></a>` : ''}
     ${takeBlocked(me) ? `<div class="banner" style="border-color:var(--warn)"><b>Пауза после отказов</b><span class="small" style="color:var(--ink2);line-height:1.45">За сутки было больше одного отказа от заданий. Брать новые можно ${untilTxt(takeBlocked(me))}. Смотреть задания можно и сейчас.</span></div>` : ''}
-    ${!me.gender ? `<div class="banner"><b>Укажи пол в профиле</b><span class="small" style="color:var(--ink2)">${me.gender_hidden ? `Ещё ${me.gender_hidden} ${plural(me.gender_hidden, 'задание доступно', 'задания доступны', 'заданий доступны')} только по полу, например оценка одежды.` : 'Некоторые задания будут только для девушек или только для мужчин.'}</span>
-      <div class="kpi"><button class="btn ghost" data-action="gender" data-g="female">Девушка</button><button class="btn ghost" data-action="gender" data-g="male">Мужчина</button></div></div>` : ''}
+    ${!me.gender ? `<div class="genline" title="Часть заданий только для девушек или только для мужчин"><span class="small"><b>Укажи пол:</b></span><button class="chip sm" data-action="gender" data-g="female">Девушка</button><button class="chip sm" data-action="gender" data-g="male">Мужчина</button></div>` : ''}
     ${!me.city && me.city_hidden ? `<div class="banner"><b>Есть задания для отдельных городов</b><span class="small" style="color:var(--ink2)">Ещё ${me.city_hidden} ${plural(me.city_hidden, 'задание доступно', 'задания доступны', 'заданий доступны')} только жителям определённых городов. Укажи свой, если хочешь их видеть.</span>${cityForm(me, 'Готово')}</div>` : ''}
     <div class="row between"><h2 style="font-size:20px">Задания</h2><span class="muted small" id="count"></span></div>
     <div class="chips" id="chips"></div>
@@ -613,7 +615,7 @@ function viewCityAsk() {
       <button class="btn wide" data-action="city-ask">Сохранить</button>
     </div>
     <button class="btn link" data-action="city-ask" data-skip="1">Пропустить, укажу потом</button>
-    <span class="tiny muted" style="text-align:center;line-height:1.45;padding:0 12px">Поменять город можно в Кошельке, в разделе «Профиль». Адрес и геолокацию не спрашиваем.</span>
+    <span class="tiny muted" style="text-align:center;line-height:1.45;padding:0 12px">Поменять город можно в «Профиле» — кнопка вверху на главной. Адрес и геолокацию не спрашиваем.</span>
   </div>`, null);
 }
 async function viewWelcome() {
@@ -876,7 +878,7 @@ async function viewWallet() {
       <div class="list">${hist.items.length ? hist.items.map(histRow).join('') : '<div class="empty">Пока пусто</div>'}</div>
     </div>
     ${levelCard(me)}
-    ${profileCard(me)}
+    <a class="card row between" href="#/profile" style="text-decoration:none"><div class="col" style="gap:2px"><b>👤 Профиль</b><span class="small muted">Город, пол, уведомления, облегчённый режим</span></div><span class="muted">›</span></a>
     ${me.parser ? `<div class="card col" style="gap:10px"><div class="row" style="gap:12px"><span class="tile" style="width:44px;height:44px;border-radius:14px">${catIcon('данные', 22)}</span>
       <div class="col" style="gap:2px;min-width:0"><b>Парсер — пробный доступ</b><span class="small muted" style="line-height:1.4">Поиск клиентов и сбор отзывов. Бесплатно на 7 дней, с небольшими лимитами</span></div></div>
       <button class="btn ghost wide" style="height:48px" data-action="parser">Открыть парсер ${ICON.arrow}</button>
@@ -944,14 +946,22 @@ function liteCard() {
   return `<div class="card col" style="gap:8px"><h2>Облегчённый режим</h2><span class="small muted" style="line-height:1.4">Без размытия и теней: быстрее на слабом телефоне и при плохой связи${cur === 'auto' ? (liteAuto() ? '. Сейчас включён автоматически' : '') : ''}</span>
     <div class="seg three">${[['auto', 'Авто'], ['1', 'Вкл'], ['0', 'Выкл']].map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-action="lite" data-v="${k}">${l}</button>`).join('')}</div></div>`;
 }
+async function viewProfile() {
+  render(skeleton(), 'profile', true);
+  const me = await loadMe(), name = me.user.name || '', first = name.split(' ')[0];
+  render(`<div style="padding:18px 16px;display:flex;flex-direction:column;gap:14px">
+    <div class="row" style="gap:14px"><span class="avatar" style="width:56px;height:56px;border-radius:28px;font-size:22px">${esc((first || 'Я')[0])}</span>
+      <div class="col" style="gap:3px;min-width:0"><h1 style="font-size:24px;overflow-wrap:anywhere">${esc(name || 'Профиль')}</h1><span class="small muted">${me.user.username ? '@' + esc(me.user.username) + ' · ' : ''}ID ${me.user.id}</span></div></div>
+    ${profileCard(me)}
+  </div>`, 'profile', true);
+}
 function profileCard(me) {
-  return `<div class="card col" style="gap:10px"><h2>Профиль</h2>
-    <div class="row between small"><span class="muted">Имя в Telegram</span><b>${esc(me.user.name || '—')}${me.user.username ? ' · @' + esc(me.user.username) : ''}</b></div>
-    <span class="small muted">Пол (для заданий вроде оценки одежды)</span>
-    <div class="seg three">${[['female', 'Девушка'], ['male', 'Мужчина'], ['', 'Не указан']].map(([k, l]) => `<button class="${(me.gender || '') === k ? 'on' : ''}" data-action="gender" data-g="${k}">${l}</button>`).join('')}</div>
-    <span class="small muted" style="margin-top:4px">Город, по желанию. Нужен для заданий в твоём городе, адрес не спрашиваем</span>
-    ${cityForm(me)}</div>
-    ${me.role === 'user' ? `<div class="card col" style="gap:8px"><h2>Новые задания в чате</h2><span class="small muted" style="line-height:1.4">Бот пришлёт сообщение, когда появятся задания, которые тебе подходят. Не чаще раза в несколько часов и не ночью</span>
+  return `<div class="card col" style="gap:10px"><h2>📍 Город</h2>
+    <span class="small muted" style="line-height:1.4">${me.city ? 'Задания в твоём городе и рядом откроются сами' : 'Укажи — откроются задания в твоём городе и рядом'}. Адрес не спрашиваем</span>
+    ${cityForm(me)}${me.city ? '' : `<div class="chips wrap">${(me.cities || []).slice(0, 6).map((c) => `<button class="chip sm" data-action="city-chip" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>`}</div>
+    <div class="card col" style="gap:10px"><h2>👤 Пол</h2><span class="small muted">Для заданий вроде оценки одежды</span>
+    <div class="seg three">${[['female', 'Девушка'], ['male', 'Мужчина'], ['', 'Не указан']].map(([k, l]) => `<button class="${(me.gender || '') === k ? 'on' : ''}" data-action="gender" data-g="${k}" aria-pressed="${(me.gender || '') === k}">${l}</button>`).join('')}</div></div>
+    ${me.user && me.user.role === 'user' ? `<div class="card col" style="gap:8px"><h2>Новые задания в чате</h2><span class="small muted" style="line-height:1.4">Бот пришлёт сообщение, когда появятся задания, которые тебе подходят. Не чаще раза в несколько часов и не ночью</span>
       <div class="seg">${[[true, 'Присылать'], [false, 'Не присылать']].map(([v, l]) => `<button class="${me.notify_new === v ? 'on' : ''}" data-action="notify-new" data-v="${v ? 1 : 0}">${l}</button>`).join('')}</div></div>` : ''}
     ${liteCard()}
     <a class="card row between" href="#/support" style="text-decoration:none"><div class="col" style="gap:2px"><b>Поддержка</b><span class="small muted">Баг, вопрос или жалоба на менеджера</span></div>${me.open_tickets ? `<span class="badge" style="position:static">${me.open_tickets}</span>` : '<span class="muted">›</span>'}</a>`;
@@ -3281,6 +3291,7 @@ async function route() {
     else if (p[0] === 'work') await viewWork();
     else if (p[0] === 'done') viewDone();
     else if (p[0] === 'wallet') await viewWallet();
+    else if (p[0] === 'profile') await viewProfile();
     else if (p[0] === 'holds') await viewHolds();
     else if (p[0] === 'rules') await viewRules();
     else if (p[0] === 'friends') await viewFriends();
