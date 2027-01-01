@@ -103,7 +103,7 @@ def test_move_script_is_valid():
     script = ROOT / "move.sh"
     assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
     r = subprocess.run(["bash", str(script)], capture_output=True, text=True)
-    assert r.returncode == 1 and "move.sh check" in r.stdout  # без параметров — подсказка
+    assert r.returncode == 1 and "move.sh new-check" in r.stdout  # без параметров — подсказка
     if shutil.which("shellcheck"):
         sc = subprocess.run(["shellcheck", "-S", "warning", str(script), str(ROOT / "deploy.sh")],
                             capture_output=True, text=True)
