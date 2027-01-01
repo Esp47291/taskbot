@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Перенос ТАП-ТАП на другой сервер: бот, Mini App, база, фото и копии базы.
-# Запускать на СТАРОМ сервере от root. С него нужен вход на новый: ssh root@НОВЫЙ_IP по ключу.
-#   bash move.sh check НОВЫЙ_IP           — проверить оба сервера, ничего не меняет
-#   bash move.sh go    НОВЫЙ_IP [домен]   — перенести; бот не отвечает 1–3 минуты
-#   bash move.sh back  НОВЫЙ_IP           — вернуть на старый сервер, если на новом что-то не так
-# Адрес Mini App на новом сервере по умолчанию tap-IP-через-дефисы.sslip.io, сертификат Let's Encrypt.
+# Перенос ТАП-ТАП на другой сервер: бот, Mini App, база, фото и копии базы. Запускать от root.
+# Старый сервер не видит новый (так бывает между Россией и заграницей) — перенос через твой компьютер:
+#   на новом:      bash move.sh new-check   НОВЫЙ_IP  — проверка нового сервера, ничего не меняет
+#   на новом:      bash move.sh new-prepare НОВЫЙ_IP  — Docker, код, образы, сайт и HTTPS; бот на старом работает
+#   на старом:     bash move.sh old-pack    НОВЫЙ_IP  — бот останавливается, база и фото — в один файл
+#   на компьютере: scp root@СТАРЫЙ_IP:/root/taskbot-move.tgz .  и  scp taskbot-move.tgz root@НОВЫЙ_IP:/root/
+#   на новом:      bash move.sh new-start   НОВЫЙ_IP  — база и фото на место, запуск и проверка
+#   на старом:     bash move.sh old-finish  НОВЫЙ_IP  — выключить старый  (или old-resume — вернуть как было)
+# Со старого есть вход на новый по ssh — всё на старом: check НОВЫЙ_IP, go НОВЫЙ_IP [домен], back НОВЫЙ_IP.
+# Адрес Mini App на новом по умолчанию tap-IP-через-дефисы.sslip.io (запасной nip.io), сертификат Let's Encrypt.
 set -euo pipefail
 
 DIR=/opt/taskbot
@@ -14,19 +18,26 @@ MODE="${1:-}"
 NEW="${2:-}"
 DOMAIN="${3:-}"
 
-usage() { sed -n '2,7p' "$0"; exit 1; }
-[[ -n "$MODE" && -n "$NEW" ]] || usage
+usage() { sed -n '2,11p' "$0"; exit 1; }
+case "$MODE" in
+  check|go|back|old-pack|old-resume|old-finish|old-images) SIDE=old ;;
+  new-check|new-prepare|new-start) SIDE=new ;;
+  *) usage ;;
+esac
+[ -n "$NEW" ] || usage
 [[ "$NEW" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "НОВЫЙ_IP — адрес вида 78.140.241.165"; exit 1; }
 DOMAINS=("$DOMAIN")
 if [ -z "$DOMAIN" ]; then DOMAINS=("tap-${NEW//./-}.sslip.io" "tap-${NEW//./-}.nip.io"); DOMAIN="${DOMAINS[0]}"; fi
 [[ "$DOMAIN" =~ ^[a-z0-9.-]+$ ]] || { echo "Домен — маленькие латинские буквы, цифры, точки и дефисы"; exit 1; }
 [ "$(id -u)" -eq 0 ] || { echo "Запустите от root"; exit 1; }
-[ -f "$DIR/docker-compose.yml" ] || { echo "Нет $DIR: move.sh запускают на старом сервере, где сейчас работает бот"; exit 1; }
-cd "$DIR"
+if [ "$SIDE" = old ]; then
+  [ -f "$DIR/docker-compose.yml" ] || { echo "Нет $DIR: режим $MODE запускают на старом сервере, где сейчас работает бот"; exit 1; }
+  cd "$DIR"
+fi
 
 SSHO=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=20 -o ServerAliveCountMax=6 -o StrictHostKeyChecking=accept-new)
 RSH="ssh ${SSHO[*]}"
-PROJ="$(docker compose config 2>/dev/null | awk '/^name:/{print $2; exit}' || true)"
+PROJ="$(cd "$DIR" 2>/dev/null && docker compose config 2>/dev/null | awk '/^name:/{print $2; exit}' || true)"
 PROJ="${PROJ:-$(basename "$DIR")}"
 
 on_new() { ssh "${SSHO[@]}" "root@$NEW" "$@"; }
@@ -49,6 +60,8 @@ ssh_help() {
 }
 # скрипт со stdin выполняется на новом сервере с нашими переменными
 remote() { on_new "DIR='$DIR' PORT='$PORT' DOMAIN='$DOMAIN' PROJ='$PROJ' bash -s"; }
+here() { DIR="$DIR" PORT="$PORT" DOMAIN="$DOMAIN" PROJ="$PROJ" bash -s; }
+run_new() { if [ "$SIDE" = new ]; then here; else remote; fi; }
 say() { printf '\n==> %s\n' "$*"; }
 ok() { printf '    ✓ %s\n' "$*"; }
 bad() { printf '    ✗ %s\n' "$*"; }
@@ -82,6 +95,47 @@ EOF
 }
 
 # ------------------------------------------------------------------ check
+# проверка нового сервера: ничего не меняет
+new_check_sh() {
+  cat <<'EOS'
+set +e
+. /etc/os-release 2>/dev/null
+echo "    $PRETTY_NAME · $(nproc) CPU · RAM $(free -m | awk '/^Mem:/{print $2" МБ, доступно "$7" МБ"}') · диск свободно $(df -h / | awk 'NR==2{print $4}')"
+if command -v docker >/dev/null; then
+  echo "    Docker: $(docker --version 2>/dev/null | cut -d, -f1) · compose: $(docker compose version --short 2>/dev/null || echo нет)"
+  docker ps --format '      контейнер {{.Names}} ({{.Image}})' 2>/dev/null
+else
+  echo "    Docker: не стоит — поставлю из репозитория системы"
+  apt-cache policy docker.io docker-compose-v2 2>/dev/null | awk '/^[a-z]/{p=$1} /Candidate/{print "      в репозитории " p " " $2}'
+fi
+echo "    rsync: $(command -v rsync >/dev/null && echo есть || echo 'нет — поставлю')"
+if systemctl is-active --quiet nginx 2>/dev/null; then echo "    nginx: работает ($(nginx -v 2>&1 | cut -d/ -f2))"; else echo "    nginx: НЕ работает"; fi
+grep -qs 'sites-enabled' /etc/nginx/nginx.conf && echo "    nginx.conf подключает sites-enabled" || echo "    nginx.conf без sites-enabled"
+echo "    nginx — файл, порт, имя сайта:"
+nginx -T 2>/dev/null | awk '/^# configuration file /{f=$4; sub(/:$/,"",f)} /^[ \t]*(listen|server_name|proxy_pass|ssl_preread|stream)[ \t;{]/{l=$0; gsub(/^[ \t]+|[ \t]+$/,"",l); print "      " f "  " l}' | awk '!seen[$0]++' | head -70
+grep -rqs ssl_preread /etc/nginx && echo "    ! nginx делит порт 443 по имени сайта (ssl_preread)"
+if command -v certbot >/dev/null; then
+  echo "    certbot: $(certbot --version 2>&1 | awk '{print $2}'), плагин nginx: $(python3 -c 'import certbot_nginx' 2>/dev/null && echo есть || echo нет)"
+else
+  echo "    certbot: нет — поставлю"
+fi
+ls /etc/letsencrypt/live 2>/dev/null | grep -v README | sed 's/^/      сертификат: /'
+echo "    занятые порты:"
+ss -ltnp 2>/dev/null | awk 'NR>1{print $4, $6}' | sed -E 's/users:\(\("([^"]+)".*/\1/' | sort -u | head -25 | sed 's/^/      /'
+echo "    /etc/hosts про Telegram: $(grep -i telegram /etc/hosts | tr -s ' \t' ' ' | paste -sd ';' -)"
+echo "    $DOMAIN → $(getent ahostsv4 "$DOMAIN" | awk 'NR==1{print $1}')"
+for u in https://api.telegram.org/ https://telegram.org/js/telegram-web-app.js https://registry-1.docker.io/v2/ https://mirror.gcr.io/v2/ https://dockerhub.timeweb.cloud/v2/ https://pypi.org/simple/aiogram/ https://files.pythonhosted.org/ https://github.com/; do
+  c="$(curl -sS -m 12 -o /dev/null -w '%{http_code}' "$u" 2>/dev/null)"
+  echo "      $u → ${c:-нет ответа}"
+done
+ifs="$(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1 | grep -E '^(wg|awg|tun|tap|xray|sing|amn)' | paste -sd ' ' -)"
+[ -n "$ifs" ] && echo "    ! VPN-интерфейсы: $ifs"
+echo "    iptables FORWARD: $(iptables -S FORWARD 2>/dev/null | head -1)"
+[ -d "$DIR" ] && echo "    ! папка $DIR уже есть: $(ls -A "$DIR" | head -6 | paste -sd ' ' -)"
+exit 0
+EOS
+}
+
 do_check() {
   say "Старый сервер (этот)"
   echo "    $(. /etc/os-release && echo "$PRETTY_NAME") · диск свободно $(df -h / | awk 'NR==2{print $4}')"
@@ -103,45 +157,16 @@ do_check() {
   ok "ssh root@$NEW по ключу работает"
 
   say "Новый сервер $NEW"
-  remote <<'EOS'
-set +e
-. /etc/os-release 2>/dev/null
-echo "    $PRETTY_NAME · $(nproc) CPU · RAM $(free -m | awk '/^Mem:/{print $2" МБ, доступно "$7" МБ"}') · диск свободно $(df -h / | awk 'NR==2{print $4}')"
-if command -v docker >/dev/null; then
-  echo "    Docker: $(docker --version 2>/dev/null | cut -d, -f1) · compose: $(docker compose version --short 2>/dev/null || echo нет)"
-  docker ps --format '      контейнер {{.Names}} ({{.Image}})' 2>/dev/null
-else
-  echo "    Docker: не стоит — поставлю из репозитория системы"
-  apt-cache policy docker.io docker-compose-v2 2>/dev/null | awk '/^[a-z]/{p=$1} /Candidate/{print "      в репозитории " p " " $2}'
-fi
-echo "    rsync: $(command -v rsync >/dev/null && echo есть || echo 'нет — поставлю')"
-if systemctl is-active --quiet nginx; then echo "    nginx: работает ($(nginx -v 2>&1 | cut -d/ -f2))"; else echo "    nginx: НЕ работает"; fi
-grep -qs 'sites-enabled' /etc/nginx/nginx.conf && echo "    nginx.conf подключает sites-enabled" || echo "    nginx.conf без sites-enabled"
-echo "    nginx — файл, порт, имя сайта:"
-nginx -T 2>/dev/null | awk '/^# configuration file /{f=$4; sub(/:$/,"",f)} /^[ \t]*(listen|server_name|proxy_pass|ssl_preread|stream)[ \t;{]/{l=$0; gsub(/^[ \t]+|[ \t]+$/,"",l); print "      " f "  " l}' | awk '!seen[$0]++' | head -70
-grep -rqs ssl_preread /etc/nginx && echo "    ! nginx делит порт 443 по имени сайта (ssl_preread)"
-if command -v certbot >/dev/null; then
-  echo "    certbot: $(certbot --version 2>&1 | awk '{print $2}'), плагин nginx: $(python3 -c 'import certbot_nginx' 2>/dev/null && echo есть || echo нет)"
-else
-  echo "    certbot: нет — поставлю"
-fi
-ls /etc/letsencrypt/live 2>/dev/null | grep -v README | sed 's/^/      сертификат: /'
-echo "    занятые порты:"
-ss -ltnp 2>/dev/null | awk 'NR>1{print $4, $6}' | sed -E 's/users:\(\("([^"]+)".*/\1/' | sort -u | head -25 | sed 's/^/      /'
-echo "    /etc/hosts про Telegram: $(grep -i telegram /etc/hosts | tr -s ' \t' ' ' | paste -sd ';' -)"
-echo "    $DOMAIN → $(getent ahostsv4 "$DOMAIN" | awk 'NR==1{print $1}')"
-for u in https://api.telegram.org/ https://telegram.org/js/telegram-web-app.js https://registry-1.docker.io/v2/ https://pypi.org/simple/aiogram/ https://github.com/; do
-  c="$(curl -sS -m 12 -o /dev/null -w '%{http_code}' "$u" 2>/dev/null)"
-  echo "      $u → ${c:-нет ответа}"
-done
-ifs="$(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1 | grep -E '^(wg|awg|tun|tap|xray|sing|amn)' | paste -sd ' ' -)"
-[ -n "$ifs" ] && echo "    ! VPN-интерфейсы: $ifs"
-echo "    iptables FORWARD: $(iptables -S FORWARD 2>/dev/null | head -1)"
-[ -d "$DIR" ] && echo "    ! папка $DIR уже есть: $(ls -A "$DIR" | head -6 | paste -sd ' ' -)"
-exit 0
-EOS
+  new_check_sh | remote
   say "Готово"
   echo "    Пришли этот вывод Claude целиком. Если всё в порядке, следующий шаг: bash $0 go $NEW"
+}
+
+do_new_check() {
+  say "Новый сервер $NEW (этот)"
+  new_check_sh | here
+  say "Готово"
+  echo "    Пришли этот вывод Claude целиком — ничего не менялось."
 }
 
 # ------------------------------------------------------------------ go
@@ -411,5 +436,6 @@ case "$MODE" in
   check) do_check ;;
   go) do_go ;;
   back) do_back ;;
-  *) usage ;;
+  new-check) do_new_check ;;
+  *) echo "Режим $MODE ещё готовится — напиши Claude"; exit 1 ;;
 esac
