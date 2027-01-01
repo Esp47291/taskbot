@@ -190,6 +190,12 @@ docker compose version >/dev/null 2>&1 || apt-get install -y -qq docker-compose-
 docker buildx version >/dev/null 2>&1 || apt-get install -y -qq docker-buildx >/dev/null 2>&1 || true
 systemctl enable --now containerd docker.socket docker >/dev/null 2>&1 || true
 docker compose version >/dev/null 2>&1 || { echo "    ✗ не удалось поставить docker compose"; exit 1; }
+# на Ubuntu 26.04 docker.socket при установке стартует раньше, чем появляется группа docker, — второй запуск проходит
+if ! docker info >/dev/null 2>&1; then
+  systemctl reset-failed docker.socket docker >/dev/null 2>&1 || true
+  systemctl restart docker.socket docker >/dev/null 2>&1 || true
+  sleep 3
+fi
 if ! docker info >/dev/null 2>&1; then
   echo "    ✗ Docker установлен, но не запускается. Причина — ниже, пришли её Claude:"
   echo "      виртуализация: $(systemd-detect-virt 2>/dev/null) · ядро $(uname -r) · cgroup $(stat -fc %T /sys/fs/cgroup 2>/dev/null)"
