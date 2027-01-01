@@ -2743,18 +2743,49 @@ async def index(request: web.Request) -> web.StreamResponse:
 
 
 TG_JS_URL = "https://telegram.org/js/telegram-web-app.js"
-TG_JS_TTL = 12 * 3600
-_tg_js: dict = {"body": None, "at": 0.0}
+TG_JS_TTL = 12 * 3600    # свежую копию берём раз в 12 часов
+TG_JS_RETRY = 30 * 60    # не достали — следующая попытка через полчаса, а пока отдаём то, что есть
+_tg_js: dict = {"body": None, "at": 0.0, "retry": 0.0}
+_tg_js_tasks: set = set()
+
+
+def _tg_js_good(body: bytes) -> bool:
+    return b"Telegram" in body and len(body) > 10000
+
+
+def load_tg_js_copy() -> None:
+    """Последняя удачная копия лежит в томе с фото. Серверу, которому не открывается telegram.org
+    (например, в России), хватает её, а при переезде она едет вместе с файлами."""
+    path = Path(settings.TG_JS_FILE)
+    try:
+        body, at = path.read_bytes(), path.stat().st_mtime
+    except OSError:
+        return
+    if _tg_js["body"] is None and _tg_js_good(body):
+        _tg_js.update(body=body, at=at)
+
+
+def _save_tg_js(body: bytes) -> None:
+    path = Path(settings.TG_JS_FILE)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_bytes(body)
+        tmp.replace(path)
+    except OSError:
+        log.warning("telegram-web-app.js: не удалось сохранить копию в %s", path)
 
 
 async def refresh_tg_js() -> bool:
     """Скачать свежий telegram-web-app.js. С нашего сервера он грузится там, где telegram.org тормозит (VPN, слабая сеть)."""
+    _tg_js["retry"] = time.time() + TG_JS_RETRY  # пока идёт попытка и полчаса после неудачи — не дёргаем telegram.org
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as http:
             async with http.get(TG_JS_URL) as r:
                 body = await r.read()
-                if r.status == 200 and b"Telegram" in body and len(body) > 10000:
+                if r.status == 200 and _tg_js_good(body):
                     _tg_js.update(body=body, at=time.time())
+                    _save_tg_js(body)
                     return True
     except Exception:  # noqa: BLE001
         log.warning("telegram-web-app.js: не удалось обновить копию")
@@ -2762,8 +2793,15 @@ async def refresh_tg_js() -> bool:
 
 
 async def tg_js(request: web.Request) -> web.StreamResponse:
-    if _tg_js["body"] is None or time.time() - _tg_js["at"] > TG_JS_TTL:
-        await refresh_tg_js()
+    now = time.time()
+    if _tg_js["body"] is None:
+        if now >= _tg_js["retry"]:
+            await refresh_tg_js()
+    elif now - _tg_js["at"] > TG_JS_TTL and now >= _tg_js["retry"]:
+        # копия устарела: отдаём её сразу, а свежую качаем в фоне — человек не ждёт telegram.org
+        task = asyncio.get_running_loop().create_task(refresh_tg_js())
+        _tg_js_tasks.add(task)
+        task.add_done_callback(_tg_js_tasks.discard)
     if _tg_js["body"] is None:
         raise web.HTTPFound(TG_JS_URL)  # копии нет — пусть браузер возьмёт оригинал
     return web.Response(body=_tg_js["body"], content_type="application/javascript",
@@ -2912,6 +2950,7 @@ def create_app(bot: Bot, sessionmaker: async_sessionmaker, token: str) -> web.Ap
 
 
 async def start_webapp(bot: Bot, sessionmaker: async_sessionmaker) -> web.AppRunner:
+    load_tg_js_copy()  # сохранённая копия — сразу; свежая подтянется в фоне
     asyncio.create_task(refresh_tg_js())  # заранее, чтобы первый пользователь не ждал telegram.org
     runner = web.AppRunner(create_app(bot, sessionmaker, settings.BOT_TOKEN), access_log=None)
     await runner.setup()

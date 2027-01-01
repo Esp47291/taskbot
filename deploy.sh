@@ -106,7 +106,7 @@ https_ok() { curl -fsS --max-time 10 "https://$1/health" >/dev/null 2>&1; }
 
 nginx_site() {
   local domain="$1" conf
-  if [ -d /etc/nginx/sites-available ]; then
+  if [ -d /etc/nginx/sites-available ] && grep -qs sites-enabled /etc/nginx/nginx.conf; then
     conf=/etc/nginx/sites-available/taskbot-miniapp.conf
   else
     conf=/etc/nginx/conf.d/taskbot-miniapp.conf
@@ -128,7 +128,7 @@ server {
     }
 }
 EOF
-  if [ -d /etc/nginx/sites-enabled ]; then ln -sf "$conf" /etc/nginx/sites-enabled/taskbot-miniapp.conf; fi
+  case "$conf" in /etc/nginx/sites-available/*) ln -sf "$conf" /etc/nginx/sites-enabled/taskbot-miniapp.conf ;; esac
   nginx -t >/dev/null 2>&1 && systemctl reload nginx
 }
 
@@ -138,6 +138,7 @@ if systemctl is-active --quiet nginx; then
   command -v certbot >/dev/null || pkg_install certbot
   dpkg -s python3-certbot-nginx >/dev/null 2>&1 || pkg_install python3-certbot-nginx || true
   for d in "${CANDIDATES[@]}"; do
+    if https_ok "$d"; then echo "    HTTPS для $d уже работает, сайт не трогаю"; FINAL="$d"; break; fi
     echo "    Пробую домен $d"
     nginx_site "$d" || { echo "    nginx -t не прошёл, пропускаю"; continue; }
     if https_ok "$d" || certbot --nginx -d "$d" --non-interactive --agree-tos --register-unsafely-without-email --redirect >/tmp/taskbot-certbot.log 2>&1; then

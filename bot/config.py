@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     # Фото из чатов и обращений — файлами (не в базе), старше ATTACH_KEEP_DAYS удаляются
     ATTACH_DIR: str = "/app/data/attachments"
     ATTACH_KEEP_DAYS: int = 90
+    # Последняя удачная копия telegram-web-app.js (том botdata): отдаём её, если telegram.org серверу не открывается
+    TG_JS_FILE: str = "/app/data/tg-web-app.js"
 
     @field_validator("STAFF_CHAT_ID", "BACKUP_CHAT_ID", mode="before")
     @classmethod

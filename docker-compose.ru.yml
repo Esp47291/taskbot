@@ -1,0 +1,12 @@
+# Сервер в России: Telegram API по закреплённому адресу, как в /etc/hosts самого сервера.
+# /etc/hosts сервера в контейнеры не попадает, поэтому адрес прописан здесь — для бота и для watchdog.
+# Включается двумя строками в .env (move.sh дописывает их сам):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.ru.yml
+#   TG_API_IP=149.154.167.220
+services:
+  bot:
+    extra_hosts:
+      - "api.telegram.org:${TG_API_IP:?Задайте TG_API_IP в .env}"
+  watchdog:
+    extra_hosts:
+      - "api.telegram.org:${TG_API_IP:?Задайте TG_API_IP в .env}"
