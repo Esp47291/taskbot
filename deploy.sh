@@ -115,7 +115,6 @@ nginx_site() {
 # Mini App Taskbot (создано deploy.sh). Другие сайты не затрагивает.
 server {
     listen 80;
-    listen [::]:80;
     server_name $domain;
     client_max_body_size 12m;
     location / {

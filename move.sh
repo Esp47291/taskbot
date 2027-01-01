@@ -9,11 +9,15 @@
 #   на старом:     bash move.sh old-finish  НОВЫЙ_IP  — выключить старый  (или old-resume — вернуть как было)
 # Со старого есть вход на новый по ssh — всё на старом: check НОВЫЙ_IP, go НОВЫЙ_IP [домен], back НОВЫЙ_IP.
 # Адрес Mini App на новом по умолчанию tap-IP-через-дефисы.sslip.io (запасной nip.io), сертификат Let's Encrypt.
-set -euo pipefail
+set -Eeuo pipefail
 
 DIR=/opt/taskbot
+REPO=https://github.com/Esp47291/taskbot.git
 PORT=18088
 TG_JS=https://telegram.org/js/telegram-web-app.js
+BUNDLE=/root/taskbot-move.tgz     # база, фото, копии базы и .env — едут через компьютер
+IMAGES=/root/taskbot-images.tgz   # запасной путь: образы со старого, если новый не скачает их сам
+MIRRORS=(https://mirror.gcr.io https://dockerhub.timeweb.cloud)  # зеркала Docker Hub, если он не открывается
 MODE="${1:-}"
 NEW="${2:-}"
 DOMAIN="${3:-}"
@@ -54,11 +58,11 @@ ssh_help() {
     *"Permission denied"*) key_help ;;
     *)
       echo "    Старый сервер не достучался до нового по SSH (порт 22): это сеть, а не ключ."
-      echo "    Проверь, что на новом открыт порт 22 не только для твоего адреса, и пришли этот вывод Claude."
+      echo "    Переносим через компьютер: на новом сервере bash move.sh new-check $NEW (подробности — bash move.sh)."
       ;;
   esac
 }
-# скрипт со stdin выполняется на новом сервере с нашими переменными
+# скрипт со stdin выполняется на новом сервере с нашими переменными: по ssh (check/go) или прямо здесь (new-*)
 remote() { on_new "DIR='$DIR' PORT='$PORT' DOMAIN='$DOMAIN' PROJ='$PROJ' bash -s"; }
 here() { DIR="$DIR" PORT="$PORT" DOMAIN="$DOMAIN" PROJ="$PROJ" bash -s; }
 run_new() { if [ "$SIDE" = new ]; then here; else remote; fi; }
@@ -68,6 +72,7 @@ bad() { printf '    ✗ %s\n' "$*"; }
 envget() { grep -E "^$1=" .env 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 running() { docker compose ps --status running --services 2>/dev/null | grep -qx "$1"; }
 vol() { docker volume inspect -f '{{.Mountpoint}}' "${PROJ}_$1"; }
+now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # ждём строку aiogram «Run polling for bot» — значит, бот достучался до Telegram
 polling_here() {
   local since="$1"
@@ -82,6 +87,18 @@ old_site() {
   grep -ls "proxy_pass http://127.0.0.1:$PORT;" /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf 2>/dev/null \
     | head -1 | xargs -r readlink -f || true
 }
+my_ip() { curl -4 -fsS -m 8 https://api.ipify.org 2>/dev/null || hostname -I | awk '{print $1}'; }
+# свежая копия скрипта Telegram для Mini App — рядом с фото: новому серверу telegram.org может быть не открыт
+seed_tg_js() {
+  local src="$1"
+  if curl -fsS -m 20 "$TG_JS" -o "$src/tg-web-app.js.tmp" && [ "$(stat -c%s "$src/tg-web-app.js.tmp")" -gt 10000 ]; then
+    mv "$src/tg-web-app.js.tmp" "$src/tg-web-app.js"
+    chown --reference="$src" "$src/tg-web-app.js"
+    ok "скрипт Telegram для Mini App положен рядом с фото"
+  else
+    rm -f "$src/tg-web-app.js.tmp"
+  fi
+}
 
 key_help() {
   cat <<EOF
@@ -94,8 +111,8 @@ key_help() {
 EOF
 }
 
-# ------------------------------------------------------------------ check
-# проверка нового сервера: ничего не меняет
+# ================================================================== скрипты для нового сервера
+# проверка: ничего не меняет
 new_check_sh() {
   cat <<'EOS'
 set +e
@@ -136,42 +153,50 @@ exit 0
 EOS
 }
 
-do_check() {
-  say "Старый сервер (этот)"
-  echo "    $(. /etc/os-release && echo "$PRETTY_NAME") · диск свободно $(df -h / | awk 'NR==2{print $4}')"
-  echo "    код: $(git log -1 --format='%h %s' 2>/dev/null | cut -c1-70)"
-  echo "    контейнеры: $(docker compose ps --format '{{.Service}}={{.State}}' 2>/dev/null | paste -sd ' ' -)"
-  echo "    WEBAPP_URL=$(envget WEBAPP_URL) · COMPOSE_PROFILES=$(envget COMPOSE_PROFILES)"
-  if running db; then
-    echo "    база: $(docker compose exec -T db psql -U taskbot -d taskbot -tAc "select pg_size_pretty(pg_database_size('taskbot'))" 2>/dev/null)"
-  fi
-  echo "    фото и файлы: $(du -sh "$(vol botdata)" 2>/dev/null | cut -f1) · копии базы: $(du -sh backups 2>/dev/null | cut -f1)"
-  echo "    образы: $(docker compose config --images 2>/dev/null | sort -u | paste -sd ' ' -)"
-  echo "    rsync: $(command -v rsync >/dev/null && echo есть || echo 'нет — поставлю')"
-  if curl -fsS -m 15 -o /dev/null "$TG_JS"; then ok "telegram.org открывается — скрипт Mini App возьмём отсюда"; else bad "telegram.org отсюда не открывается"; fi
-  local f; f="$(old_site)"
-  echo "    сайт nginx старого Mini App: ${f:-не найден}"
-
-  say "Вход на новый сервер $NEW"
-  if ! ssh_ok; then ssh_help; return 1; fi
-  ok "ssh root@$NEW по ключу работает"
-
-  say "Новый сервер $NEW"
-  new_check_sh | remote
-  say "Готово"
-  echo "    Пришли этот вывод Claude целиком. Если всё в порядке, следующий шаг: bash $0 go $NEW"
+# готов ли новый сервер принять бота; ничего не меняет
+new_preflight_sh() {
+  cat <<'EOS'
+set -e
+systemctl is-active --quiet nginx || { echo "    ✗ на новом сервере не работает nginx"; exit 1; }
+if grep -rqs ssl_preread /etc/nginx; then echo "    ✗ nginx на новом делит порт 443 по имени сайта — сайт надо добавить вручную, напиши Claude"; exit 1; fi
+free_mb="$(df -Pm / | awk 'NR==2{print $4}')"
+[ "$free_mb" -gt 3000 ] || { echo "    ✗ на новом мало места: $free_mb МБ"; exit 1; }
+if command -v docker >/dev/null && [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJ" --filter label=com.docker.compose.service=bot)" ]; then
+  echo "    ✗ на новом ТАП-ТАП уже запущен — повторный перенос затёр бы его данные"; exit 1
+fi
+if ss -ltn 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]$PORT\$"; then echo "    ✗ на новом занят порт $PORT"; exit 1; fi
+echo "    ✓ новый сервер готов"
+EOS
 }
 
-do_new_check() {
-  say "Новый сервер $NEW (этот)"
-  new_check_sh | here
-  say "Готово"
-  echo "    Пришли этот вывод Claude целиком — ничего не менялось."
+# Docker, docker compose, rsync, git, certbot — из репозитория системы
+new_packages_sh() {
+  cat <<'EOS'
+set -e
+export DEBIAN_FRONTEND=noninteractive
+need=""
+command -v docker >/dev/null || need="docker.io"
+docker compose version >/dev/null 2>&1 || need="$need docker-compose-v2"
+command -v rsync >/dev/null || need="$need rsync"
+command -v git >/dev/null || need="$need git"
+command -v certbot >/dev/null || need="$need certbot"
+python3 -c 'import certbot_nginx' 2>/dev/null || need="$need python3-certbot-nginx"
+if [ -n "$need" ]; then
+  echo "    ставлю:$need (1–3 минуты)"
+  apt-get update -qq >/dev/null
+  apt-get install -y -qq $need >/dev/null
+fi
+docker compose version >/dev/null 2>&1 || apt-get install -y -qq docker-compose-plugin >/dev/null 2>&1 || true
+docker buildx version >/dev/null 2>&1 || apt-get install -y -qq docker-buildx >/dev/null 2>&1 || true
+systemctl enable --now docker >/dev/null 2>&1 || true
+docker compose version >/dev/null 2>&1 || { echo "    ✗ не удалось поставить docker compose"; exit 1; }
+echo "    ✓ $(docker --version | cut -d, -f1), compose $(docker compose version --short)"
+EOS
 }
 
-# ------------------------------------------------------------------ go
-nginx_and_cert() {
-  remote <<'EOS'
+# сайт nginx и сертификат для $DOMAIN; другие сайты не трогает
+new_site_sh() {
+  cat <<'EOS'
 set -e
 export DEBIAN_FRONTEND=noninteractive
 if ! command -v certbot >/dev/null || ! python3 -c 'import certbot_nginx' 2>/dev/null; then
@@ -186,12 +211,10 @@ else
   conf=/etc/nginx/conf.d/taskbot-miniapp.conf; link=""
 fi
 if ! grep -qs "server_name $DOMAIN;" "$conf"; then
-  v6=""; [ -f /proc/net/if_inet6 ] && v6="    listen [::]:80;"
   cat > "$conf" <<EOF
 # Mini App ТАП-ТАП (создано move.sh). Другие сайты не затрагивает.
 server {
     listen 80;
-$v6
     server_name $DOMAIN;
     client_max_body_size 12m;
     location / {
@@ -227,13 +250,104 @@ fi
 EOS
 }
 
+# .env под новый сервер и контейнеры (без запуска); сам .env уже на месте
+new_env_sh() {
+  cat <<'EOS'
+set -e
+cd "$DIR"
+envset() { if grep -qE "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
+envset WEBAPP_URL "https://$DOMAIN"
+envset WEBAPP_DOMAIN "$DOMAIN"
+envset WEBAPP_HOST_PORT "$PORT"
+envset COMPOSE_PROFILES ""
+tgip="$(awk '$2=="api.telegram.org"{print $1; exit}' /etc/hosts)"
+if [ -n "$tgip" ]; then
+  envset COMPOSE_FILE "docker-compose.yml:docker-compose.ru.yml"
+  envset TG_API_IP "$tgip"
+  echo "    ✓ Telegram API для бота — по адресу $tgip, как в /etc/hosts сервера"
+fi
+chmod 600 .env
+out="$(docker compose up --no-start --no-build 2>&1)" || { echo "$out" | tail -5 | sed 's/^/      /'; exit 1; }
+echo "    ✓ контейнеры созданы, Mini App будет на https://$DOMAIN"
+EOS
+}
+
+# база из move/taskbot.dump, запуск, проверка: бот подключился к Telegram и Mini App отвечает
+new_restore_sh() {
+  cat <<'EOS'
+set -e
+cd "$DIR"
+docker compose up -d --no-build db >/dev/null 2>&1
+# по TCP отвечает только настоящий сервер, а не временный на время первой настройки базы
+for _ in $(seq 1 60); do docker compose exec -T db pg_isready -h 127.0.0.1 -U taskbot -d taskbot -q 2>/dev/null && break; sleep 2; done
+docker compose exec -T db pg_isready -h 127.0.0.1 -U taskbot -d taskbot -q || { echo "    ✗ база на новом не поднялась"; docker compose logs --tail 15 db | sed 's/^/      /'; exit 1; }
+if ! docker compose exec -T db pg_restore -U taskbot -d taskbot --clean --if-exists --no-owner --no-privileges < move/taskbot.dump 2>/tmp/taskbot-restore.log; then
+  echo "    ✗ база не восстановилась:"; tail -5 /tmp/taskbot-restore.log | sed 's/^/      /'; exit 1
+fi
+echo "    ✓ база на новом: пользователей $(docker compose exec -T db psql -U taskbot -d taskbot -tAc 'select count(*) from users')"
+since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+docker compose up -d --no-build >/dev/null 2>&1
+for _ in $(seq 1 60); do docker compose logs --since "$since" bot 2>&1 | grep -q "Run polling for bot" && break; sleep 2; done
+if ! docker compose logs --since "$since" bot 2>&1 | grep -q "Run polling for bot"; then
+  echo "    ✗ бот на новом сервере не подключился к Telegram:"; docker compose logs --tail 15 bot | sed 's/^/      /'; exit 1
+fi
+echo "    ✓ бот на новом сервере подключился к Telegram"
+curl -fsS -m 10 -o /dev/null "http://127.0.0.1:$PORT/health" || { echo "    ✗ Mini App на новом не отвечает"; exit 1; }
+if curl -fsS -m 15 --resolve "$DOMAIN:443:127.0.0.1" -o /dev/null "https://$DOMAIN/health"; then echo "    ✓ https://$DOMAIN открывается"
+else echo "    ! https://$DOMAIN с самого сервера не открылся — проверь с телефона"; fi
+EOS
+}
+
+# сайт и сертификат: свой домен или tap-IP.sslip.io, потом запасной nip.io
+pick_domain() {
+  local d
+  for d in "${DOMAINS[@]}"; do
+    DOMAIN="$d"
+    echo "    пробую $DOMAIN"
+    if new_site_sh | run_new; then return 0; fi
+  done
+  return 1
+}
+
+# ================================================================== check / go / back (есть ssh со старого на новый)
+do_check() {
+  say "Старый сервер (этот)"
+  echo "    $(. /etc/os-release && echo "$PRETTY_NAME") · диск свободно $(df -h / | awk 'NR==2{print $4}')"
+  echo "    код: $(git log -1 --format='%h %s' 2>/dev/null | cut -c1-70)"
+  echo "    контейнеры: $(docker compose ps --format '{{.Service}}={{.State}}' 2>/dev/null | paste -sd ' ' -)"
+  echo "    WEBAPP_URL=$(envget WEBAPP_URL) · COMPOSE_PROFILES=$(envget COMPOSE_PROFILES)"
+  if running db; then
+    echo "    база: $(docker compose exec -T db psql -U taskbot -d taskbot -tAc "select pg_size_pretty(pg_database_size('taskbot'))" 2>/dev/null)"
+  fi
+  echo "    фото и файлы: $(du -sh "$(vol botdata)" 2>/dev/null | cut -f1) · копии базы: $(du -sh backups 2>/dev/null | cut -f1)"
+  echo "    образы: $(docker compose config --images 2>/dev/null | sort -u | paste -sd ' ' -)"
+  echo "    rsync: $(command -v rsync >/dev/null && echo есть || echo 'нет — поставлю')"
+  if curl -fsS -m 15 -o /dev/null "$TG_JS"; then ok "telegram.org открывается — скрипт Mini App возьмём отсюда"; else bad "telegram.org отсюда не открывается"; fi
+  local f; f="$(old_site)"
+  echo "    сайт nginx старого Mini App: ${f:-не найден}"
+
+  say "Вход на новый сервер $NEW"
+  if ! ssh_ok; then ssh_help; return 1; fi
+  ok "ssh root@$NEW по ключу работает"
+
+  say "Новый сервер $NEW"
+  new_check_sh | remote
+  say "Готово"
+  echo "    Пришли этот вывод Claude целиком. Если всё в порядке, следующий шаг: bash $0 go $NEW"
+}
+
 rollback_here() {
   bad "на новом сервере не получилось — возвращаю бота сюда, на старый"
   on_new "cd $DIR && docker compose stop bot watchdog backup >/dev/null 2>&1" || true
-  local since; since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  docker compose up -d >/dev/null 2>&1 || true
-  if polling_here "$since"; then ok "бот снова работает здесь, на старом сервере; ничего не потерялось"; else bad "бот здесь не поднялся — посмотри: cd $DIR && docker compose logs --tail 30 bot"; fi
+  resume_here
   echo "    Пришли этот вывод Claude — разберёмся и повторим."
+}
+
+resume_here() {
+  local since; since="$(now_utc)"
+  docker compose up -d >/dev/null 2>&1 || true
+  if polling_here "$since"; then ok "бот снова работает здесь, на старом сервере; ничего не потерялось"
+  else bad "бот здесь не поднялся — посмотри: cd $DIR && docker compose logs --tail 30 bot"; fi
 }
 
 redirect_old() {
@@ -258,56 +372,51 @@ unredirect_old() {
   if nginx -t -q 2>/dev/null; then systemctl reload nginx || true; fi
 }
 
+after_move() {
+  cat <<EOF
+
+ГОТОВО: ТАП-ТАП работает на новом сервере $NEW.
+  Mini App: https://$DOMAIN — кнопка «Открыть» в боте уже ведёт туда.
+  Агент автопроверки на компьютере: поменяй адрес сервера на https://$DOMAIN
+  Обновления теперь запускать на новом сервере:
+    ssh root@$NEW
+    cd $DIR && curl -fsSL https://raw.githubusercontent.com/Esp47291/taskbot/main/deploy.sh -o /tmp/deploy.sh && bash /tmp/deploy.sh
+EOF
+}
+
+build_here() {
+  git fetch -q origin && git reset -q --hard origin/main
+  ok "версия $(git log -1 --format='%h %s' | cut -c1-60)"
+  docker compose build -q bot watchdog
+  ok "образы собраны"
+}
+
+images_here() {
+  local imgs=()
+  mapfile -t imgs < <(docker compose config --images | grep -v '^caddy' | sort -u)
+  if docker image inspect python:3.12-slim >/dev/null 2>&1; then imgs+=(python:3.12-slim); fi  # для будущих обновлений без Docker Hub
+  printf '%s\n' "${imgs[@]}"
+}
+
 do_go() {
   say "1/8 Проверка"
   running bot || { bad "бот на этом сервере не запущен: переносить нечего или он уже перенесён (docker compose ps)"; exit 1; }
   [ -f .env ] || { bad "нет $DIR/.env"; exit 1; }
   ssh_ok || { ssh_help; exit 1; }
-  remote <<'EOS' || { bad "новый сервер не готов — ничего не менял, бот работает здесь"; exit 1; }
-set -e
-systemctl is-active --quiet nginx || { echo "    ✗ на новом сервере не работает nginx"; exit 1; }
-if grep -rqs ssl_preread /etc/nginx; then echo "    ✗ nginx на новом делит порт 443 по имени сайта — сайт надо добавить вручную, напиши Claude"; exit 1; fi
-free_mb="$(df -Pm / | awk 'NR==2{print $4}')"
-[ "$free_mb" -gt 3000 ] || { echo "    ✗ на новом мало места: $free_mb МБ"; exit 1; }
-if command -v docker >/dev/null && [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJ" --filter label=com.docker.compose.service=bot)" ]; then
-  echo "    ✗ на новом ТАП-ТАП уже запущен — повторный перенос затёр бы его данные"; exit 1
-fi
-if ss -ltn 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]$PORT\$"; then echo "    ✗ на новом занят порт $PORT"; exit 1; fi
-echo "    ✓ новый сервер готов"
-EOS
+  new_preflight_sh | remote || { bad "новый сервер не готов — ничего не менял, бот работает здесь"; exit 1; }
   if ! command -v rsync >/dev/null; then
     { apt-get update -qq && apt-get install -y -qq rsync; } >/dev/null 2>&1 || { bad "не смог поставить rsync здесь"; exit 1; }
   fi
 
   say "2/8 Свежий код и образы здесь (бот пока работает)"
-  git fetch -q origin && git reset -q --hard origin/main
-  ok "версия $(git log -1 --format='%h %s' | cut -c1-60)"
-  docker compose build -q bot watchdog
-  ok "образы собраны"
+  build_here
 
   say "3/8 Docker на новом сервере"
-  remote <<'EOS'
-set -e
-export DEBIAN_FRONTEND=noninteractive
-need=""
-command -v docker >/dev/null || need="docker.io"
-docker compose version >/dev/null 2>&1 || need="$need docker-compose-v2"
-command -v rsync >/dev/null || need="$need rsync"
-if [ -n "$need" ]; then
-  echo "    ставлю:$need (1–3 минуты)"
-  apt-get update -qq >/dev/null
-  apt-get install -y -qq $need >/dev/null
-fi
-docker compose version >/dev/null 2>&1 || apt-get install -y -qq docker-compose-plugin >/dev/null 2>&1 || true
-systemctl enable --now docker >/dev/null 2>&1 || true
-docker compose version >/dev/null 2>&1 || { echo "    ✗ не удалось поставить docker compose"; exit 1; }
-echo "    ✓ $(docker --version | cut -d, -f1), compose $(docker compose version --short)"
-EOS
+  new_packages_sh | remote
 
   say "4/8 Образы → новый сервер (несколько минут, бот пока работает)"
   local imgs=()
-  mapfile -t imgs < <(docker compose config --images | grep -v '^caddy' | sort -u)
-  if docker image inspect python:3.12-slim >/dev/null 2>&1; then imgs+=(python:3.12-slim); fi  # для будущих обновлений без Docker Hub
+  mapfile -t imgs < <(images_here)
   echo "    ${imgs[*]}"
   docker save "${imgs[@]}" | gzip -1 | on_new "gunzip | docker load -q" | sed 's/^/    /'
 
@@ -317,43 +426,13 @@ EOS
   ok "код, .env и копии базы скопированы"
 
   say "6/8 Адрес и HTTPS на новом сервере"
-  local d got=""
-  for d in "${DOMAINS[@]}"; do
-    DOMAIN="$d"
-    echo "    пробую $DOMAIN"
-    if nginx_and_cert; then got="$DOMAIN"; break; fi
-  done
-  [ -n "$got" ] || { bad "HTTPS на новом не настроился — бот работает здесь, ничего не потерялось. Пришли вывод Claude"; exit 1; }
-  remote <<'EOS'
-set -e
-cd "$DIR"
-envset() { if grep -qE "^$1=" .env; then sed -i "s|^$1=.*|$1=$2|" .env; else echo "$1=$2" >> .env; fi; }
-envset WEBAPP_URL "https://$DOMAIN"
-envset WEBAPP_DOMAIN "$DOMAIN"
-envset WEBAPP_HOST_PORT "$PORT"
-envset COMPOSE_PROFILES ""
-tgip="$(awk '$2=="api.telegram.org"{print $1; exit}' /etc/hosts)"
-if [ -n "$tgip" ]; then
-  envset COMPOSE_FILE "docker-compose.yml:docker-compose.ru.yml"
-  envset TG_API_IP "$tgip"
-  echo "    ✓ Telegram API для бота — по адресу $tgip, как в /etc/hosts сервера"
-fi
-chmod 600 .env
-out="$(docker compose up --no-start --no-build 2>&1)" || { echo "$out" | tail -5 | sed 's/^/      /'; exit 1; }
-echo "    ✓ контейнеры созданы, Mini App будет на https://$DOMAIN"
-EOS
+  pick_domain || { bad "HTTPS на новом не настроился — бот работает здесь, ничего не потерялось. Пришли вывод Claude"; exit 1; }
+  new_env_sh | remote
 
   local src dst
   src="$(vol botdata)"
   dst="$(on_new "docker volume inspect -f '{{.Mountpoint}}' ${PROJ}_botdata")"
-  # копия скрипта Telegram для Mini App: новому серверу telegram.org может быть не открыт
-  if curl -fsS -m 20 "$TG_JS" -o "$src/tg-web-app.js.tmp" && [ "$(stat -c%s "$src/tg-web-app.js.tmp")" -gt 10000 ]; then
-    mv "$src/tg-web-app.js.tmp" "$src/tg-web-app.js"
-    chown --reference="$src" "$src/tg-web-app.js"
-    ok "скрипт Telegram для Mini App положен рядом с фото"
-  else
-    rm -f "$src/tg-web-app.js.tmp"
-  fi
+  seed_tg_js "$src"
   rsync -a --numeric-ids -e "$RSH" "$src/" "root@$NEW:$dst/"
   ok "фото и файлы скопированы (первый проход)"
 
@@ -372,50 +451,17 @@ EOS
     rollback_here; exit 1
   fi
   ok "последние файлы и база скопированы"
-  if ! remote <<'EOS'; then
-set -e
-cd "$DIR"
-docker compose up -d --no-build db >/dev/null 2>&1
-# по TCP отвечает только настоящий сервер, а не временный на время первой настройки базы
-for _ in $(seq 1 60); do docker compose exec -T db pg_isready -h 127.0.0.1 -U taskbot -d taskbot -q 2>/dev/null && break; sleep 2; done
-docker compose exec -T db pg_isready -h 127.0.0.1 -U taskbot -d taskbot -q || { echo "    ✗ база на новом не поднялась"; docker compose logs --tail 15 db | sed 's/^/      /'; exit 1; }
-if ! docker compose exec -T db pg_restore -U taskbot -d taskbot --clean --if-exists --no-owner --no-privileges < move/taskbot.dump 2>/tmp/taskbot-restore.log; then
-  echo "    ✗ база не восстановилась:"; tail -5 /tmp/taskbot-restore.log | sed 's/^/      /'; exit 1
-fi
-echo "    ✓ база на новом: пользователей $(docker compose exec -T db psql -U taskbot -d taskbot -tAc 'select count(*) from users')"
-since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-docker compose up -d --no-build >/dev/null 2>&1
-for _ in $(seq 1 60); do docker compose logs --since "$since" bot 2>&1 | grep -q "Run polling for bot" && break; sleep 2; done
-if ! docker compose logs --since "$since" bot 2>&1 | grep -q "Run polling for bot"; then
-  echo "    ✗ бот на новом сервере не подключился к Telegram:"; docker compose logs --tail 15 bot | sed 's/^/      /'; exit 1
-fi
-echo "    ✓ бот на новом сервере подключился к Telegram"
-curl -fsS -m 10 -o /dev/null "http://127.0.0.1:$PORT/health" || { echo "    ✗ Mini App на новом не отвечает"; exit 1; }
-if curl -fsS -m 15 --resolve "$DOMAIN:443:127.0.0.1" -o /dev/null "https://$DOMAIN/health"; then echo "    ✓ https://$DOMAIN открывается"
-else echo "    ! https://$DOMAIN с самого сервера не открылся — проверь с телефона"; fi
-EOS
-    rollback_here; exit 1
-  fi
+  if ! new_restore_sh | remote; then rollback_here; exit 1; fi
   ok "бот молчал $((SECONDS - t0)) с"
 
   say "8/8 Старый сервер: ТАП-ТАП выключен, чтобы не было двух ботов"
   docker compose down >/dev/null 2>&1 || true
   ok "контейнеры здесь остановлены; база и фото остались здесь копией на момент переноса"
   redirect_old
-
-  cat <<EOF
-
-ГОТОВО: ТАП-ТАП работает на новом сервере $NEW.
-  Mini App: https://$DOMAIN — кнопка «Открыть» в боте уже ведёт туда.
-  Агент автопроверки на компьютере: поменяй адрес сервера на https://$DOMAIN
-  Обновления теперь запускать на новом сервере:
-    ssh root@$NEW
-    cd $DIR && curl -fsSL https://raw.githubusercontent.com/Esp47291/taskbot/main/deploy.sh -o /tmp/deploy.sh && bash /tmp/deploy.sh
-  Вернуть как было: bash $0 back $NEW
-EOF
+  after_move
+  echo "  Вернуть как было: bash $0 back $NEW"
 }
 
-# ------------------------------------------------------------------ back
 do_back() {
   say "Возвращаю ТАП-ТАП на этот сервер"
   if running bot; then ok "бот здесь уже работает"; exit 0; fi
@@ -426,10 +472,230 @@ do_back() {
     exit 1
   fi
   unredirect_old
-  local since; since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  docker compose up -d >/dev/null 2>&1
-  if polling_here "$since"; then ok "бот работает здесь, на старом сервере"; else bad "бот не поднялся: cd $DIR && docker compose logs --tail 30 bot"; fi
+  resume_here
   echo "    Всё, что появилось на новом сервере после переноса (отчёты, задания, выплаты), осталось там, в этой базе этого нет."
+}
+
+# ================================================================== перенос через компьютер
+do_new_check() {
+  say "Новый сервер $NEW (этот)"
+  new_check_sh | here
+  say "Готово"
+  echo "    Пришли этот вывод Claude целиком — ничего не менялось."
+}
+
+# образы: из файла со старого сервера, иначе скачать (при необходимости через зеркало) и собрать здесь
+new_images() {
+  if [ -f "$IMAGES" ]; then
+    echo "    беру образы из $IMAGES"
+    gunzip -c "$IMAGES" | docker load -q | sed 's/^/    /'
+    docker image inspect "${PROJ}-bot" "${PROJ}-watchdog" postgres:16-alpine >/dev/null 2>&1 || { bad "в файле нет нужных образов"; return 1; }
+    return 0
+  fi
+  local img mirrors_on=0
+  for img in postgres:16-alpine python:3.12-slim; do
+    if docker image inspect "$img" >/dev/null 2>&1; then continue; fi
+    if timeout 600 docker pull -q "$img" >/dev/null 2>&1; then ok "скачан $img"; continue; fi
+    if [ "$mirrors_on" -eq 0 ]; then
+      echo "    Docker Hub не отдал $img — включаю зеркала: ${MIRRORS[*]}"
+      python3 - "${MIRRORS[@]}" <<'PY'
+import json, os, sys
+p = "/etc/docker/daemon.json"
+cfg = {}
+if os.path.exists(p):
+    try:
+        cfg = json.load(open(p, encoding="utf-8"))
+    except ValueError:
+        cfg = {}
+mirrors = cfg.get("registry-mirrors", [])
+for u in sys.argv[1:]:
+    if u not in mirrors:
+        mirrors.append(u)
+cfg["registry-mirrors"] = mirrors
+os.makedirs("/etc/docker", exist_ok=True)
+json.dump(cfg, open(p, "w", encoding="utf-8"), indent=2)
+PY
+      systemctl restart docker
+      mirrors_on=1
+    fi
+    if timeout 600 docker pull -q "$img" >/dev/null 2>&1; then ok "скачан $img через зеркало"; continue; fi
+    bad "$img не скачивается ни напрямую, ни через зеркала"
+    return 1
+  done
+  echo "    собираю образ бота (нужен PyPI, 1–3 минуты)"
+  if ! docker build -q -t "${PROJ}-bot" -t "${PROJ}-watchdog" "$DIR" >/tmp/taskbot-build.log 2>&1; then
+    bad "образ бота не собрался:"; tail -5 /tmp/taskbot-build.log | sed 's/^/      /'
+    return 1
+  fi
+  ok "образ бота собран"
+}
+
+# 1 ГБ памяти без подкачки: сборка или всплеск у бота могут вытолкнуть соседей (магазин, nginx) — даём 1 ГБ подкачки
+add_swap() {
+  local mem swap
+  mem="$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo)"
+  swap="$(awk '/^SwapTotal:/{print int($2/1024)}' /proc/meminfo)"
+  if [ "$mem" -ge 1500 ] || [ "$swap" -ge 512 ]; then return 0; fi
+  if [ ! -f /swapfile ]; then
+    dd if=/dev/zero of=/swapfile bs=1M count=1024 status=none
+    chmod 600 /swapfile
+    mkswap /swapfile >/dev/null
+  fi
+  if swapon /swapfile 2>/dev/null || swapon --show=NAME --noheadings 2>/dev/null | grep -qx /swapfile; then
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    echo 'vm.swappiness=10' > /etc/sysctl.d/99-taskbot-swap.conf
+    sysctl -q -p /etc/sysctl.d/99-taskbot-swap.conf || true
+    ok "памяти ${mem} МБ — добавил подкачку 1 ГБ (/swapfile), чтобы бот и сборка не теснили магазин и сайты"
+  else
+    rm -f /swapfile
+    echo "    ! подкачку включить не дали (так бывает на некоторых VPS) — продолжаю без неё"
+  fi
+}
+
+do_new_prepare() {
+  say "1/5 Проверка"
+  new_preflight_sh | here || { bad "сервер не готов — ничего не менял"; exit 1; }
+  add_swap
+
+  say "2/5 Программы: Docker, git, certbot"
+  new_packages_sh | here
+
+  say "3/5 Код"
+  if [ -d "$DIR/.git" ]; then git -C "$DIR" fetch -q origin && git -C "$DIR" reset -q --hard origin/main
+  else git clone -q "$REPO" "$DIR"; fi
+  ok "версия $(git -C "$DIR" log -1 --format='%h %s' | cut -c1-60)"
+
+  say "4/5 Образы"
+  if ! new_images; then
+    cat <<EOF
+    Запасной путь — образы со старого сервера через компьютер:
+      на старом:     bash /tmp/move.sh old-images $NEW
+      на компьютере: scp root@СТАРЫЙ_IP:$IMAGES .   и   scp taskbot-images.tgz root@$NEW:/root/
+      здесь снова:   bash /tmp/move.sh new-prepare $NEW
+EOF
+    exit 1
+  fi
+
+  say "5/5 Адрес и HTTPS"
+  pick_domain || { bad "HTTPS не настроился. Пришли вывод Claude"; exit 1; }
+  mkdir -p "$DIR/move" && chmod 700 "$DIR/move" && echo "$DOMAIN" > "$DIR/move/domain"
+
+  cat <<EOF
+
+НОВЫЙ СЕРВЕР ГОТОВ. Бот пока работает на старом.
+Дальше, когда удобно (бот замолчит минут на 5–10):
+  1) на старом:     curl -fsSL https://raw.githubusercontent.com/Esp47291/taskbot/main/move.sh -o /tmp/move.sh && bash /tmp/move.sh old-pack $NEW
+  2) на компьютере: две команды scp, их покажет шаг 1
+  3) здесь:         bash /tmp/move.sh new-start $NEW
+EOF
+}
+
+do_old_pack() {
+  say "1/3 Проверка"
+  running bot || { bad "бот здесь не запущен — упаковывать нечего. Вернуть его: bash $0 old-resume $NEW"; exit 1; }
+  [ -f .env ] || { bad "нет $DIR/.env"; exit 1; }
+  local src; src="$(vol botdata)"
+  seed_tg_js "$src"
+
+  say "2/3 Бот здесь останавливается до запуска на новом сервере"
+  docker compose stop bot watchdog backup >/dev/null 2>&1 || true
+  trap 'bad "упаковка оборвалась — бот здесь остановлен. Запусти его: bash $0 old-resume $NEW"' ERR
+  mkdir -p move && chmod 700 move
+  if ! docker compose exec -T db pg_dump -U taskbot -d taskbot -Fc > move/taskbot.dump; then
+    bad "копия базы не снялась — запускаю бота обратно"; resume_here; exit 1
+  fi
+  ok "копия базы: $(du -h move/taskbot.dump | cut -f1)"
+
+  say "3/3 Один файл для переноса"
+  local tmp=/root/taskbot-move
+  rm -rf "$tmp"; mkdir -p "$tmp/botdata" "$tmp/backups"; chmod 700 "$tmp"
+  cp .env "$tmp/env"
+  cp move/taskbot.dump "$tmp/"
+  [ -d backups ] && cp -a backups/. "$tmp/backups/"
+  cp -a "$src/." "$tmp/botdata/"
+  (umask 077 && tar --numeric-owner -czf "$BUNDLE" -C /root taskbot-move)
+  rm -rf "$tmp"
+  ok "$BUNDLE — $(du -h "$BUNDLE" | cut -f1)"
+  cat <<EOF
+
+БОТ ЗДЕСЬ ОСТАНОВЛЕН. Дальше:
+  1) на компьютере (cmd или PowerShell), первая команда — с VPN, если без него этот сервер не открывается:
+       scp root@$(my_ip):$BUNDLE .
+       scp taskbot-move.tgz root@$NEW:/root/
+  2) на новом сервере:  bash /tmp/move.sh new-start $NEW
+  В файле база и настройки бота — после переноса удали его с компьютера: del taskbot-move.tgz
+  Передумал — бот здесь запускается обратно: bash $0 old-resume $NEW
+EOF
+}
+
+do_new_start() {
+  [ -f "$BUNDLE" ] || { bad "нет $BUNDLE — скопируй его с компьютера: scp taskbot-move.tgz root@$NEW:/root/"; exit 1; }
+  [ -f "$DIR/docker-compose.yml" ] || { bad "сначала: bash /tmp/move.sh new-prepare $NEW"; exit 1; }
+  docker image inspect "${PROJ}-bot" "${PROJ}-watchdog" >/dev/null 2>&1 || { bad "нет образов бота — сначала: bash /tmp/move.sh new-prepare $NEW"; exit 1; }
+  if [ -f "$DIR/move/domain" ]; then DOMAIN="$(cat "$DIR/move/domain")"; fi
+  cd "$DIR"
+
+  say "1/3 Файлы на место"
+  new_preflight_sh | here || { bad "сервер не готов — ничего не менял. На старом верни бота: bash /tmp/move.sh old-resume $NEW"; exit 1; }
+  trap 'bad "перенос оборвался — здесь бот не запущен. На старом верни бота: bash /tmp/move.sh old-resume $NEW и пришли вывод Claude"' ERR
+  rm -rf /root/taskbot-move
+  tar --numeric-owner -xzf "$BUNDLE" -C /root
+  install -m 600 /root/taskbot-move/env .env
+  mkdir -p move backups && chmod 700 move
+  cp /root/taskbot-move/taskbot.dump move/
+  cp -a /root/taskbot-move/backups/. backups/
+  new_env_sh | here
+  local dst; dst="$(vol botdata)"
+  cp -a /root/taskbot-move/botdata/. "$dst/"
+  ok "настройки, фото и копии базы на месте"
+
+  say "2/3 База и запуск"
+  if ! new_restore_sh | here; then
+    docker compose stop bot watchdog backup >/dev/null 2>&1 || true
+    bad "на новом не запустилось — здесь бот остановлен, два бота не будет"
+    echo "    На старом сервере верни бота: bash /tmp/move.sh old-resume $NEW — и пришли этот вывод Claude."
+    exit 1
+  fi
+  rm -rf /root/taskbot-move
+
+  say "3/3 Осталось выключить старый"
+  after_move
+  echo "  Теперь на старом сервере: bash /tmp/move.sh old-finish $NEW $DOMAIN"
+}
+
+do_old_finish() {
+  say "Выключаю ТАП-ТАП здесь — он уже работает на $NEW"
+  docker compose down >/dev/null 2>&1 || true
+  ok "контейнеры здесь остановлены; база и фото остались здесь копией на момент переноса"
+  redirect_old
+  rm -f "$BUNDLE"
+  echo "    Файл $BUNDLE здесь удалён. С компьютера тоже удали: del taskbot-move.tgz"
+}
+
+do_old_resume() {
+  say "Возвращаю бота на этот сервер"
+  echo "    Если на новом боту дали запуститься — сначала останови его там: cd $DIR && docker compose stop"
+  if running bot; then ok "бот здесь уже работает"; return 0; fi
+  unredirect_old
+  resume_here
+}
+
+do_old_images() {
+  say "1/2 Свежий код и образы (бот работает)"
+  build_here
+  say "2/2 Файл с образами"
+  local imgs=()
+  mapfile -t imgs < <(images_here)
+  docker save "${imgs[@]}" | gzip -1 > "$IMAGES"
+  chmod 600 "$IMAGES"
+  ok "$IMAGES — $(du -h "$IMAGES" | cut -f1): ${imgs[*]}"
+  cat <<EOF
+
+Дальше на компьютере (первая команда — с VPN, если без него этот сервер не открывается):
+  scp root@$(my_ip):$IMAGES .
+  scp taskbot-images.tgz root@$NEW:/root/
+Потом на новом: bash /tmp/move.sh new-prepare $NEW
+EOF
 }
 
 case "$MODE" in
@@ -437,5 +703,10 @@ case "$MODE" in
   go) do_go ;;
   back) do_back ;;
   new-check) do_new_check ;;
-  *) echo "Режим $MODE ещё готовится — напиши Claude"; exit 1 ;;
+  new-prepare) do_new_prepare ;;
+  new-start) do_new_start ;;
+  old-pack) do_old_pack ;;
+  old-finish) do_old_finish ;;
+  old-resume) do_old_resume ;;
+  old-images) do_old_images ;;
 esac
