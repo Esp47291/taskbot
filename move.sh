@@ -63,8 +63,11 @@ ssh_help() {
   esac
 }
 # скрипт со stdin выполняется на новом сервере с нашими переменными: по ssh (check/go) или прямо здесь (new-*)
-remote() { on_new "DIR='$DIR' PORT='$PORT' DOMAIN='$DOMAIN' PROJ='$PROJ' bash -s"; }
-here() { DIR="$DIR" PORT="$PORT" DOMAIN="$DOMAIN" PROJ="$PROJ" bash -s; }
+# сначала читаем его целиком, потом выполняем с пустым stdin: при «bash -s» команда внутри (docker compose exec -T)
+# забирала остаток скрипта себе, и он молча обрывался «успехом» — база пустая, бот не запущен
+WHOLE='s="$(cat)"; exec bash -c "$s" </dev/null'
+remote() { on_new "DIR='$DIR' PORT='$PORT' DOMAIN='$DOMAIN' PROJ='$PROJ' bash -c '$WHOLE'"; }
+here() { DIR="$DIR" PORT="$PORT" DOMAIN="$DOMAIN" PROJ="$PROJ" bash -c "$WHOLE"; }
 run_new() { if [ "$SIDE" = new ]; then here; else remote; fi; }
 say() { printf '\n==> %s\n' "$*"; }
 ok() { printf '    ✓ %s\n' "$*"; }
