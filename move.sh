@@ -30,6 +30,23 @@ PROJ="$(docker compose config 2>/dev/null | awk '/^name:/{print $2; exit}' || tr
 PROJ="${PROJ:-$(basename "$DIR")}"
 
 on_new() { ssh "${SSHO[@]}" "root@$NEW" "$@"; }
+SSH_ERR=""
+ssh_ok() {
+  local err
+  if err="$(ssh "${SSHO[@]}" "root@$NEW" true 2>&1)"; then return 0; fi
+  SSH_ERR="$(printf '%s\n' "$err" | grep -v 'Permanently added' | tail -1)"
+  return 1
+}
+ssh_help() {
+  bad "нет: ${SSH_ERR:-без ответа}"
+  case "$SSH_ERR" in
+    *"Permission denied"*) key_help ;;
+    *)
+      echo "    Старый сервер не достучался до нового по SSH (порт 22): это сеть, а не ключ."
+      echo "    Проверь, что на новом открыт порт 22 не только для твоего адреса, и пришли этот вывод Claude."
+      ;;
+  esac
+}
 # скрипт со stdin выполняется на новом сервере с нашими переменными
 remote() { on_new "DIR='$DIR' PORT='$PORT' DOMAIN='$DOMAIN' PROJ='$PROJ' bash -s"; }
 say() { printf '\n==> %s\n' "$*"; }
@@ -82,7 +99,7 @@ do_check() {
   echo "    сайт nginx старого Mini App: ${f:-не найден}"
 
   say "Вход на новый сервер $NEW"
-  if ! on_new true 2>/dev/null; then bad "нет"; key_help; return 1; fi
+  if ! ssh_ok; then ssh_help; return 1; fi
   ok "ssh root@$NEW по ключу работает"
 
   say "Новый сервер $NEW"
@@ -220,7 +237,7 @@ do_go() {
   say "1/8 Проверка"
   running bot || { bad "бот на этом сервере не запущен: переносить нечего или он уже перенесён (docker compose ps)"; exit 1; }
   [ -f .env ] || { bad "нет $DIR/.env"; exit 1; }
-  on_new true 2>/dev/null || { bad "нет входа на $NEW по ключу"; key_help; exit 1; }
+  ssh_ok || { ssh_help; exit 1; }
   remote <<'EOS' || { bad "новый сервер не готов — ничего не менял, бот работает здесь"; exit 1; }
 set -e
 systemctl is-active --quiet nginx || { echo "    ✗ на новом сервере не работает nginx"; exit 1; }
@@ -233,7 +250,9 @@ fi
 if ss -ltn 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]$PORT\$"; then echo "    ✗ на новом занят порт $PORT"; exit 1; fi
 echo "    ✓ новый сервер готов"
 EOS
-  command -v rsync >/dev/null || { apt-get install -y -qq rsync >/dev/null 2>&1 || { bad "не смог поставить rsync здесь"; exit 1; }; }
+  if ! command -v rsync >/dev/null; then
+    { apt-get update -qq && apt-get install -y -qq rsync; } >/dev/null 2>&1 || { bad "не смог поставить rsync здесь"; exit 1; }
+  fi
 
   say "2/8 Свежий код и образы здесь (бот пока работает)"
   git fetch -q origin && git reset -q --hard origin/main
