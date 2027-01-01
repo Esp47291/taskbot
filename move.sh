@@ -161,7 +161,7 @@ systemctl is-active --quiet nginx || { echo "    ✗ на новом серве�
 if grep -rqs ssl_preread /etc/nginx; then echo "    ✗ nginx на новом делит порт 443 по имени сайта — сайт надо добавить вручную, напиши Claude"; exit 1; fi
 free_mb="$(df -Pm / | awk 'NR==2{print $4}')"
 [ "$free_mb" -gt 3000 ] || { echo "    ✗ на новом мало места: $free_mb МБ"; exit 1; }
-if command -v docker >/dev/null && [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJ" --filter label=com.docker.compose.service=bot)" ]; then
+if command -v docker >/dev/null && [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJ" --filter label=com.docker.compose.service=bot 2>/dev/null)" ]; then
   echo "    ✗ на новом ТАП-ТАП уже запущен — повторный перенос затёр бы его данные"; exit 1
 fi
 if ss -ltn 2>/dev/null | awk 'NR>1{print $4}' | grep -qE "[:.]$PORT\$"; then echo "    ✗ на новом занят порт $PORT"; exit 1; fi
@@ -188,9 +188,16 @@ if [ -n "$need" ]; then
 fi
 docker compose version >/dev/null 2>&1 || apt-get install -y -qq docker-compose-plugin >/dev/null 2>&1 || true
 docker buildx version >/dev/null 2>&1 || apt-get install -y -qq docker-buildx >/dev/null 2>&1 || true
-systemctl enable --now docker >/dev/null 2>&1 || true
+systemctl enable --now containerd docker.socket docker >/dev/null 2>&1 || true
 docker compose version >/dev/null 2>&1 || { echo "    ✗ не удалось поставить docker compose"; exit 1; }
-echo "    ✓ $(docker --version | cut -d, -f1), compose $(docker compose version --short)"
+if ! docker info >/dev/null 2>&1; then
+  echo "    ✗ Docker установлен, но не запускается. Причина — ниже, пришли её Claude:"
+  echo "      виртуализация: $(systemd-detect-virt 2>/dev/null) · ядро $(uname -r) · cgroup $(stat -fc %T /sys/fs/cgroup 2>/dev/null)"
+  for u in containerd docker.socket docker; do echo "      $u: $(systemctl is-active "$u" 2>/dev/null)"; done
+  journalctl -b -u containerd -u docker.socket -u docker --no-pager -n 25 2>/dev/null | tail -25 | cut -c1-220 | sed 's/^/      /'
+  exit 1
+fi
+echo "    ✓ $(docker --version | cut -d, -f1), compose $(docker compose version --short) — работает"
 EOS
 }
 
@@ -492,6 +499,7 @@ new_images() {
     docker image inspect "${PROJ}-bot" "${PROJ}-watchdog" postgres:16-alpine >/dev/null 2>&1 || { bad "в файле нет нужных образов"; return 1; }
     return 0
   fi
+  docker info >/dev/null 2>&1 || { bad "Docker здесь не запущен — образы скачивать некуда"; return 1; }
   local img mirrors_on=0
   for img in postgres:16-alpine python:3.12-slim; do
     if docker image inspect "$img" >/dev/null 2>&1; then continue; fi
@@ -515,7 +523,7 @@ cfg["registry-mirrors"] = mirrors
 os.makedirs("/etc/docker", exist_ok=True)
 json.dump(cfg, open(p, "w", encoding="utf-8"), indent=2)
 PY
-      systemctl restart docker
+      systemctl restart docker || { bad "Docker не перезапустился после настройки зеркал"; return 1; }
       mirrors_on=1
     fi
     if timeout 600 docker pull -q "$img" >/dev/null 2>&1; then ok "скачан $img через зеркало"; continue; fi
