@@ -99,6 +99,23 @@ def test_ru_override_adds_telegram_address(tmp_path):
     assert "api.telegram.org" not in config("")  # на остальных серверах ничего не меняется
 
 
+@pytest.mark.parametrize("runner", ["here", "remote"])
+def test_move_inner_script_is_not_eaten_by_stdin(runner):
+    """docker compose exec -T читает stdin: раньше он забирал остаток скрипта, и new-start обрывался с кодом 0."""
+    lines = (ROOT / "move.sh").read_text(encoding="utf-8").splitlines()
+    funcs = "\n".join(x for x in lines if x.startswith(("WHOLE=", "remote()", "here()")))
+    # on_new вместо ssh: команда одной строкой уходит в оболочку «нового сервера»
+    head = "set -Eeuo pipefail\nDIR=/opt/x PORT=1 DOMAIN=d.example PROJ=p\non_new() { bash -c \"$*\"; }\n" + funcs + "\n"
+
+    def run(inner: str):
+        return subprocess.run(["bash", "-c", head + f"{runner} <<'EOS'\n{inner}\nEOS\n"],
+                              capture_output=True, text=True, timeout=30)
+
+    r = run('set -e\ncat >/dev/null\necho "дошли $DIR $PORT $DOMAIN $PROJ"')
+    assert r.returncode == 0 and r.stdout.strip() == "дошли /opt/x 1 d.example p", r.stderr
+    assert run("set -e\ncat >/dev/null\nexit 7").returncode == 7  # ошибка внутри не теряется
+
+
 def test_move_script_is_valid():
     script = ROOT / "move.sh"
     assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
