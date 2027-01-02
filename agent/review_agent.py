@@ -35,7 +35,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = "2.4"
+VERSION = "2.5"
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("AGENT_HOME") or HERE)
 CONFIG = DATA / "review_agent.json"
@@ -201,25 +201,26 @@ def date_range(raw: str | None, today: date) -> tuple[date, date] | None:
     return None
 
 
-def date_flag(rng: tuple[date, date] | None, done: date | None) -> str | None:
-    """Сходится ли дата отзыва со сдачей отчёта: ok / before (отзыв старше задания) / after / None — не знаем."""
+def date_flag(rng: tuple[date, date] | None, done: date | None, days: int | None = None) -> str | None:
+    """Сходится ли дата отзыва со сдачей отчёта: ok / before (отзыв старше задания) / after / None — не знаем.
+    days — сколько дней разницы ещё «сходится» (присылает бот, 0 — день в день); None — запас по умолчанию."""
     if not rng or not done:
         return None
     lo, hi = rng
-    if hi < done - timedelta(days=BEFORE_DAYS):
+    if hi < done - timedelta(days=BEFORE_DAYS if days is None else days):
         return "before"
-    if lo > done + timedelta(days=AFTER_DAYS):
+    if lo > done + timedelta(days=AFTER_DAYS if days is None else days):
         return "after"
     return "ok"
 
 
-def pick_match(cands: list, done: date | None, today: date) -> dict | None:
+def pick_match(cands: list, done: date | None, today: date, days: int | None = None) -> dict | None:
     """Из похожих отзывов — тот, чья дата сходится со сдачей отчёта; при равенстве — самый похожий.
     Так одинаковые тексты из пула (у нескольких исполнителей) не путаются между собой."""
     best, best_key = None, None
     for c in cands or []:
         rng = date_range(c.get("date"), today)
-        flag = date_flag(rng, done)
+        flag = date_flag(rng, done, days)
         # ok → дата неизвестна → позже → раньше; у «раньше/позже» — ближайший к сдаче
         order = {"ok": 0, None: 1, "after": 2, "before": 3}[flag]
         dist = 0 if flag in ("ok", None) else (rng[0] - done).days if flag == "after" else (done - rng[1]).days
@@ -261,7 +262,7 @@ def date_note(pick: dict, done: date | None, today: date) -> str:
     if pick["flag"] == "before":
         return f"; ⚠ отзыв {when} — раньше, чем сдан отчёт ({fmt_day(done, today)}): похоже, чужой или старый"
     if pick["flag"] == "after":
-        return f"; ⚠ отзыв {when} — намного позже отчёта ({fmt_day(done, today)})"
+        return f"; ⚠ отзыв {when} — позже, чем сдан отчёт ({fmt_day(done, today)})"
     return f"; отзыв {when}, отчёт сдан {fmt_day(done, today)}"
 
 
@@ -454,7 +455,7 @@ async def google_prepare(page) -> None:
 
 
 async def check_text(ctx, url: str, text: str, limit: int = 100, min_sim: int = 80, platform: str | None = None,
-                     done_at: str | None = None) -> dict:
+                     done_at: str | None = None, date_days: int | None = None) -> dict:
     """Открыть отзывы заведения и листать, пока не найдём текст, не просмотрим limit отзывов
     или (если знаем, когда сдан отчёт) пока отзывы в ленте не станут старше задания."""
     platform = platform if platform in ADAPTERS else (platform_of(url) or "yandex")
@@ -496,7 +497,7 @@ async def check_text(ctx, url: str, text: str, limit: int = 100, min_sim: int = 
                     pass
                 res = await page.evaluate(JS_SCAN, [T, min_sim / 100, A])
                 if res.get("cands"):
-                    pick = pick_match(res["cands"], done, today)
+                    pick = pick_match(res["cands"], done, today, date_days)
                     # дата сходится (или сверять не с чем) — готово; отзыв новее задания — ниже может быть точнее
                     if pick["flag"] != "after":
                         break
@@ -669,7 +670,8 @@ async def work(cfg: dict, checks: list) -> bool:
                         await asyncio.sleep(random.uniform(*(cfg.get("pause") or PAUSE)))
                     n += 1
                     r = await check_text(ctx, c["url"], c["text"], int(c.get("limit") or 100), int(c.get("similarity") or 80),
-                                         c.get("platform"), c.get("done_at"))
+                                         c.get("platform"), c.get("done_at"),
+                                         int(c["date_days"]) if str(c.get("date_days", "")).isdigit() else None)
                     captchas = captchas + 1 if r["result"] == "captcha" else 0
                     log(f"#{c['id']} {r['result']} — {r['note']} ({r['ms'] // 1000} с)")
                     try:
