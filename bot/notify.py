@@ -449,8 +449,15 @@ async def rules_first_time(bot: Bot, session, user_id: int, task: Task | None) -
     await send_safe(bot, user_id, T.RULES_FIRST.format(category=h(task.category), text=h(text)))
 
 
+def reject_rows(sub_id: int) -> list[list]:
+    """Кнопки под «Рекомендую отклонить»: отклонить с причиной автопроверки, принять всё равно, своя причина."""
+    return [[kb.ib("❌ Отклонить", f"m:ar:{sub_id}")],
+            [kb.ib("✅ Всё равно принять", f"m:ok:{sub_id}"), kb.ib("✍️ Другая причина", f"m:no:{sub_id}")]]
+
+
 async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> None:
-    """Итог автопроверки отзыва — менеджеру задания (или админам). Бот ничего не принимает сам."""
+    """Итог автопроверки отзыва — менеджеру задания (или админам). Бот ничего не принимает и не отклоняет сам:
+    если дата отзыва не сошлась или текст не найден — пишет «Рекомендую отклонить» с кнопкой."""
     from . import reviewcheck as RC
     sub = await session.get(Submission, chk.submission_id)
     task = await session.get(Task, sub.task_id) if sub else None
@@ -459,15 +466,20 @@ async def autocheck_report(bot: Bot, session, sessionmaker, chk, kind: str) -> N
     worker = await session.get(User, sub.user_id)
     hours = int((chk.checked_at - sub.submitted_at).total_seconds() // 3600) if sub.submitted_at and chk.checked_at else 72
     score = f"совпадение {chk.score}%" if chk.score else ""
-    head = {
+    why = RC.reject_why(chk, sub, await RC.similarity(session), float(await S.get_num(session, "review_wait_hours") or 72)) \
+        if kind in ("found", "missing") else None
+    head = T.AC_REJECT if why else {
         "found": T.AC_FOUND, "missing": T.AC_MISSING if sub.status != "approved" else T.AC_GONE,
         "hold_found": T.AC_HOLD_FOUND, "hold_missing": T.AC_HOLD_MISSING,
     }[kind]
     text = head.format(title=h(S.staff_name(task)), reward=S.fmt_money(sub.reward), worker=user_label(worker),
-                       hours=hours, score=score, note=h(chk.note or ""),
+                       hours=hours, score=score, note=h(chk.note or ""), why=h(why or ""),
+                       detail=(f"Сходство {chk.score}%." if chk.score else "") + RC.date_line(chk, sub) if chk.result == "found" else h(chk.note or ""),
                        where=RC.where(chk.platform), date=RC.date_line(chk, sub))
     rows = []
-    if sub.status == "submitted":
+    if why:
+        rows += reject_rows(sub.id)
+    elif sub.status == "submitted":
         rows.append([kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")])
     btn = webapp_button("📋 Открыть отчёт", f"staff/report/{sub.id}")
     if btn:
@@ -497,7 +509,12 @@ async def autocheck_one(bot: Bot, session, sessionmaker, chat: int, chk) -> None
             "captcha": "не получилось, карты показали капчу"}.get(chk.result, "не получилось, страница не загрузилась")
     text = T.AC_ONE.format(what=what, id=sub.id, title=h(S.staff_name(task)), reward=S.fmt_money(sub.reward), worker=user_label(worker),
                            note=h(chk.note or ""))
-    rows = [[kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")]] if sub.status == "submitted" else []
+    why = RC.reject_why(chk, sub, await RC.similarity(session), float(await S.get_num(session, "review_wait_hours") or 72))
+    if why:
+        text += T.AC_REJECT_LINE.format(why=h(why))
+        rows = reject_rows(sub.id)
+    else:
+        rows = [[kb.ib("✅ Принять", f"m:ok:{sub.id}"), kb.ib("❌ Отклонить", f"m:no:{sub.id}")]] if sub.status == "submitted" else []
     rows.append([webapp_button("📋 Открыть отчёт", f"staff/report/{sub.id}")])
     photo = await photo_file(session, chk.photo_id)
     if photo:

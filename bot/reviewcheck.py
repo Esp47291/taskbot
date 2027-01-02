@@ -4,8 +4,10 @@
 Через 72 часа после того, как исполнитель сдал отчёт (отзыв на картах к этому времени уже «отлежался»),
 агент — программа с обычным браузером на компьютере админа — открывает отзывы заведения, ставит
 «По новизне», листает последние 50–200 и ищет текст по сходству (опечатки и мелкие правки не мешают).
-Бот ничего не принимает сам: присылает менеджеру (или админу) скрин и кнопку «Принять».
+Бот ничего не принимает и не отклоняет сам: присылает менеджеру (или админу) скрин и кнопку «Принять».
 Не нашёл — проверяет ещё раз через сутки (модерация бывает долгой) и только потом пишет, что отзыва нет.
+Текст не найден (сходство ниже порога, 70%) или дата отзыва не совпала с днём сдачи отчёта —
+менеджеру «Рекомендую отклонить» с причиной и кнопкой «Отклонить» (см. reject_why).
 """
 
 from __future__ import annotations
@@ -272,16 +274,58 @@ async def claim(session: AsyncSession, agent: str, limit: int = 5) -> list[dict]
     for r in rows:
         r.claimed_at = now
     scan = min(200, max(20, int(await S.get_num(session, "review_scan_limit") or 100)))
-    sim = min(95, max(50, int(await S.get_num(session, "review_similarity") or 80)))
+    sim = await similarity(session)
+    days = await date_days(session)
     out = []
     for r in rows:
         sub = await session.get(Submission, r.submission_id)
         # когда исполнитель сдал отчёт: агент сверит с датой отзыва и не будет листать отзывы старше задания
         done = sub.submitted_at if sub else None
         out.append({"id": r.id, "url": r.url, "platform": r.platform or platform_of(r.url) or "yandex", "label": r.label,
-                    "mode": "text", "text": r.text, "limit": scan, "similarity": sim,
+                    "mode": "text", "text": r.text, "limit": scan, "similarity": sim, "date_days": days,
                     "done_at": done.isoformat() + "Z" if done else None})
     return out
+
+
+async def similarity(session: AsyncSession) -> int:
+    """С какого сходства текста отзыв считается найденным, %. Меньше — текст не тот."""
+    return min(95, max(50, int(await S.get_num(session, "review_similarity") or 70)))
+
+
+async def date_days(session: AsyncSession) -> int:
+    """На сколько дней дата отзыва может отличаться от дня сдачи отчёта (0 — день в день)."""
+    return min(7, max(0, int(await S.get_num(session, "review_date_days"))))
+
+
+def done_day(sub: Submission) -> date | None:
+    """День сдачи отчёта по местному времени — с ним агент сверяет дату отзыва."""
+    if not sub or not sub.submitted_at:
+        return None
+    from zoneinfo import ZoneInfo
+
+    from .config import settings
+    return sub.submitted_at.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo(settings.TZ)).date()
+
+
+def reject_why(chk: ReviewCheck | None, sub: Submission | None, sim: int = 70, wait_h: float = 72) -> str | None:
+    """Повод отклонить отчёт по итогу автопроверки — или None. Бот сам не отклоняет: менеджер видит
+    «Рекомендую отклонить» и решает одной кнопкой, причина уходит исполнителю.
+    Дата отзыва не совпала со сдачей отчёта (запас — настройка review_date_days) — сразу.
+    Текст не найден (сходство ниже порога) — только после второй проверки через сутки: свежий отзыв бывает на модерации."""
+    if not chk or not sub or sub.status != "submitted" or not chk.checked_at or chk.label == "hold":
+        return None
+    if chk.result == "found" and chk.date_flag in ("before", "after"):
+        done = done_day(sub)
+        rd = f" ({chk.review_date:%d.%m})" if chk.review_date else ""
+        when = "раньше" if chk.date_flag == "before" else "позже"
+        return (f"Дата отзыва {where(chk.platform)}{rd} не совпадает с днём сдачи отчёта"
+                f"{f' ({done:%d.%m})' if done else ''}: отзыв {when}")
+    if chk.result == "missing":
+        late = chk.label == "retry" or (chk.label in MANUAL and sub.submitted_at is not None
+                                        and chk.checked_at - sub.submitted_at >= timedelta(hours=wait_h) + RETRY_AFTER)
+        if late:
+            return f"Отзыв не найден {where(chk.platform)}: текст похож на выданный меньше чем на {sim}%"
+    return None
 
 
 DATE_FLAGS = ("ok", "before", "after")
@@ -306,7 +350,7 @@ def date_line(chk: ReviewCheck, sub: Submission | None) -> str:
     if chk.date_flag == "before":
         return f"\n⚠️ {rd} сдан {done:%d.%m}: отзыв раньше задания — похоже, чужой или старый. Сравни автора и дату."
     if chk.date_flag == "after":
-        return f"\n⚠️ {rd} сдан {done:%d.%m}: отзыв намного позже отчёта."
+        return f"\n⚠️ {rd} сдан {done:%d.%m}: отзыв позже, чем сдан отчёт."
     return f"\n📅 {rd} сдан {done:%d.%m}." if chk.review_date else ""
 
 
@@ -388,7 +432,7 @@ async def stats(session: AsyncSession, days: int = 30) -> dict:
             "due_now": soon, "last": last, "agent_seen": seen[0] or None,
             "agent_name": seen[1] if len(seen) > 1 else None,
             "scan_limit": int(await S.get_num(session, "review_scan_limit") or 100),
-            "similarity": int(await S.get_num(session, "review_similarity") or 80),
+            "similarity": await similarity(session), "date_days": await date_days(session),
             "wait_hours": int(await S.get_num(session, "review_wait_hours") or 72)}
 
 

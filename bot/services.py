@@ -92,8 +92,9 @@ DEFAULT_SETTINGS: dict[str, str] = {
     "welcome_bonus": "20",
     "review_autocheck": "1",
     "review_scan_limit": "100",
-    "review_similarity": "80",
+    "review_similarity": "70",
     "review_wait_hours": "72",
+    "review_date_days": "0",  # дата отзыва и день сдачи отчёта должны совпасть; разница 1+ день — повод отклонить
     "training_reward": "10",
     "contest_prize": "300",
     "welcome_bonus_lock": "1",  # 1 = бонус выводится только после первого принятого задания
@@ -142,6 +143,7 @@ SETTING_LABELS: dict[str, str] = {
     "review_scan_limit": "Автопроверка: сколько последних отзывов заведения просматривать (20–200)",
     "review_similarity": "Автопроверка: с какого сходства текста считать отзыв найденным, % (50–95)",
     "review_wait_hours": "Автопроверка: через сколько часов после сдачи отчёта проверять отзыв",
+    "review_date_days": "Автопроверка: на сколько дней дата отзыва может отличаться от сдачи отчёта (0 — день в день)",
     "review_autocheck": "Автопроверка отзывов (Яндекс Карты, 2ГИС, Google Карты): 1 — включена, 0 — выключена",
     "training_reward": "Оплата обучающего задания для новичков, ₽ (0 — не создавать)",
     "contest_prize": "Приз конкурса приглашений за неделю, ₽ (0 — конкурса нет)",
@@ -166,7 +168,7 @@ SETTING_LABELS: dict[str, str] = {
     "refuse_free": "Отказов от заданий в сутки без последствий",
     "refuse_block_hours": "Пауза после лишнего отказа, ч (0 — выкл.)",
 }
-NUMERIC_SETTINGS = {"backup_to_telegram", "review_autocheck", "review_scan_limit", "review_similarity", "review_wait_hours", "contest_prize", "training_reward", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
+NUMERIC_SETTINGS = {"backup_to_telegram", "review_autocheck", "review_scan_limit", "review_similarity", "review_wait_hours", "review_date_days", "contest_prize", "training_reward", "manager_payout_days", "min_withdraw", "min_withdraw_stars", "min_withdraw_crypto", "ref_l1_percent", "ref_l2_percent", "review_days", "task_timeout_min", "reject_bonus",
                     "welcome_bonus", "welcome_bonus_lock", "fee_percent", "fee_min", "review_remind_hours",
                     "auto_approve", "level_pro", "level_master", "level_price", "digest_hour",
                     "stars_enabled", "stars_rub_rate", "crypto_enabled", "refuse_free", "refuse_block_hours",
@@ -2067,7 +2069,8 @@ async def complaints_count(session: AsyncSession, user_id: int) -> int:
 # ---------------------------------------------------------------- шаблоны заданий
 
 TEMPLATE_FIELDS = ("title", "category", "description", "price", "duration_min", "daily_limit", "total_limit",
-                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "min_quality", "ac_url", "ac_text", "ac_texts", "steps", "timeout_min")
+                   "repeat_hours", "min_seconds", "per_user_limit", "gender", "city", "city_radius", "min_level", "icon_id", "cd_hours", "cd_scope", "hold_days", "min_quality", "ac_url", "ac_text", "ac_texts", "steps", "timeout_min",
+                   "platform")  # platform — площадка шаблона (yandex / 2gis / google) для кнопок быстрого создания
 
 BOT_USERNAME = ""  # заполняется при запуске (bot.get_me) — для ссылки на бота в шаблонах
 
@@ -2195,13 +2198,21 @@ async def update_template(session: AsyncSession, tpl_id: int, user_id: int, is_a
     if not t or not (t.owner_id == user_id or (t.owner_id is None and is_admin)):
         return None
     t.name = name.strip()[:64] or t.name
-    t.data = json.dumps({k: data[k] for k in TEMPLATE_FIELDS if k in data}, ensure_ascii=False, default=str)
+    t.data = json.dumps(_tpl_clean(data), ensure_ascii=False, default=str)
     await session.flush()
     return t
 
 
-async def save_template(session: AsyncSession, owner_id: int | None, name: str, data: dict) -> TaskTemplate:
+def _tpl_clean(data: dict) -> dict:
+    """Только поля задания; площадка — одна из трёх или никакой (тогда её угадают по ссылке и названию)."""
     clean = {k: data[k] for k in TEMPLATE_FIELDS if k in data}
+    if clean.get("platform") not in ("yandex", "2gis", "google"):
+        clean.pop("platform", None)
+    return clean
+
+
+async def save_template(session: AsyncSession, owner_id: int | None, name: str, data: dict) -> TaskTemplate:
+    clean = _tpl_clean(data)
     t = TaskTemplate(owner_id=owner_id, name=name.strip()[:64] or "Шаблон", data=json.dumps(clean, ensure_ascii=False, default=str))
     session.add(t)
     await session.flush()

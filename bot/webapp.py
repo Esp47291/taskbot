@@ -476,7 +476,8 @@ async def staff_autocheck_agent(request: web.Request) -> web.Response:
     if request.method == "POST":
         data = await body(request)
         for key, field, lo, hi in (("review_scan_limit", "limit", 20, 200), ("review_similarity", "similarity", 50, 95),
-                                   ("review_wait_hours", "wait", 1, 240), ("review_autocheck", "mode", 0, 1)):
+                                   ("review_wait_hours", "wait", 1, 240), ("review_date_days", "date_days", 0, 7),
+                                   ("review_autocheck", "mode", 0, 1)):
             if str(data.get(field, "")).isdigit():
                 await S.set_setting(session, key, str(min(hi, max(lo, int(data[field])))))
         if data.get("renew"):
@@ -1398,7 +1399,10 @@ async def autocheck_json(session, sub: Submission, task: Task) -> dict | None:
             "photo": photo_url(chk.photo_id) if chk else None,
             # дата отзыва на картах рядом со временем сдачи отчёта: before — отзыв старше задания, after — сильно позже
             "review_date": chk.review_date.isoformat() if chk and chk.review_date else None,
-            "date_flag": chk.date_flag if chk else None, "done_at": iso(sub.submitted_at)}
+            "date_flag": chk.date_flag if chk else None, "done_at": iso(sub.submitted_at),
+            # «Рекомендую отклонить»: причина, которую получит исполнитель, если менеджер нажмёт «Отклонить»
+            "reject": RC.reject_why(chk, sub, await RC.similarity(session),
+                                    float(await S.get_num(session, "review_wait_hours") or 72))}
 
 
 async def review_json(session, sub: Submission) -> dict:
@@ -1455,7 +1459,12 @@ async def staff_reviews(request: web.Request) -> web.Response:
     q = base
     if request.query.get("worker", "").isdigit():
         q = q.where(Submission.user_id == int(request.query["worker"]))
-    q = q.order_by(Submission.id if statuses == ("submitted",) else Submission.reviewed_at.desc()).limit(100)
+    # страницы: ?page=2&per=100 (по умолчанию первые 100, как раньше); total — сколько всего, для «Загрузить ещё»
+    n_all = (await session.execute(q.with_only_columns(func.count(Submission.id)).order_by(None))).scalar() or 0
+    per = min(100, max(1, int(request.query["per"]))) if request.query.get("per", "").isdigit() else 100
+    page = max(1, int(request.query["page"])) if request.query.get("page", "").isdigit() else 1
+    q = q.order_by(Submission.id if statuses == ("submitted",) else Submission.reviewed_at.desc(), Submission.id.desc()) \
+        .offset((page - 1) * per).limit(per)
     subs = (await session.execute(q)).scalars().all()
     # исполнители в этом списке целиком (не только в первых 100): чипы «по исполнителю»
     agg = base.with_only_columns(Submission.user_id, func.count(Submission.id), func.sum(Submission.reward)) \
@@ -1465,7 +1474,8 @@ async def staff_reviews(request: web.Request) -> web.Response:
         u = await session.get(User, uid)
         workers.append({"id": uid, "name": (u.full_name if u else "") or "Исполнитель", "username": u.username if u else None,
                         "count": cnt, "sum": money(total)})
-    return web.json_response({"reviews": [await review_json(session, s) for s in subs], "workers": workers})
+    return web.json_response({"reviews": [await review_json(session, s) for s in subs], "workers": workers,
+                              "total": n_all, "page": page, "per": per})
 
 
 async def staff_review_get(request: web.Request) -> web.Response:
