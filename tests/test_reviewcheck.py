@@ -137,22 +137,25 @@ async def test_flow_72h_notifies_never_accepts():
             await s.commit()
         st, r = await agent("GET", "/agent/checks")
         got = {c["id"]: c for c in r["checks"]}
-        assert len(got) == 2 and all(c["text"] in (TEXT, TEXT2) and c["limit"] == 100 and c["similarity"] == 80 for c in got.values())
+        assert len(got) == 2 and all(c["text"] in (TEXT, TEXT2) and c["limit"] == 100 and c["similarity"] == 70 and c["date_days"] == 0 for c in got.values())
         first, second = sorted(got)
         # агент знает, когда исполнитель сдал отчёт, — сверит с датой отзыва на картах
         async with sm() as s:
             for cid, c in got.items():
                 sub = await s.get(Submission, (await s.get(ReviewCheck, cid)).submission_id)
                 assert c["done_at"] == sub.submitted_at.isoformat() + "Z"
-        # 1-й: нашёл → менеджеру скрин с кнопкой «Принять», отчёт по-прежнему ждёт решения
+        # 1-й: нашёл, но дата отзыва раньше сдачи → «Рекомендую отклонить» со скрином; сам бот не отклоняет
         fd = FormData({"result": "found", "note": "совпадение 93%; ⚠ отзыв от 01.12 — раньше, чем сдан отчёт", "score": "93",
                        "http": "200", "ms": "9000", "review_date": "2026-12-01", "date_flag": "before"})
         fd.add_field("shot", _jpeg(), filename="s.jpg", content_type="image/jpeg")
         st, _ = await agent("POST", f"/agent/checks/{first}", data=fd)
         assert st == 200
         sent = [m for m in tg.calls if getattr(m, "chat_id", None) == MAN
-                and "Автопроверка: отзыв на месте" in (getattr(m, "caption", None) or getattr(m, "text", None) or "")]
-        assert sent and type(sent[-1]).__name__ == "SendPhoto" and "Принять" in str(sent[-1].reply_markup)
+                and "Автопроверка: рекомендую отклонить" in (getattr(m, "caption", None) or getattr(m, "text", None) or "")]
+        assert sent and type(sent[-1]).__name__ == "SendPhoto"
+        kb_ = str(sent[-1].reply_markup)
+        assert "m:ar:" in kb_ and "Всё равно принять" in kb_ and "m:ok:" in kb_
+        assert "Дата отзыва на Яндекс Картах (01.12) не совпадает с днём сдачи отчёта" in sent[-1].caption
         async with sm() as s:
             chk = await s.get(ReviewCheck, first)
             sub = await s.get(Submission, chk.submission_id)
@@ -162,6 +165,7 @@ async def test_flow_72h_notifies_never_accepts():
         _, rv = await call(MAN, "GET", f"/api/staff/reviews/{sub.id}")
         a = rv["review"]["autocheck"]
         assert (a["review_date"], a["date_flag"]) == ("2026-12-01", "before") and a["done_at"].endswith("Z")
+        assert a["reject"].startswith("Дата отзыва на Яндекс Картах (01.12) не совпадает")
         # 2-й: не нашёл → повтор через сутки, менеджеру пока ничего
         await agent("POST", f"/agent/checks/{second}", data=FormData({"result": "missing", "note": "просмотрел 100"}))
         async with sm() as s:
@@ -172,7 +176,8 @@ async def test_flow_72h_notifies_never_accepts():
         assert not any("не найден" in t for t in tg.texts_to(MAN))
         _, r = await agent("GET", "/agent/checks")
         await agent("POST", f"/agent/checks/{r['checks'][0]['id']}", data=FormData({"result": "missing", "note": "просмотрел 100"}))
-        assert any("Автопроверка: отзыв не найден" in t for t in tg.texts_to(MAN))
+        # после повтора через сутки — «Рекомендую отклонить»: текст не найден (сходство ниже 70%)
+        assert any("Автопроверка: рекомендую отклонить" in t and "похож на выданный меньше чем на 70%" in t for t in tg.texts_to(MAN))
         # капча — повтор через час, без сообщений
         async with sm() as s:
             s.add(ReviewCheck(submission_id=sids[0], url=RC.org_url(ORG), platform="yandex", mode="text", text=TEXT,
