@@ -291,6 +291,35 @@ details.adv .chev{display:inline-flex;transition:transform .2s ease-out}details.
 .empty{padding:28px 16px;text-align:center;color:var(--mute)}
 .lightbox{position:fixed;inset:0;background:rgba(20,20,20,.92);z-index:60;display:flex;align-items:center;justify-content:center;padding:16px}
 .lightbox img{max-width:100%;max-height:100%;border-radius:12px}
+/* Таблица в стиле Google Таблиц: сетка, серая шапка, первый столбец на месте при прокрутке вбок, строка раскрывается */
+.gs{overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid #DADCE0;border-radius:12px;background:#fff;overscroll-behavior-x:contain}
+.gs table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;font-size:13px;color:#202124}
+.gs th,.gs td{padding:0 10px;height:38px;border-right:1px solid #E3E5E8;border-bottom:1px solid #E3E5E8;white-space:nowrap;text-align:left;vertical-align:middle;max-width:190px;overflow:hidden;text-overflow:ellipsis}
+.gs th{background:#F1F3F4;color:#5F6368;font-size:12px;font-weight:600;height:32px;cursor:pointer;user-select:none}
+.gs th.on{color:#1A73E8}.gs th .ar{font-size:10px;margin-left:3px}
+.gs th:first-child,.gs td:first-child{position:sticky;left:0;z-index:1;background:#F8F9FA;font-family:'JetBrains Mono',monospace;font-size:12px;color:#5F6368;border-right:1px solid #C6C9CD;max-width:none}
+.gs th:first-child{z-index:2;background:#F1F3F4}
+.gs td.nm{max-width:150px}.gs td.num{text-align:right;font-family:'JetBrains Mono',monospace;font-size:12.5px}
+.gs tr.r{cursor:pointer}.gs tr.r:active td{background:#F1F3F4}
+.gs tr.r.on td{background:#E8F0FE}.gs tr.r.on td:first-child{background:#D2E3FC;color:#1A73E8;font-weight:700}
+.gs tr.x>td{position:static;padding:0;height:auto;white-space:normal;max-width:none;background:#FAFAFB;border-right:0;font-family:inherit;font-size:inherit;color:inherit}
+.gs .gsx{position:sticky;left:0;width:calc(100vw - 34px);padding:12px 10px;box-sizing:border-box;display:flex;flex-direction:column;gap:10px}
+.gs .pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11.5px;font-weight:600;background:#F1F3F4;color:#3C4043}
+.gs .pill.ok{background:#E6F4EA;color:#137333}.gs .pill.bad{background:#FCE8E6;color:#C5221F}.gs .pill.wait{background:#FEF7E0;color:#B06000}
+.gs td .chev{display:inline-block;transition:transform .15s;color:#9AA0A6;margin-right:4px;font-size:10px}.gs tr.r.on td .chev{transform:rotate(90deg);color:#1A73E8}
+.pager{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pager .pg{display:flex;gap:4px;flex-wrap:wrap}
+.pager button{min-width:36px;height:36px;padding:0 8px;border-radius:10px;border:1px solid #DADCE0;background:#fff;color:#3C4043;font-weight:600;font-size:13px;cursor:pointer}
+.pager button.on{background:#1A73E8;border-color:#1A73E8;color:#fff}.pager button:disabled{opacity:.4;cursor:default}
+/* «Рекомендую отклонить» по итогу автопроверки */
+.acrej{display:flex;flex-direction:column;gap:8px;background:#FCE8E6;border:1px solid #F4B8B2;border-radius:14px;padding:10px 12px;color:#8C1D18}
+/* общие шаблоны админа — зелёные, чтобы их было видно сразу */
+.card.tplshared{background:linear-gradient(135deg,#EAF6EC 0%,#DDF0E1 100%);border-color:#B7DFC0}
+.tplshared .tag.ok{background:#1E8E3E;color:#fff}
+.plat{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.plat button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:84px;padding:10px 4px;border-radius:18px;border:1px solid #fff;background:rgba(255,255,255,.8);cursor:pointer;font-weight:700;font-size:13.5px;color:var(--ink);text-align:center}
+.plat button .pi{font-size:26px;line-height:1}.plat button .ps{font-size:11px;font-weight:500;color:var(--mute)}
+.plat button.shared{background:linear-gradient(135deg,#EAF6EC 0%,#DDF0E1 100%);border-color:#B7DFC0}.plat button.shared .ps{color:#137333;font-weight:600}
 </style>
 </head>
 <body>
@@ -1273,7 +1302,7 @@ async function staffTemplates() {
   const row = (x, i) => {
     const n = (x.data.steps || []).length, [g, bg, fg] = glyphFor(x.data.category || x.name, x.data);
     const editable = x.mine || (x.shared && admin);
-    return `<div class="card col" style="gap:10px"><div class="row" style="gap:12px;align-items:flex-start"><div class="glyph" style="background:${bg};color:${fg}">${g}</div>
+    return `<div class="card col${x.shared ? ' tplshared' : ''}" style="gap:10px"><div class="row" style="gap:12px;align-items:flex-start"><div class="glyph" style="background:${bg};color:${fg}">${g}</div>
       <div class="col" style="gap:3px;flex:1;min-width:0"><b style="overflow-wrap:anywhere">${esc(x.name)}</b>
         <span class="tiny muted"><span class="tag${x.shared ? ' ok' : ''}" style="padding:2px 8px;margin-right:4px">${x.shared ? 'для всех' : 'мой'}</span>${x.data.category ? esc(x.data.category) + ' · ' : ''}${n} ${plural(n, 'этап', 'этапа', 'этапов')}${x.data.price ? ' · ' + rub(x.data.price) : ''}${x.data.city ? ' · ' + esc(x.data.city) : ''}</span>
         ${x.hint ? `<span class="small muted" style="line-height:1.4">${esc(x.hint)}</span>` : ''}</div></div>
@@ -1295,7 +1324,7 @@ async function viewTplEditor(key) {
     o = x ? { key, data: x.data, meta: { id: x.id, name: x.name, shared: x.shared } } : { key: 'new', data: {}, meta: { id: null, name: '', shared: false } };
   }
   const d = o.data || {};
-  await viewTaskEditor('new', tplToTask(d), o.meta.id || o.key === 'copy' ? 'final' : 'title', o.meta);
+  await viewTaskEditor('new', tplToTask(d), o.meta.id || o.key === 'copy' ? 'final' : 'title', { ...o.meta, plat: RW_PLAT[d.platform] ? d.platform : '' });
 }
 async function staffRatings() {
   const k = state.ratingKind || 'pending', st = state.ratingStars || '';
@@ -1635,12 +1664,14 @@ function staffTasksHtml(me) {
     ${ov !== 'mine' && ov !== 'all' && mgrs.length ? `<div class="chips" style="margin-top:-4px"><button class="chip sm ${ov === 'managers' ? 'on' : ''}" data-action="st-owner" data-v="managers">Все менеджеры</button>${mgrs.map(([id, name]) => `<button class="chip sm ${String(ov) === String(id) ? 'on' : ''}" data-action="st-owner" data-v="${id}" style="white-space:nowrap">${esc(name)} · ${cnt(id)}</button>`).join('')}</div>` : ''}` : '';
   const catCounts = {}; all.filter(f[2]).forEach((t) => { catCounts[t.category] = (catCounts[t.category] || 0) + 1; });
   const ctrl = owners + `<a class="btn wide" href="#/staff/task/new">Создать задание</a>` + annCard() + `
+    <div class="row between" style="gap:8px">${gsSwitch()}</div>
     <input type="text" inputmode="search" enterkeyhint="search" id="stq" value="${esc(state.stQ || '')}" placeholder="Поиск: название, № задания, ссылка или текст" aria-label="Поиск заданий" autocomplete="off">
     <div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px">${ST_FILTERS.map(([k, l, fn]) => { const n = all.filter(fn).length; return n || k === 'all' ? `<button class="chip ${state.stFilter === k ? 'on' : ''}" data-action="st-filter" data-v="${k}" style="white-space:nowrap">${l} · ${n}</button>` : ''; }).join('')}</div>
     <details class="grp" ${state.stMore ? 'open' : ''} ontoggle="if (event.target === this) state.stMore = this.open"><summary><span class="col" style="gap:2px;min-width:0"><b class="small">Сфера и порядок</b><span class="tiny muted">${esc(catSel || 'все сферы')} · ${{ cat: 'по сферам', title: 'по названию', new: 'сначала новые' }[state.stGroup]}</span></span><span class="chev">${ICON.down}</span></summary>
       <div class="col" style="gap:10px;padding-top:10px">${Object.keys(catCounts).length > 1 ? `<div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px"><button class="chip sm ${!catSel ? 'on' : ''}" data-action="st-cat" data-v="" style="white-space:nowrap">Все сферы</button>${Object.keys(catCounts).sort((a, b) => a.localeCompare(b, 'ru')).map((c) => `<button class="chip sm ${catSel === c ? 'on' : ''}" data-action="st-cat" data-v="${esc(c)}" style="white-space:nowrap">${esc(c)} · ${catCounts[c]}</button>`).join('')}</div>` : ''}
       <div class="seg three">${[['cat', 'По сферам'], ['title', 'По названию'], ['new', 'Новые']].map(([k, l]) => `<button class="${state.stGroup === k ? 'on' : ''}" data-action="st-group" data-v="${k}" aria-pressed="${state.stGroup === k}">${l}</button>`).join('')}</div></div></details>`;
   if (!list.length) return ctrl + `<div class="card empty">${q ? 'Ничего не нашли — попробуй другое слово или номер' : all.length ? 'Здесь пусто' : 'Заданий пока нет'}</div>`;
+  if (state.gsOn) return ctrl + stSheet(list, me);
   const byTitle = (a, b) => tkey(a.title).localeCompare(tkey(b.title), 'ru') || a.id - b.id;
   state.stOpen = state.stOpen || {};
   const group = (name, sub, items, inner, closed) => `<details class="grp"${(state.stOpen[name] ?? !closed) || q ? ' open' : ''} data-gname="${esc(name)}"><summary><span class="col" style="gap:2px;min-width:0"><b>${esc(name)}</b><span class="tiny muted">${sub}</span></span><span class="chev">${ICON.down}</span></summary>
@@ -1696,22 +1727,103 @@ const stepsHtml = (r, big) => taskInfoHtml(r) + r.steps.map((s) => `<div class="
   ${!s.has_photo && !s.text ? '<span class="tiny muted">без отчёта</span>' : ''}${dupHtml(s)}</div>`).join('');
 const rvQuery = () => (state.me && state.me.is_admin ? '&view=' + (state.rview || 'mine') : '') + (state.rworker ? '&worker=' + state.rworker : '');
 // Проверка: компактные карточки (кто, что, когда, сколько), отчёт раскрывается по нажатию; фильтр по исполнителю
+// ---- Таблица в стиле Google Таблиц (Проверка и Задания): сортировка по столбцу, строка раскрывается, страницы по 20
+try { state.gsOn = localStorage.getItem('tb:gs') !== '0'; } catch (e) { state.gsOn = true; }
+const GS_PER = 20;
+state.gsPage = {}; state.gsSort = {}; state.gsOpen = {};
+const gsSwitch = () => `<div class="seg" style="flex:0 0 auto"><button class="${state.gsOn ? 'on' : ''}" data-action="gs-mode" data-v="1" aria-pressed="${state.gsOn}">Таблица</button><button class="${!state.gsOn ? 'on' : ''}" data-action="gs-mode" data-v="0" aria-pressed="${!state.gsOn}">Карточки</button></div>`;
+// cols: [{k, t: заголовок, v: (строка) => html ячейки, s: (строка) => значение для сортировки, num}]
+function gsTable(key, rows, cols, detail, idOf, defSort) {
+  const so = state.gsSort[key] || defSort, c = so && cols.find((x) => x.k === so.k);
+  if (c && c.s) rows = [...rows].sort((a, b) => { const x = c.s(a), y = c.s(b); return (x > y ? 1 : x < y ? -1 : 0) * so.d || idOf(a) - idOf(b); });
+  const pages = Math.max(1, Math.ceil(rows.length / GS_PER)), p = Math.min(Math.max(1, state.gsPage[key] || 1), pages);
+  const open = String(state.gsOpen[key] ?? '');
+  const head = `<tr>${cols.map((x) => { const on = so && so.k === x.k;
+    return `<th data-action="gs-sort" data-g="${key}" data-k="${x.k}" class="${on ? 'on' : ''}" aria-sort="${on ? (so.d > 0 ? 'ascending' : 'descending') : 'none'}">${x.t}${on ? `<span class="ar">${so.d > 0 ? '▲' : '▼'}</span>` : ''}</th>`; }).join('')}</tr>`;
+  const body = rows.slice((p - 1) * GS_PER, p * GS_PER).map((r) => { const id = String(idOf(r)), on = open === id;
+    return `<tr class="r${on ? ' on' : ''}" data-action="gs-row" data-g="${key}" data-id="${id}" aria-expanded="${on}">${cols.map((x, i) => `<td class="${x.num ? 'num' : x.cls || ''}">${i ? '' : '<span class="chev">▶</span>'}${x.v(r)}</td>`).join('')}</tr>${on ? `<tr class="x"><td colspan="${cols.length}"><div class="gsx">${detail(r)}</div></td></tr>` : ''}`; }).join('');
+  return `<div class="gs" data-gs="${key}"><table><thead>${head}</thead><tbody>${body}</tbody></table></div>${gsPager(key, p, pages, rows.length)}`;
+}
+function gsPager(key, p, pages, n) {
+  if (n <= GS_PER) return `<span class="tiny muted" style="padding:0 4px">Строк: ${n} · нажми на строку — раскроется, на заголовок — сортировка</span>`;
+  const nums = [];
+  for (let i = 1; i <= pages; i++) if (i === 1 || i === pages || Math.abs(i - p) <= 1) nums.push(i); else if (nums[nums.length - 1] !== 0) nums.push(0);
+  const b = (i, l, dis, lab) => `<button data-action="gs-page" data-g="${key}" data-p="${i}"${dis ? ' disabled' : ''}${lab ? ` aria-label="${lab}"` : ''}${i === p && !lab ? ' class="on" aria-current="page"' : ''}>${l}</button>`;
+  return `<div class="pager"><span class="tiny muted">${(p - 1) * GS_PER + 1}–${Math.min(n, p * GS_PER)} из ${n}</span><div class="pg">${b(p - 1, '‹', p <= 1, 'Предыдущая страница')}${nums.map((i) => i ? b(i, i) : '<button disabled aria-hidden="true">…</button>').join('')}${b(p + 1, '›', p >= pages, 'Следующая страница')}</div></div>`;
+}
+// перерисовать таблицу, не сбивая прокрутку вбок
+function gsRedraw(key) {
+  const x = document.querySelector(`[data-gs="${key}"]`), left = x ? x.scrollLeft : 0;
+  if (key === 'rv') rvRedraw(); else stRedraw();
+  const y = document.querySelector(`[data-gs="${key}"]`); if (y) y.scrollLeft = left;
+}
+const gsTxt = (s) => tkey(s);
+const pill = (cls, t) => `<span class="pill ${cls || ''}">${t}</span>`;
+const acCell = (r) => { const a = r.autocheck; if (!a) return '<span class="muted">—</span>';
+  if (a.reject && r.status === 'submitted') return pill('bad', '🚫 отклонить?');
+  if (a.queued) return pill('wait', 'в очереди');
+  if (a.result === 'found') return acDateBad(a) ? pill('wait', 'на месте · ⚠ дата') : pill('ok', `на месте${a.score ? ' ' + a.score + '%' : ''}`);
+  if (a.result === 'missing') return pill('bad', 'не найден');
+  return pill('', a.result ? AC_NAMES[a.result] || a.result : 'не проверяли'); };
+const acRank = (r) => { const a = r.autocheck; return !a ? 9 : a.reject ? 0 : a.result === 'missing' ? 1 : acDateBad(a) ? 2 : a.result === 'found' ? 4 : 3; };
+function rvSheet(list, rv) {
+  const sub = state.reviewsKind === 'submitted';
+  const who = { k: 'w', t: 'Исполнитель', cls: 'nm', v: (r) => esc(r.worker.name || 'Исполнитель') + (r.worker.username ? ` <span class="muted">@${esc(r.worker.username)}</span>` : ''), s: (r) => gsTxt(r.worker.name) };
+  const task = { k: 't', t: 'Задание', v: (r) => esc(r.task.staff_title || r.task.title), s: (r) => gsTxt(r.task.staff_title || r.task.title) };
+  const money = { k: 'm', t: '₽', num: true, v: (r) => rub(r.reward), s: (r) => r.reward };
+  // на узком экране сразу видно главное: номер, итог автопроверки, кто; остальное — прокруткой вбок
+  const cols = sub ? [{ k: 'id', t: '№', v: (r) => r.id, s: (r) => r.id }, { k: 'ac', t: 'Автопроверка', v: acCell, s: acRank }, who, task, money,
+      { k: 'at', t: 'Сдан', v: (r) => fmtDT(r.submitted_at), s: (r) => r.submitted_at || '' },
+      { k: 'fl', t: 'Отметки', v: (r) => rvMarks(r).map(([c, t]) => pill(c, t)).join(' ') || '<span class="muted">—</span>', s: (r) => -rvMarks(r).length }]
+    : [{ k: 'id', t: '№', v: (r) => r.id, s: (r) => r.id },
+      { k: 'st', t: 'Итог', v: (r) => r.status === 'approved' ? pill('ok', 'принят') : pill('bad', 'отклонён'), s: (r) => r.status }, who, task, money,
+      { k: 'by', t: 'Проверил', v: (r) => esc(r.reviewer || '—'), s: (r) => gsTxt(r.reviewer) },
+      { k: 'at', t: 'Когда', v: (r) => fmtDT(r.reviewed_at), s: (r) => r.reviewed_at || '' },
+      { k: 'why', t: 'Причина', v: (r) => esc(r.reason || '—'), s: (r) => gsTxt(r.reason) }];
+  if (rv === 'managers') cols.splice(4, 0, { k: 'own', t: 'Менеджер', v: (r) => esc(r.owner ? r.owner.name : '—'), s: (r) => gsTxt(r.owner && r.owner.name) });
+  const def = state.rgroup ? { k: 'w', d: 1 } : sub ? { k: 'ac', d: 1 } : { k: 'at', d: -1 };
+  return gsTable('rv', list, cols, (r) => `<div class="col rv" style="gap:8px" data-rv="${r.id}">${rvTop(r, rv)}${rvBody(r)}</div>`, (r) => r.id, def);
+}
+function stSheet(list, me) {
+  const cols = [{ k: 'id', t: '№', v: (t) => t.id, s: (t) => t.id },
+    { k: 'n', t: 'Название', cls: 'nm', v: (t) => esc((t.staff_title || '').trim() || t.title), s: (t) => gsTxt((t.staff_title || '').trim() || t.title) },
+    { k: 'st', t: 'Статус', v: (t) => { const [l, c] = VSTATUS[t.view_status] || VSTATUS[t.status] || [t.status, '']; return pill(c, l); }, s: (t) => t.view_status || t.status },
+    { k: 'w', t: 'Ждут', num: true, v: (t) => t.stats.pending ? pill('wait', t.stats.pending) : '0', s: (t) => t.stats.pending },
+    { k: 'p', t: 'Цена', num: true, v: (t) => rub(t.price), s: (t) => t.price },
+    { k: 'a', t: 'Принято', num: true, v: (t) => `${t.stats.approved}${t.total_limit ? ' / ' + t.total_limit : ''}`, s: (t) => t.stats.approved },
+    { k: 'iw', t: 'Делают', num: true, v: (t) => t.stats.in_work || 0, s: (t) => t.stats.in_work || 0 },
+    { k: 'l', t: 'Мест', num: true, v: (t) => t.left != null ? t.left : '∞', s: (t) => t.left != null ? t.left : 1e9 },
+    { k: 'tx', t: 'Тексты', num: true, v: (t) => t.texts ? (t.texts.free ? `${t.texts.free} / ${t.texts.total}` : pill('bad', `0 / ${t.texts.total}`)) : '—', s: (t) => t.texts ? t.texts.free : -1 },
+    { k: 'c', t: 'Город', v: (t) => esc(t.city || '—'), s: (t) => gsTxt(t.city) },
+    { k: 'cat', t: 'Сфера', v: (t) => esc(t.category || '—'), s: (t) => gsTxt(t.category) }];
+  if (me.is_admin) cols.push({ k: 'o', t: 'Менеджер', v: (t) => esc(t.owner ? t.owner.name : '—'), s: (t) => gsTxt(t.owner && t.owner.name) });
+  return gsTable('st', list, cols, (t) => staffTaskCard(t, me, false), (t) => t.id, { k: 'id', d: -1 });
+}
 const STATUS_ICON = { approved: '✓', rejected: '✕', submitted: '…' };
 const fmtDT = (iso) => iso ? new Date(iso).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).replace('.', '') : '—';
 const spent = (a, b) => { if (!a || !b) return ''; const m = Math.round((new Date(b) - new Date(a)) / 6e4); return m < 60 ? `${m} мин` : m < 1440 ? `${Math.round(m / 60)} ч` : `${Math.round(m / 1440)} дн`; };
-function rvCard(r, rv) {
-  const [lbl, cls] = STATUS[r.status] || [r.status, ''];
-  const open = state.rOpen && state.rOpen.has(r.id);
+function rvMarks(r) {
   const marks = [];
   const dups = r.steps.reduce((a, s) => a + (s.dups ? s.dups.length : 0), 0);
   if (dups) marks.push(['bad', 'повтор скрина']);
   if (r.similar) marks.push(['wait', 'похожее недавно']);
   if (r.worker.flag) marks.push(['bad', 'подозрительный']);
   if (r.revisions) marks.push(['', `доработка ×${r.revisions}`]);
+  return marks;
+}
+function rvCard(r, rv) {
+  const open = state.rOpen && state.rOpen.has(r.id);
+  return `<div class="card col rv" style="gap:8px" data-rv="${r.id}">${rvTop(r, rv)}
+    <button class="btn ${open ? 'ghost' : 'soft'}" style="height:40px" data-action="rexp" data-id="${r.id}" aria-expanded="${open}">${open ? 'Свернуть отчёт' : (r.status === 'submitted' ? 'Открыть отчёт и проверить' : 'Показать отчёт')}</button>
+    <div class="rvbody col" style="gap:10px">${open ? rvBody(r) : ''}</div></div>`;
+}
+// верх карточки отчёта: кто, что за задание, когда взял и сдал, отметки
+function rvTop(r, rv) {
+  const [lbl, cls] = STATUS[r.status] || [r.status, ''];
+  const marks = rvMarks(r);
   const ac = r.status === 'submitted' ? acTag(r) : '';
   const photos = r.steps.filter((s) => s.has_photo).length;
-  return `<div class="card col rv" style="gap:8px" data-rv="${r.id}">
-    <div class="row" style="gap:10px;align-items:flex-start">
+  return `<div class="row" style="gap:10px;align-items:flex-start">
       <div class="avatar" style="width:40px;height:40px;flex:0 0 auto;background:${glyphFor(r.worker.name || '?')[1]};color:var(--ink)">${esc((r.worker.name || '?')[0])}</div>
       <div class="col" style="gap:2px;flex:1;min-width:0"><div class="row between" style="gap:8px"><span style="min-width:0">${pLink(r.worker)}</span><span class="price" style="flex:0 0 auto">${rub(r.reward)}</span></div>
         <span class="tiny muted" style="overflow-wrap:anywhere">${r.worker.username ? '@' + esc(r.worker.username) : 'без юзернейма'} · ID ${r.worker.id} · ${esc(r.worker.level || '')}${qualPct(r.worker.quality)} · ✓${r.worker.approved} ✕${r.worker.rejected}</span></div></div>
@@ -1722,9 +1834,7 @@ function rvCard(r, rv) {
       ${r.status !== 'submitted' && r.reviewed_at ? `<span class="tiny" style="color:var(--ink2)">${r.status === 'approved' ? 'принял' : 'отклонил'} ${esc(r.reviewer || '—')} · ${fmtDT(r.reviewed_at)}${r.rating ? ' · оценка ' + '★'.repeat(r.rating) : ''}</span>` : ''}
     </div>
     ${marks.length || ac || r.status !== 'submitted' ? `<div class="row wrap" style="gap:6px">${ac}${r.status !== 'submitted' ? `<span class="tag ${cls}">${lbl}</span>` : ''}${marks.map(([c, t]) => `<span class="tag ${c}">${t}</span>`).join('')}</div>` : ''}
-    ${r.reason ? `<span class="small" style="color:var(--warn)">${esc(r.reason)}</span>` : ''}
-    <button class="btn ${open ? 'ghost' : 'soft'}" style="height:40px" data-action="rexp" data-id="${r.id}" aria-expanded="${open}">${open ? 'Свернуть отчёт' : (r.status === 'submitted' ? 'Открыть отчёт и проверить' : 'Показать отчёт')}</button>
-    <div class="rvbody col" style="gap:10px">${open ? rvBody(r) : ''}</div></div>`;
+    ${r.reason ? `<span class="small" style="color:var(--warn)">${esc(r.reason)}</span>` : ''}`;
 }
 function rvBody(r) {
   return `${workerFlags(r)}${stepsHtml(r, false)}
@@ -1743,18 +1853,21 @@ function rvList() {
   // фильтр по итогу автопроверки — чтобы разобрать сначала «на месте», потом «не найден»
   let acChips = '';
   if (state.reviewsKind === 'submitted' && list.some((r) => r.autocheck)) {
-    const names = [['', 'Все'], ['found', 'На месте'], ['missing', 'Не найден'], ['unknown', 'Не проверен'], ['none', 'Без автопроверки']];
+    const names = [['', 'Все'], ['reject', '🚫 Отклонить?'], ['found', 'На месте'], ['missing', 'Не найден'], ['unknown', 'Не проверен'], ['none', 'Без автопроверки']];
     const c = (k) => k ? list.filter((r) => acState(r) === k).length : list.length;
     const cur = state.racf && c(state.racf) ? state.racf : '';
     acChips = `<div class="chips" style="overflow-x:auto;flex-wrap:nowrap;padding-bottom:2px">${names.filter(([k]) => !k || c(k)).map(([k, l]) => `<button class="chip sm ${cur === k ? 'on' : ''}" data-action="racf" data-v="${k}" aria-pressed="${cur === k}" style="white-space:nowrap">${l} · ${c(k)}</button>`).join('')}</div>`;
     if (cur) list = list.filter((r) => acState(r) === cur);
   }
-  if (!list.length) return `<div class="card empty">${q ? 'Ничего не нашли' : state.reviewsKind === 'submitted' ? 'Все отчёты проверены' : 'Пока пусто'}</div>`;
+  acChips = `<div class="row between" style="gap:8px">${gsSwitch()}</div>` + acChips;
+  if (!list.length) return acChips + `<div class="card empty">${q ? 'Ничего не нашли' : state.reviewsKind === 'submitted' ? 'Все отчёты проверены' : 'Пока пусто'}</div>`;
   const rv = state.me.is_admin ? (state.rview || 'mine') : null;
-  if (!state.rgroup) return acChips + list.map((r) => rvCard(r, rv)).join('');
+  const more = state.rTotal > (state.rlist || []).length ? `<button class="btn ghost wide" data-action="rv-more">Загрузить ещё · всего ${state.rTotal}</button>` : '';
+  if (state.gsOn) return acChips + rvSheet(list, rv) + more;
+  if (!state.rgroup) return acChips + list.map((r) => rvCard(r, rv)).join('') + more;
   const groups = new Map();
   list.forEach((r) => { const g = groups.get(r.worker.id) || { w: r.worker, items: [] }; g.items.push(r); groups.set(r.worker.id, g); });
-  return acChips + [...groups.values()].map((g) => `<div class="col" style="gap:8px"><div class="row between" style="padding:4px 4px 0"><b>${esc(g.w.name || 'Исполнитель')}${g.w.username ? ' <span class="small muted" style="font-weight:500">@' + esc(g.w.username) + '</span>' : ''}</b><span class="small muted">${g.items.length} · ${rub(g.items.reduce((a, r) => a + r.reward, 0))}</span></div>${g.items.map((r) => rvCard(r, rv)).join('')}</div>`).join('');
+  return acChips + [...groups.values()].map((g) => `<div class="col" style="gap:8px"><div class="row between" style="padding:4px 4px 0"><b>${esc(g.w.name || 'Исполнитель')}${g.w.username ? ' <span class="small muted" style="font-weight:500">@' + esc(g.w.username) + '</span>' : ''}</b><span class="small muted">${g.items.length} · ${rub(g.items.reduce((a, r) => a + r.reward, 0))}</span></div>${g.items.map((r) => rvCard(r, rv)).join('')}</div>`).join('') + more;
 }
 function rvRedraw() { const el = document.getElementById('rvlist'); if (el) { el.innerHTML = rvList(); el.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches(el); } }
 // «Отзыв на месте?» — удержание: исполнитель прислал свежий скрин или промолчал, решает менеджер
@@ -1762,22 +1875,28 @@ const rkindSeg = () => `<div class="seg three tight">${[['submitted', 'Ждут'
 const AC_NAMES = { found: 'отзыв на месте', missing: 'не найден', captcha: 'капча', unclear: 'не загрузилось', error: 'ошибка сети' };
 const AC_LABEL = { '72h': 'через 72 ч', retry: 'повтор', hold: 'удержание', now: 'проверка всех' };
 // итог автопроверки в отчёте: коротко в карточке, со скрином — внутри
-const acState = (r) => { const a = r.autocheck; return !a ? 'none' : a.result === 'found' ? 'found' : a.result === 'missing' ? 'missing' : 'unknown'; };
+const acState = (r) => { const a = r.autocheck; return !a ? 'none' : a.reject && r.status === 'submitted' ? 'reject' : a.result === 'found' ? 'found' : a.result === 'missing' ? 'missing' : 'unknown'; };
 // дата отзыва на картах против времени сдачи отчёта (агент 2.3+): before — отзыв старше задания, after — сильно позже
 const acDay = (d) => d ? new Date(d.length <= 10 ? d + 'T12:00:00+03:00' : d).toLocaleDateString('ru-RU', { day: 'numeric', month: 'short', timeZone: 'Europe/Moscow' }).replace('.', '') : '';
 const acDateBad = (a) => a && a.result === 'found' && (a.date_flag === 'before' || a.date_flag === 'after');
 const acDateLine = (a) => { if (!a || a.result !== 'found' || !a.date_flag || !a.done_at) return '';
   const bad = acDateBad(a), done = acDay(a.done_at);
   const txt = a.review_date ? `Отзыв от ${acDay(a.review_date)}, отчёт сдан ${done}` : bad ? `Дата отзыва не сходится: отчёт сдан ${done}` : `Дата отзыва сходится: отчёт сдан ${done}`;
-  const why = a.date_flag === 'before' ? '. Отзыв раньше задания — похоже, чужой или старый' : a.date_flag === 'after' ? '. Отзыв намного позже отчёта' : '';
+  const why = a.date_flag === 'before' ? '. Отзыв раньше задания — похоже, чужой или старый' : a.date_flag === 'after' ? '. Отзыв позже, чем сдан отчёт' : '';
   return `<span class="tiny" style="line-height:1.45${bad ? ';color:#9F1C1C;font-weight:600' : ''}">${bad ? '⚠️' : '📅'} ${txt}${why}</span>`; };
 const acTag = (r) => { const a = r.autocheck; if (!a) return '';
   const wait = a.queued ? '<span class="tag wait">🔎 в очереди</span>' : '';
+  if (a.reject && r.status === 'submitted') return '<span class="tag bad">🚫 рекомендую отклонить</span>' + wait;
   return a.result === 'found' ? (acDateBad(a) ? '<span class="tag wait">🔎 на месте · ⚠️ дата</span>' : `<span class="tag ok">🔎 отзыв на месте${a.score ? ' ' + a.score + '%' : ''}</span>`) + wait : a.result === 'missing' ? `<span class="tag bad">🔎 отзыв не найден</span>${wait}`
     : wait || (a.result ? `<span class="tag">🔎 ${AC_NAMES[a.result] || a.result}</span>` : '<span class="tag">🔎 ещё не проверяли</span>'); };
+// «Рекомендую отклонить»: дата отзыва не совпала с днём сдачи или текст не найден. Бот сам не отклоняет — менеджер жмёт кнопку
+const acReject = (r) => { const a = r.autocheck; if (!a || !a.reject || r.status !== 'submitted') return '';
+  return `<div class="acrej"><b class="small">🚫 Автопроверка: рекомендую отклонить</b><span class="small" style="line-height:1.45">${esc(a.reject)}</span>
+    <div class="row" style="gap:8px"><button class="btn danger" style="flex:1;height:40px" data-action="ac-reject" data-id="${r.id}">Отклонить</button><button class="btn ghost" style="flex:1;height:40px" data-action="ac-ok" data-id="${r.id}">Всё равно принять</button></div>
+    <span class="tiny" style="line-height:1.4;color:#8C1D18">Исполнитель получит эту причину. Сначала посмотри скрин ниже.</span></div>`; };
 const acBody = (r) => { const a = r.autocheck; if (!a) return '';
   const note = a.date_flag && a.note ? a.note.split('; ')[0] : a.note;  // дату показываем отдельной строкой
-  return `<div class="col" style="gap:8px;background:${a.result === 'missing' ? '#FDE4E4' : acDateBad(a) ? '#FFF3D6' : 'rgba(196,74,110,.05)'};border-radius:14px;padding:10px 12px"><b class="small">🔎 ${a.result ? `Отзыв: ${AC_NAMES[a.result] || a.result}${a.score ? ` · сходство ${a.score}%` : ''}` : 'Отзыв ещё не проверяли'}</b>
+  return acReject(r) + `<div class="col" style="gap:8px;background:${a.result === 'missing' ? '#FDE4E4' : acDateBad(a) ? '#FFF3D6' : 'rgba(196,74,110,.05)'};border-radius:14px;padding:10px 12px"><b class="small">🔎 ${a.result ? `Отзыв: ${AC_NAMES[a.result] || a.result}${a.score ? ` · сходство ${a.score}%` : ''}` : 'Отзыв ещё не проверяли'}</b>
     ${a.at ? `<span class="tiny muted">${when(a.at)}${note ? ' · ' + esc(note) : ''}</span>` : ''}${acDateLine(a)}${a.result === 'missing' && r.status === 'submitted' ? '<span class="tiny" style="line-height:1.45">Отзыв может быть ещё на модерации. Открой карточку и проверь сам, прежде чем отклонять.</span>' : ''}
     ${a.photo ? (() => { const img = `<img data-att="${esc(a.photo)}" data-action="zoom" alt="Скрин отзывов заведения" style="width:100%;border-radius:12px;min-height:100px;background:var(--line)">`;
       return a.result === 'found' && (a.score || 0) >= 90 && !acDateBad(a) ? `<details><summary class="tiny" style="cursor:pointer;color:var(--accent);font-weight:600">Скрин проверки</summary><div style="margin-top:8px">${img}</div></details>` : img; })() : ''}
@@ -1811,12 +1930,14 @@ async function autocheckCard() {
   const c = d.counts, pct = (n) => d.total ? Math.round(n / d.total * 100) + '%' : '—';
   const last = d.last.slice(0, 15).map((x) => `<div class="row between" style="gap:10px;align-items:center">${x.photo ? `<img data-att="${esc(x.photo)}" data-action="zoom" alt="Скрин" style="width:44px;height:32px;object-fit:cover;border-radius:6px;background:var(--line);flex:0 0 auto">` : ''}<div class="col" style="gap:2px;min-width:0;flex:1"><a class="lnk small" href="#/staff/report/${x.sub}">${esc(x.task)}</a><span class="tiny muted">${pLink(x.worker)} · ${when(x.at)}</span></div><span class="col" style="gap:4px;align-items:flex-end;flex:0 0 auto"><span class="tag ${x.result === 'found' ? 'ok' : x.result === 'missing' ? 'bad' : ''}">${AC_NAMES[x.result] || x.result}</span><a class="tiny" href="${esc(x.url)}" data-link="${esc(x.url)}" style="color:var(--accent)">на картах</a></span></div>`).join('');
   return `<details class="card col grp" ${state.acOpen ? 'open' : ''} id="acBox" style="gap:10px" ontoggle="state.acOpen = this.open"><summary><b>⚙️ Настройки автопроверки</b><span class="tiny muted">${d.mode ? (d.pending ? 'в очереди: ' + d.pending : 'включена') : 'выключена'}</span></summary>
-    <span class="small muted" style="line-height:1.45;margin-top:8px;display:block">Через ${d.wait_hours} ч после сдачи отчёта агент на твоём компьютере открывает отзывы заведения, ставит «По новизне» и ищет текст по сходству. Нашёл — менеджеру (или тебе) приходит скрин и кнопка «Принять». Сам бот ничего не принимает. Проверяются только задания, где заполнен блок «Автопроверка отзыва».</span>
+    <span class="small muted" style="line-height:1.45;margin-top:8px;display:block">Через ${d.wait_hours} ч после сдачи отчёта агент на твоём компьютере открывает отзывы заведения, ставит «По новизне» и ищет текст по сходству. Нашёл — менеджеру (или тебе) приходит скрин и кнопка «Принять». Сам бот ничего не принимает и не отклоняет. Проверяются только задания, где заполнен блок «Автопроверка отзыва».</span>
     ${row('Автопроверка', seg('ac-set', d.mode ? 1 : 0, [[1, 'Вкл'], [0, 'Выкл']]))}
     ${row('Проверять через', seg('ac-wait', d.wait_hours, [[48, '48 ч'], [72, '72 ч'], [96, '96 ч']]))}
     ${row('Листать отзывов', seg('ac-limit', d.scan_limit, [[50, '50'], [100, '100'], [200, '200']]))}
     ${row('Сходство текста от', seg('ac-sim', d.similarity, [[70, '70%'], [80, '80%'], [90, '90%']]))}
-    <span class="tiny muted" style="line-height:1.45">80% прощает опечатки и пару изменённых слов. Чужие отзывы обычно похожи на 20–50%.</span>
+    <span class="tiny muted" style="line-height:1.45">70% прощает опечатки и пару изменённых слов. Чужие отзывы обычно похожи на 20–50%.</span>
+    ${row('Дата отзыва и день сдачи отчёта', seg('ac-days', d.date_days ?? 0, [[0, 'День в день'], [1, '±1 день'], [2, '±2 дня']]))}
+    <span class="tiny muted" style="line-height:1.45">Дата не совпала или текст не найден и через сутки — менеджеру придёт «🚫 Рекомендую отклонить» с причиной и кнопкой «Отклонить». Решает менеджер, бот сам не отклоняет.</span>
     <div class="col" style="gap:4px;border-top:1px solid var(--line);padding-top:8px"><div class="row between"><b class="small">За ${d.days} дней</b><span class="small">${d.total} ${plural(d.total, 'проверка', 'проверки', 'проверок')}</span></div>
       <div class="row wrap tiny" style="gap:4px 12px;color:var(--ink2)"><span>на месте ${pct(c.found)}</span><span>не найден ${pct(c.missing)}</span><span style="color:${c.captcha ? 'var(--warn)' : 'inherit'}">капча ${pct(c.captcha)}</span><span>не загрузилось ${pct(c.unclear)}</span><span>ошибки ${pct(c.error)}</span></div></div>
     <div class="col" style="gap:6px;border-top:1px solid var(--line);padding-top:10px">
@@ -1849,11 +1970,11 @@ async function staffReviews() {
     return staffHolds(vs);
   }
   const sbm = state.reviewsKind === 'submitted';
-  const [{ reviews: all, workers }, gd, acn] = await Promise.all([api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery()),
+  const [{ reviews: all, workers, total }, gd, acn] = await Promise.all([api('/api/staff/reviews?status=' + state.reviewsKind + rvQuery()),
     sbm ? api('/api/staff/gates') : Promise.resolve({ gates: [] }), sbm ? api('/api/staff/autocheck/now').catch(() => null) : null]);
   state.acNow = acn;
   state.gates = gd.gates;
-  state.rlist = all; state.rOpen = state.rOpen || new Set();
+  state.rlist = all; state.rTotal = total || all.length; state.rPage = 1; state.rOpen = state.rOpen || new Set();
   const owners = [...new Map(all.filter((r) => r.owner).map((r) => [r.owner.id, r.owner.name])).entries()];
   const vseg = rv ? `<div class="seg"><button class="${rv === 'mine' ? 'on' : ''}" data-action="rview" data-v="mine" aria-pressed="${rv === 'mine'}">Мои</button><button class="${rv === 'managers' ? 'on' : ''}" data-action="rview" data-v="managers" aria-pressed="${rv === 'managers'}">Менеджеров</button></div>
     ${rv === 'managers' && owners.length > 1 ? `<div class="chips wrap"><button class="chip sm ${!state.rmgr ? 'on' : ''}" data-action="rmgr" data-v="">Все</button>${owners.map(([id, name]) => `<button class="chip sm ${state.rmgr === String(id) ? 'on' : ''}" data-action="rmgr" data-v="${id}">${esc(name)}</button>`).join('')}</div>` : ''}` : '';
@@ -2301,7 +2422,28 @@ const TE_TAIL = ['price', 'total', 'dur', 'timer', 'city', 'gender', 'level', 'r
 const TE_FIELD = { title: 'title', category: 'category', staff_title: 'stitle', description: 'desc', icon_id: 'icon', ac_url: 'link', ac_text: 'texts', ac_texts: 'texts',
   steps: 'st0', step_link: 'st0', price: 'price', total_limit: 'total', duration_min: 'dur', timeout_min: 'timer', city: 'city', city_radius: 'city', gender: 'gender', min_level: 'level', min_quality: 'level',
   per_user_limit: 'repeat', repeat_hours: 'repeat', cd_hours: 'cd', cd_scope: 'cd', min_seconds: 'guard', daily_limit: 'daily', review_days: 'rdays', hold_days: 'hold' };
-const teOrder = () => [...TE_HEAD, ...state.edit.steps.map((_, i) => 'st' + i), ...TE_TAIL];
+// быстрое создание по площадке (Яндекс / 2ГИС / Google): всё из шаблона, спрашиваем только ссылку, тексты и цену
+const TE_QUICK = ['link', 'texts', 'price', 'final'];
+const teOrder = () => state.edit.quick ? TE_QUICK : [...TE_HEAD, ...state.edit.steps.map((_, i) => 'st' + i), ...TE_TAIL];
+const PLAT_WHERE = { yandex: 'Яндекс Картах', '2gis': '2ГИС', google: 'Google Картах' };
+const PLAT_BADGE = { yandex: ['Я', '#FC3F1D'], '2gis': ['2', '#19AA1E'], google: ['G', '#4285F4'] };
+const PLAT_WORDS = [['2gis', /2\s?гис|2gis|дубль\s?гис/i], ['google', /гугл|google/i], ['yandex', /яндекс|yandex/i]];
+// площадка шаблона: выбрана в шаблоне → по ссылке → по словам в названии («Яндекс карты», «Гугл карты»)
+const tplPlatform = (x) => { const d = x.data || {};
+  if (RW_PLAT[d.platform]) return d.platform;
+  const byUrl = d.ac_url && mapPlatform(d.ac_url); if (byUrl) return byUrl;
+  const hit = PLAT_WORDS.find(([, re]) => re.test(`${x.name} ${d.title || ''}`)); return hit ? hit[0] : null; };
+// шаблон для кнопки площадки: общий (админа) важнее своего, из нескольких — самый новый
+const platTpl = (p, list) => { const l = (list || state.templates || []).filter((x) => tplPlatform(x) === p).sort((a, b) => (b.shared - a.shared) || (b.id - a.id)); return l[0] || null; };
+const platDefault = (p) => ({ title: `Отзыв на ${PLAT_WHERE[p]}`, category: 'Отзывы', description: '', duration_min: 10, min_seconds: 30, per_user_limit: 1, gender: 'any',
+  steps: [{ title: 'Оставить отзыв', instruction: reviewInstruction(p, true), proof: 'photo' }] });
+function platPick(list) {
+  return `<div class="col" style="gap:8px"><span class="small" style="font-weight:600">Отзыв на картах — быстро</span>
+    <div class="plat">${Object.keys(RW_PLAT).map((p) => { const x = platTpl(p, list), [ch, bg] = PLAT_BADGE[p];
+      return `<button class="${x && x.shared ? 'shared' : ''}" data-action="te-plat" data-p="${p}" aria-label="${RW_PLAT[p]}: ${x ? 'шаблон «' + esc(x.name) + '»' : 'без шаблона'}"><span class="pi" aria-hidden="true" style="width:34px;height:34px;border-radius:17px;background:${bg};color:#fff;font:800 18px/34px inherit">${ch}</span>${RW_PLAT[p]}<span class="ps">${x ? (x.shared ? '★ общий шаблон' : 'мой шаблон') : 'без шаблона'}</span></button>`; }).join('')}</div>
+    <span class="tiny muted" style="line-height:1.4">Настройки подставятся из шаблона${state.me && state.me.is_admin ? ' (зелёные — твои общие)' : ''}. Останется вставить ссылку, тексты и цену</span>
+    <span class="small" style="font-weight:600;margin-top:6px">Или своё задание с нуля</span></div>`;
+}
 const teKey = (scr) => /^st\d+$/.test(scr) ? 'stage' : scr;
 const teVal = (k) => ((document.getElementById('f_' + k) || {}).value || '').trim();
 const LINK_RE = /^(https?:\/\/|t\.me\/|tg:\/\/)\S+$/i;
@@ -2326,7 +2468,9 @@ async function viewTaskEditor(id, tplData, startScr, tplMode) {
   if (!TE[teKey(scr)]) scr = 'title';
   state.edit = { id, isNew, t, steps, status: t.status || 'draft', gender: t.gender || 'any', per: t.per_user_limit ?? 1, radius: t.city_radius ?? (isNew ? -1 : 200), toOwn: !!t.timeout_min, toMin: t.timeout_min || 30, minLevel: t.min_level || 0, minQ: t.min_quality || 0,
     texts: (t.ac_texts && t.ac_texts.length ? [...t.ac_texts] : t.ac_text ? [t.ac_text] : []), rdays: t.review_days || null, hold: t.hold_days || 0, cd: t.cd_hours ?? null, cdScope: t.cd_scope || 'title',
-    cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category, tpl: tplMode || null, scr, hub: !isNew || scr === 'final' };
+    cdGen: list.cd_general || { hours: 0, scope: 'title' }, iconId: t.icon_id || null, iconUrl: t.icon_url || null, cat0: t.category, tpl: tplMode || null, scr, hub: !isNew || scr === 'final',
+    quick: isNew && !tplMode ? state.editQuick || null : null, quickTpl: state.editQuickName || '', plat: tplMode ? tplMode.plat || '' : '' };
+  state.editQuick = null; state.editQuickName = '';
   const cats = [...new Set([...list.categories, ...BASE_CATS, ...(t.category ? [t.category] : [])])];
   const admin = state.me && state.me.is_admin;
   const err = (k) => `<span class="err" data-err="${k}"></span>`;
@@ -2336,6 +2480,7 @@ async function viewTaskEditor(id, tplData, startScr, tplMode) {
     <div id="teHero"></div>
     ${sec('title', `${draft ? `<div class="banner" id="draftBanner"><div class="col" style="gap:2px"><b>Есть незаконченное задание</b><span class="small" style="color:var(--ink2)">«${esc(draft.title || 'Без названия')}», ${when(new Date(draft._at).toISOString())}</span></div>
         <div class="kpi"><button class="btn ghost" data-action="draft-drop">Удалить</button><button class="btn" data-action="draft-go">Продолжить</button></div></div>` : ''}
+      ${isNew && !tplMode ? platPick(tpls.templates) : ''}
       <input type="text" id="f_title" maxlength="128" value="${esc(t.title)}" placeholder="Например: отзыв о кофейне на Яндекс Картах" aria-label="Название для исполнителей" enterkeyhint="next" autocomplete="off">${err('title')}
       ${isNew && !tplMode && tpls.templates.length ? `<button class="btn link" style="align-self:flex-start;height:36px;padding:0" data-action="te-tpl">📄 Или возьми готовый шаблон · ${tpls.templates.length}</button>` : ''}`)}
     ${sec('category', `<div class="chips wrap" id="catChips">${cats.map((c) => `<button class="chip ${c === t.category ? 'on' : ''}" data-action="wcat" data-v="${esc(c)}">${esc(c)}</button>`).join('')}</div>
@@ -2347,7 +2492,7 @@ async function viewTaskEditor(id, tplData, startScr, tplMode) {
     ${sec('icon', `<div class="row" style="gap:12px;align-items:center" id="icoBox">${icoBox()}</div>${err('icon_id')}
       <div class="icolib" id="icoLib"></div><input type="file" id="icoFile" accept="image/png,image/jpeg,image/webp" hidden>
       <span class="hint">Лучше квадратная и без мелкого текста</span>`)}
-    ${sec('link', `<input type="text" inputmode="url" id="f_ac_url" value="${esc(t.ac_url || '')}" placeholder="https://yandex.ru/maps/org/…" autocomplete="off" spellcheck="false" aria-label="Ссылка" enterkeyhint="next">${err('ac_url')}
+    ${sec('link', `<input type="text" inputmode="url" id="f_ac_url" value="${esc(t.ac_url || '')}" placeholder="${{ '2gis': 'https://2gis.ru/…/firm/…', google: 'https://maps.app.goo.gl/…' }[state.edit.quick] || 'https://yandex.ru/maps/org/…'}" autocomplete="off" spellcheck="false" aria-label="Ссылка" enterkeyhint="next">${err('ac_url')}
       <span class="hint" id="acHint"></span>
       <div class="tip small">Ссылка на заведение: открой его в картах → «Поделиться» → «Скопировать ссылку»</div>`)}
     ${sec('texts', `<div class="row between" style="gap:8px"><span class="small" id="txCount"></span>${t.texts ? `<span class="small" style="color:${t.texts.free ? 'var(--ink2)' : 'var(--warn)'}">свободно ${t.texts.free} из ${t.texts.total}</span>` : ''}</div>
@@ -2394,6 +2539,8 @@ async function viewTaskEditor(id, tplData, startScr, tplMode) {
       <div id="warns"></div>
       <div class="card col" style="gap:0;padding:6px 14px 8px" id="teHubList"></div>
       ${tplMode ? `<div class="card col" style="gap:8px"><h2>Шаблон</h2><label class="f">Название шаблона<input type="text" id="tplNameEd" maxlength="64" value="${esc(tplMode.name || '')}" placeholder="Например: отзыв на Яндекс Картах"></label>
+        <div class="f" style="gap:6px"><span>Площадка — для кнопок быстрого создания</span><div class="seg four" id="tplPlatSeg">${[['', 'Авто'], ['yandex', 'Яндекс'], ['2gis', '2ГИС'], ['google', 'Google']].map(([k, l]) => `<button class="${state.edit.plat === k ? 'on' : ''}" data-action="tpl-plat" data-v="${k}" aria-pressed="${state.edit.plat === k}">${l}</button>`).join('')}</div>
+          <span class="hint">«Авто» — по ссылке или по названию шаблона. Общий шаблон площадки увидят все менеджеры на её кнопке</span></div>
         ${admin ? `<label class="row" style="gap:10px;align-items:center"><input type="checkbox" id="tplShared" ${tplMode.shared ? 'checked' : ''} style="width:22px;height:22px"><span class="small">Общий — видят все менеджеры</span></label>` : ''}</div>` : '<button class="btn link" data-action="save-tpl">Сохранить как шаблон</button>'}
       ${isNew ? '' : '<button class="btn danger wide" data-action="task-del">Удалить задание</button><span class="tiny muted" style="text-align:center;margin-top:-6px">Если просто не нужно сейчас — убери в «Архив»</span>'}`)}
     <div id="teFoot"></div>
@@ -2463,6 +2610,7 @@ function teHero() {
   let [ph, ico, q, sub] = TE[k];
   if (k === 'stage') { const i = +e.scr.slice(2), n = e.steps.length; q = `Этап ${i + 1}${n > 1 ? ' из ' + n : ''}`;
     sub = i ? 'Откроется, когда исполнитель пришлёт подтверждение по предыдущему этапу' : 'Что сделать и что прислать в подтверждение. Для простого задания хватит одного этапа'; }
+  if (e.quick && k === 'link') { q = `Ссылка на заведение в ${PLAT_WHERE[e.quick]}`; sub = `Остальное взяли из ${e.quickTpl ? 'шаблона «' + e.quickTpl + '»' : 'обычных настроек'}. Осталось: ссылка, тексты и цена`; }
   if (k === 'final' && !e.isNew) { ico = '📋'; q = teVal('staff_title') || teVal('title') || 'Задание'; sub = 'Нажми строку, чтобы поменять. Потом — «Сохранить»'; }
   if (k === 'final' && e.tpl && e.tpl.id) { ico = '📄'; q = e.tpl.name || 'Шаблон'; sub = 'Нажми строку, чтобы поменять. Потом — «Сохранить шаблон»'; }
   box.innerHTML = `<div class="tehero ph${ph}"><span class="teico" aria-hidden="true">${ico}</span><div class="col" style="gap:4px;min-width:0"><h1>${esc(q)}</h1>${sub ? `<span class="small" style="color:var(--ink2);line-height:1.45">${esc(sub)}</span>` : ''}</div></div>`;
@@ -2478,7 +2626,7 @@ function teBar() {
     : '<button class="btn" style="grid-column:1/-1" data-action="save-task">Сохранить</button>';
   else if (e.hub) bar.innerHTML = e.isNew ? '<button class="btn" style="grid-column:1/-1" data-action="te-done">Готово</button>'
     : '<button class="btn ghost" data-action="te-done">К списку</button><button class="btn" data-action="save-task">Сохранить</button>';
-  else bar.innerHTML = `<button class="btn ghost" data-action="te-back">${i > 0 ? 'Назад' : 'Отмена'}</button><button class="btn" data-action="te-next" id="teNext">Далее</button>`;
+  else bar.innerHTML = `<button class="btn ghost" data-action="te-back">${i > 0 || e.quick ? 'Назад' : 'Отмена'}</button><button class="btn" data-action="te-next" id="teNext">Далее</button>`;
 }
 function teFoot() {
   const e = state.edit, box = document.getElementById('teFoot'); if (!box) return;
@@ -2488,7 +2636,7 @@ function teFoot() {
 function teLive() {
   const e = state.edit; if (!e || !document.getElementById('wizBar')) return;
   const k = teKey(e.scr), b = document.getElementById('teNext');
-  if (b) b.textContent = TE[k][4] && teEmpty(k) ? 'Пропустить' : 'Далее';
+  if (b) b.textContent = TE[k][4] && teEmpty(k) && !(e.quick && k === 'link') ? 'Пропустить' : 'Далее';
   if (k === 'texts') txCount();
   if (k === 'stitle') { const h = document.getElementById('stitleHint'), own = teVal('staff_title'), pub = teVal('title');
     if (h) h.innerHTML = `Исполнители видят: <b>«${esc(pub || 'Без названия')}»</b><br>Ты в панели: <b>«${esc(own || pub || 'Без названия')}»</b>`; }
@@ -2510,6 +2658,7 @@ function teBack() {
   const e = state.edit; if (!e) return;
   if (e.hub && e.scr !== 'final') { teGo('final'); return; }
   const ord = teOrder(), i = ord.indexOf(e.scr);
+  if (i <= 0 && e.quick && !e.hub) { state.edit = null; viewTaskEditor('new', null, 'title'); return; }
   if (i <= 0 || e.hub) { teLeave(); return; }
   teGo(ord[i - 1]);
 }
@@ -2521,7 +2670,9 @@ function teCheck(scr) {
   if (k === 'category' && !teVal('category')) errs.push(['category', 'Выбери категорию или впиши свою']);
   if (k === 'link') { const raw = teVal('ac_url'), u = pickUrl(raw), inp = document.getElementById('f_ac_url');
     if (u !== raw && LINK_RE.test(u) && inp) inp.value = u;  // «Кофейня Зерно https://…» → только ссылка
-    if (u && !LINK_RE.test(u)) errs.push(['ac_url', 'Ссылка должна начинаться с https://']); }
+    if (u && !LINK_RE.test(u)) errs.push(['ac_url', 'Ссылка должна начинаться с https://']);
+    else if (e.quick && !u) errs.push(['ac_url', `Вставь ссылку на заведение в ${PLAT_WHERE[e.quick]}`]);
+    else if (e.quick && mapPlatform(u) && mapPlatform(u) !== e.quick) errs.push(['ac_url', `Это ссылка на ${RW_PLAT[mapPlatform(u)]}, а выбраны ${RW_PLAT[e.quick]}. Вставь ссылку на ${PLAT_WHERE[e.quick]} или нажми «Назад» и выбери другую площадку`]); }
   if (k === 'texts') { syncTexts(); const tx = e.texts, i = tx.findIndex((x) => x.trim() && textLen(x) < TEXT_MIN);
     if (i >= 0) errs.push(['ac_texts', `Текст ${i + 1} слишком короткий — нужно хотя бы два предложения, от ${TEXT_MIN} знаков`]);
     else if (tx.filter((x) => x.trim()).length > 100) errs.push(['ac_texts', 'Не больше 100 текстов в одном задании — остальные добавь во второе']); }
@@ -2755,7 +2906,7 @@ function drawSteps() {
 function drawAcHint() {
   const el = document.getElementById('acHint'), u = pickUrl(teVal('ac_url')); if (!el) return;
   const tx = (state.edit.texts || []).some((x) => x.trim()), plat = mapPlatform(u), where = { yandex: 'Яндекс Картах', '2gis': '2ГИС', google: 'Google Картах' }[plat] || 'картах';
-  el.innerHTML = !u ? 'Не нужна ссылка — пропусти. Для автопроверки отзывов — ссылка на заведение в Яндекс Картах, 2ГИС или Google Картах'
+  el.innerHTML = !u && state.edit.quick ? `Открой заведение в ${PLAT_WHERE[state.edit.quick]} → «Поделиться» → «Скопировать ссылку» и вставь сюда. По ней бот проверит отзывы` : !u ? 'Не нужна ссылка — пропусти. Для автопроверки отзывов — ссылка на заведение в Яндекс Картах, 2ГИС или Google Картах'
     : acLinkOk(u) ? (tx ? `<b style="color:#1F5A1C">✓ Автопроверка включена</b> — через 72 ч бот сам найдёт отзыв в ${where} и пришлёт тебе скрин` : `<b style="color:#1F5A1C">✓ ${RW_PLAT[plat] || 'Карты'} — ссылка на заведение.</b> Добавь тексты на следующем шаге — и бот сам проверит отзывы`)
     : plat ? `Это ссылка на карту ${RW_PLAT[plat]}, а для автопроверки нужна ссылка на само заведение: открой его карточку и нажми «Поделиться»`
     : 'Автопроверки не будет: это не заведение в картах. Для обычных заданий так и нужно';
@@ -2911,6 +3062,30 @@ document.addEventListener('click', async (e) => {
     else if (act === 'qr') { el.disabled = true; try { if (await reviewDecide(el.dataset.k, state.qrCur)) { state.qr.i += 1; state.qr.done += 1; viewQuickReview(); } else el.disabled = false; } catch (err) { el.disabled = false; if (err.message === 'already_reviewed') { state.qr.i += 1; viewQuickReview(); } } }
     else if (act === 'qr-skip') { state.qr.i += 1; viewQuickReview(); }
     else if (act === 'rexp') { const id = +el.dataset.id; state.rOpen = state.rOpen || new Set(); state.rOpen.has(id) ? state.rOpen.delete(id) : state.rOpen.add(id); const card = el.closest('.rv'); const r = (state.rlist || []).find((x) => x.id === id); if (card && r) { const y = card.getBoundingClientRect().top; card.outerHTML = rvCard(r, state.me.is_admin ? (state.rview || 'mine') : null); const nc = document.querySelector(`[data-rv="${id}"]`); nc.querySelectorAll('img[data-photo]').forEach(loadPhoto); loadAttaches(nc); if (!state.rOpen.has(id) && y < 0) nc.scrollIntoView({ block: 'start' }); } haptic(); }
+    else if (act === 'gs-row') { const g = el.dataset.g; state.gsOpen[g] = String(state.gsOpen[g]) === el.dataset.id ? null : el.dataset.id; haptic(); gsRedraw(g);
+      const row = document.querySelector(`[data-gs="${g}"] tr.r.on`); if (row && row.getBoundingClientRect().top < 60) row.scrollIntoView({ block: 'start' }); }
+    else if (act === 'gs-sort') { const g = el.dataset.g, k = el.dataset.k, cur = state.gsSort[g]; state.gsSort[g] = { k, d: cur && cur.k === k ? -cur.d : 1 }; state.gsPage[g] = 1; haptic(); gsRedraw(g); }
+    else if (act === 'gs-page') { const g = el.dataset.g; state.gsPage[g] = +el.dataset.p; state.gsOpen[g] = null; haptic(); gsRedraw(g);
+      const t = document.querySelector(`[data-gs="${g}"]`); if (t && t.getBoundingClientRect().top < 0) t.scrollIntoView({ block: 'start' }); }
+    else if (act === 'gs-mode') { state.gsOn = el.dataset.v === '1'; try { localStorage.setItem('tb:gs', state.gsOn ? '1' : '0'); } catch (e2) {} haptic();
+      if (state.staffTab === 'tasks') stRedraw(); else rvRedraw(); }
+    else if (act === 'rv-more') { el.disabled = true; state.rPage = (state.rPage || 1) + 1;
+      try { const d = await api(`/api/staff/reviews?status=${state.reviewsKind}&page=${state.rPage}` + rvQuery()); const seen = new Set(state.rlist.map((r) => r.id));
+        state.rlist = state.rlist.concat(d.reviews.filter((r) => !seen.has(r.id))); state.rTotal = d.total || state.rTotal; rvRedraw(); } catch (e2) { el.disabled = false; } }
+    else if (act === 'ac-reject' || act === 'ac-ok') { const id = el.dataset.id;
+      const r = [state.report, state.qrCur].find((x) => x && String(x.id) === id) || (state.rlist || []).find((x) => String(x.id) === id);
+      const why = r && r.autocheck && r.autocheck.reject; if (!r) return;
+      if (act === 'ac-reject' && (!why || !(await confirmTg(`Отклонить отчёт № ${r.id}? Исполнитель получит причину:\n\n${why}`, 'Отклонить')))) return;
+      el.disabled = true;
+      try {
+        if (act === 'ac-reject') { await api(`/api/staff/reviews/${r.id}/reject`, { body: { reason: why, close: false } }); haptic('ok'); toast('Отклонено, исполнитель уведомлён'); }
+        else await reviewDecide('approve', r);
+        clearTimers(); state.gsOpen.rv = null;
+        // дальше — туда же, где нажали: страница отчёта, проверка по одному или список
+        if (location.hash === '#/staff/report/' + id) { state.sumAt = 0; await viewReport(id); }
+        else if (location.hash === '#/staff/review' && state.qr) { state.qr.i += 1; state.qr.done += 1; viewQuickReview(); }
+        else viewStaff();
+      } catch (e2) { el.disabled = false; if (e2.message === 'already_reviewed') viewStaff(); } }
     else if (act === 'rexp-all') { state.rOpen = state.rOpen && state.rOpen.size ? new Set() : new Set((state.rlist || []).map((r) => r.id)); rvRedraw(); el.textContent = state.rOpen.size ? 'Свернуть все' : 'Раскрыть все'; }
     else if (act === 'rworker') { state.rworker = el.dataset.v; state.rOpen = new Set(); clearTimers(); viewStaff(); }
     else if (act === 'rgroup') { state.rgroup = !state.rgroup; el.textContent = state.rgroup ? 'Списком' : 'По исполнителям'; rvRedraw(); }
@@ -2975,7 +3150,12 @@ document.addEventListener('click', async (e) => {
     else if (act === 'te-go') teGo(el.dataset.s);
     else if (act === 'te-done') teGo('final', true);
     else if (act === 'te-reset') { if (await confirmTg('Начать заново? Всё, что ты ввёл в этом задании, сотрётся.', 'Начать заново')) { draftDrop(); viewTaskEditor('new', null, 'title'); } }
-    else if (act === 'te-tpl') { const list = state.templates || []; const k = await actionSheet('Взять шаблон', list.map((x, i) => [String(i), x.name + (x.shared ? ' · для всех' : '')])); if (k == null) return; haptic(); viewTaskEditor('new', tplToTask(list[+k].data), 'final'); }
+    else if (act === 'te-tpl') { const list = state.templates || []; const ord = list.map((x, i) => [x, i]).sort(([a], [b]) => b.shared - a.shared);
+      const k = await actionSheet('Взять шаблон', ord.map(([x, i]) => [String(i), (x.shared ? '🟢 ' : '') + x.name + (x.shared ? ' · общий' : '')])); if (k == null) return; haptic(); viewTaskEditor('new', tplToTask(list[+k].data), 'final'); }
+    else if (act === 'te-plat') { const p = el.dataset.p, x = platTpl(p); haptic(); draftFlush(); state.editQuick = p; state.editQuickName = x ? x.name : '';
+      await viewTaskEditor('new', x ? tplToTask(x.data) : platDefault(p), 'link');
+      if (!x) toast(`Шаблона для ${RW_PLAT[p]} пока нет — взяли обычные настройки`); }
+    else if (act === 'tpl-plat') { state.edit.plat = el.dataset.v; haptic(); document.querySelectorAll('#tplPlatSeg button').forEach((b) => { b.classList.toggle('on', b.dataset.v === el.dataset.v); b.setAttribute('aria-pressed', b.dataset.v === el.dataset.v); }); }
     else if (act === 'st-ready') { syncSteps(); const e = state.edit, st = e.steps[+el.dataset.i]; st.instruction = reviewInstruction(mapPlatform(pickUrl(teVal('ac_url'))), e.texts.some((x) => x.trim()));
       if (!String(st.title).trim() || st.title === 'Выполнить задание') st.title = 'Написать отзыв и прислать скрин'; st.proof = 'photo'; drawSteps(); haptic('ok'); draftSave(); }
     else if (act === 'wsec' || act === 'wday') { const k = act === 'wsec' ? 'min_seconds' : 'daily_limit'; document.getElementById('f_' + k).value = el.dataset.v; setErr(k, ''); drawSecDay(); haptic(); draftSave(); }
@@ -2993,7 +3173,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'wdur') { document.getElementById('f_duration_min').value = el.dataset.v; drawFee(); haptic(); draftSave(); }
     else if (act === 'gate-sw') { syncSteps(); const st = state.edit.steps[+el.dataset.i]; st.gate = !st.gate; drawSteps(); haptic(); draftSave(); toast(st.gate ? 'Approve включён: следующий этап — после твоего «ок»' : 'Approve выключен'); }
     else if (act === 'proof') { const st = state.edit.steps[+el.dataset.i]; st.proof = el.dataset.p; el.parentElement.querySelectorAll('button').forEach((b) => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); }); haptic(); draftSave(); }
-    else if (act === 'save-tpl') { const r = await templateSheet(state.me && state.me.is_admin); if (!r) return; await api('/api/staff/templates', { body: { name: r.name, data: collectTask(), shared: r.shared } }); haptic('ok'); toast(r.shared ? 'Шаблон доступен всем менеджерам' : 'Шаблон сохранён'); }
+    else if (act === 'save-tpl') { const r = await templateSheet(state.me && state.me.is_admin); if (!r) return; const d = collectTask(); await api('/api/staff/templates', { body: { name: r.name, data: { ...d, platform: state.edit.quick || mapPlatform(d.ac_url) || '' }, shared: r.shared } }); haptic('ok'); toast(r.shared ? 'Шаблон доступен всем менеджерам' : 'Шаблон сохранён'); }
     else if (act === 'tpl-use') { const x = state.tplList[+el.dataset.i]; haptic(); history.pushState(null, '', '#/staff/task/new'); viewTaskEditor('new', tplToTask(x.data), 'final'); }
     else if (act === 'tpl-edit') { const x = state.tplList[+el.dataset.i]; state.tplOpen = { key: x.id, data: x.data, meta: { id: x.id, name: x.name, shared: x.shared } }; location.hash = '#/staff/tpl/' + x.id; }
     else if (act === 'tpl-copy') { const x = state.tplList[+el.dataset.i]; state.tplOpen = { key: 'copy', data: x.data, meta: { id: null, name: x.name + ' (копия)', shared: false } }; location.hash = '#/staff/tpl/copy'; }
@@ -3001,7 +3181,7 @@ document.addEventListener('click', async (e) => {
     else if (act === 'tpl-cancel') { state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'templates'; location.hash = '#/staff'; }
     else if (act === 'tpl-save-ed') { const e = state.edit, name = (document.getElementById('tplNameEd') || {}).value || ''; if (!name.trim()) { toast('Назови шаблон'); const i = document.getElementById('tplNameEd'); if (i) i.focus(); return; }
       el.disabled = true; const sh = document.getElementById('tplShared');
-      try { await api('/api/staff/templates', { body: { id: e.tpl.id || undefined, name: name.trim(), data: collectTask(), shared: sh ? sh.checked : false } });
+      try { await api('/api/staff/templates', { body: { id: e.tpl.id || undefined, name: name.trim(), data: { ...collectTask(), platform: e.plat || '' }, shared: sh ? sh.checked : false } });
         if (e.tpl.id && sh && sh.checked !== !!e.tpl.shared) await api(`/api/staff/templates/${e.tpl.id}/share`, { body: { shared: sh.checked } });
         haptic('ok'); toast('Шаблон сохранён'); state.tplOpen = null; state.edit = null; document.body.classList.remove('has-wizbar'); state.staffTab = 'templates'; location.hash = '#/staff'; } finally { el.disabled = false; } }
     else if (act === 'tpl-share') { await api(`/api/staff/templates/${el.dataset.id}/share`, { body: { shared: !!el.dataset.s } }); haptic('ok'); toast(el.dataset.s ? 'Теперь шаблон видят все менеджеры' : 'Шаблон снова только твой'); (clearTimers(), viewStaff()); }
@@ -3029,7 +3209,7 @@ document.addEventListener('click', async (e) => {
       toast(link || txt ? 'Взял из этапов — проверь' : 'В этапах нет ссылки на заведение в картах и текста для копирования'); draftSave(); }
     else if (act === 'tx-add') { syncTexts(); state.edit.texts.push(''); drawTexts(); teLive(); haptic(); const n = document.querySelector(`[data-tx="${state.edit.texts.length - 1}"]`); if (n) { n.scrollIntoView({ block: 'center' }); n.focus({ preventScroll: true }); } }
     else if (act === 'tx-del') { syncTexts(); state.edit.texts.splice(+el.dataset.i, 1); drawTexts(); draftSave(); drawAcHint(); }
-    else if (['ac-set', 'ac-wait', 'ac-limit', 'ac-sim'].includes(act)) { const key = { 'ac-set': 'mode', 'ac-wait': 'wait', 'ac-limit': 'limit', 'ac-sim': 'similarity' }[act];
+    else if (['ac-set', 'ac-wait', 'ac-limit', 'ac-sim', 'ac-days'].includes(act)) { const key = { 'ac-set': 'mode', 'ac-wait': 'wait', 'ac-limit': 'limit', 'ac-sim': 'similarity', 'ac-days': 'date_days' }[act];
       await api('/api/staff/autocheck/agent', { body: { [key]: el.dataset.v } }); state.acOpen = true; haptic('ok'); viewStaff(); }
     else if (act === 'todo-st') { state.stFilter = el.dataset.v; state.staffTab = 'tasks'; location.hash = el.getAttribute('href'); }
     else if (act === 'tc-texts') { state.editStepNext = 'texts'; location.hash = '#/staff/task/' + el.dataset.id; }
