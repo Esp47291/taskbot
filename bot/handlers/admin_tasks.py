@@ -505,6 +505,30 @@ async def cb_reject_quick(call: CallbackQuery, bot: Bot, session, sessionmaker, 
         await send_next_review(call.message, session, user, int(sid))
 
 
+@router.callback_query(F.data.startswith("m:ar:"))
+async def cb_reject_auto(call: CallbackQuery, bot: Bot, session, sessionmaker, user):
+    """«Рекомендую отклонить» → одной кнопкой, с причиной из автопроверки (её и увидит исполнитель)."""
+    from .. import reviewcheck as RC
+    sid = int(call.data.split(":")[2])
+    if not await can_review(session, user, sid):
+        await call.answer("Это отчёт по заданию другого менеджера", show_alert=True)
+        return
+    sub = await session.get(Submission, sid)
+    chk, _ = await RC.last_check(session, sid)
+    reason = RC.reject_why(chk, sub, await RC.similarity(session), float(await S.get_num(session, "review_wait_hours") or 72))
+    if not reason:
+        await call.answer("Повода отклонять уже нет: отчёт решён или автопроверка передумала. Открой отчёт", show_alert=True)
+        return
+    if not await do_reject(call, bot, session, sessionmaker, user, sid, reason):
+        await call.answer("Этот отчёт уже обработан", show_alert=True)
+        await mark_message(call, "\n\n(уже обработан)")
+        return
+    await call.answer("❌ Отклонено")
+    await mark_message(call, f"\n\n❌ Отклонён: {h(user.full_name)}", await slot_kb(session, sid))
+    if call.message.chat.type == "private":
+        await send_next_review(call.message, session, user, sid)
+
+
 @router.callback_query(F.data.startswith("m:rc:"))
 async def cb_reject_custom(call: CallbackQuery, state: FSMContext):
     await state.set_state(AdminForm.reject_reason)
